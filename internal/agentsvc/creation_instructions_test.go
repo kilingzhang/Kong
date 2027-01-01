@@ -201,9 +201,11 @@ func TestVisualAnswerGuidanceReachesRootSessionsOnly(t *testing.T) {
 	for _, c := range composers {
 		if got := c.build(root); !strings.Contains(got, "render_html") || !strings.Contains(got, "chart") {
 			t.Fatalf("%s root instructions missing visual guidance: %q", c.name, got)
+		} else if !strings.Contains(got, "remote_control") {
+			t.Fatalf("%s root instructions leave system popups to the user: %q", c.name, got)
 		}
-		if got := c.build(child); strings.Contains(got, "render_html") {
-			t.Fatalf("%s child instructions should not advertise render_html: %q", c.name, got)
+		if got := c.build(child); strings.Contains(got, "render_html") || strings.Contains(got, "remote_control") {
+			t.Fatalf("%s child instructions name tools it lacks: %q", c.name, got)
 		}
 		if got := c.build(side); strings.Contains(got, "render_html") {
 			t.Fatalf("%s sidechat instructions should not advertise render_html: %q", c.name, got)

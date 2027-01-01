@@ -259,6 +259,37 @@ func TestANodeShowsWhatItIsInItsPanel(t *testing.T) {
 	s.shot("panel-workflow-node")
 }
 
+// What a node is told reads formatted where it cannot be changed, and as a line
+// without marks on the node.
+func TestWhatANodeIsToldReadsFormatted(t *testing.T) {
+	a := newFakeApp()
+	own := a.homes[devRemote]
+	t0, _ := own.template(flow.BuiltInDevelopment)
+	told := t0.Drawing.Clone()
+	for i, n := range told.Nodes {
+		if n.ID == "build" {
+			told.Nodes[i].Work = "## Goal\n\nDo the items **one by one**, and run `go vet`:\n\n- read the plan\n- [ ] ask when in doubt"
+		}
+	}
+	sc := play()
+	sc.hold = func(node string, _ int) bool { return node == "build" }
+	sc.asking("accept")
+	own.start("run-1", agentproto.FlowStart{Name: wanted, Wanted: wanted, Template: t0.ID, Version: t0.Version, Drawing: told, Project: kongProject, Folder: "/work/kong-wf",
+		Who: agentproto.FlowAgent{Agent: agentproto.EngineCodex}}, sc)
+	s := showPage(t, a, 1280, 800)
+	s.pressNode("build")
+	s.has("Do the items one by one, and run go vet:", "ask when in doubt")
+	s.hasNot("**one by one**", "## Goal")
+	s.shot("panel-told")
+	for text, want := range map[string]string{
+		"## Goal\nmore": "Goal", "- [x] **ask** first": "ask first", "> - quoted": "quoted", "#12 comes first": "#12 comes first", "-5 degrees": "-5 degrees", "* * *": "*",
+	} {
+		if got := plainLine(text); got != want {
+			t.Errorf("%q reads %q, want %q", text, got, want)
+		}
+	}
+}
+
 // A run is paused, resumed, and ended from the bar at the top, and removed
 // once it is over, after a yes.
 func TestARunIsPausedEndedAndRemoved(t *testing.T) {

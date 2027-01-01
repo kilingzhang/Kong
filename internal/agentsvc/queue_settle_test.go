@@ -26,7 +26,7 @@ func TestMessageDuringSettlementStartsTheNextTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := false
-	hc := NewHookChain(e.svc.ProfileRegistry())
+	hc := NewHookChain()
 	hc.Register(&stubSchedulerModule{id: "goal", order: OrderGoal,
 		settledFn: func(ctx context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 			if !sent {

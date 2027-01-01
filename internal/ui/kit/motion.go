@@ -367,9 +367,11 @@ func DesktopPressScaleFromTouch(touchScale float32) float32 {
 	return 1 - (1-touchScale)*0.60
 }
 
-// applyAttachedPopoverMotion gives anchored popovers origin-aware scale+fade
-// enter animations using the unified motion language without intercepting
-// multi-stage dynamic popover sizing or layout bounds.
+// popoverLeaves is how long a menu takes to go.
+const popoverLeaves = 130 * time.Millisecond
+
+// ApplyAttachedPopoverMotion has a popover grow out of what opened it and shrink
+// back there, without touching how its panel is laid out.
 func ApplyAttachedPopoverMotion(c *ui.Context, panel ui.Element) {
 	if c == nil {
 		return
@@ -378,6 +380,11 @@ func ApplyAttachedPopoverMotion(c *ui.Context, panel ui.Element) {
 	if MotionContextDisabled(c) {
 		return
 	}
+	// It goes the way it came, only quicker: the user is done with it.
+	panel.Transition(ui.ElementTransition{
+		Duration: -1, ExitDuration: popoverLeaves, ExitEase: ui.EaseOut,
+		Exit: &ui.Motion{Opacity: 0, Scale: 0.97},
+	})
 	mode := MotionContextMode(c)
 	anim := MotionPopoverAnim(mode)
 	inited := ui.Local(panel, "attached-pop-init", func() bool { return false })
@@ -392,34 +399,16 @@ func ApplyAttachedPopoverMotion(c *ui.Context, panel ui.Element) {
 	}
 }
 
-// applyAdaptiveDialogMotion adds smooth enter/exit transitions to DialogBase
-// backdrops and panels: centered fade+scale on desktop and slide-down exit on
-// phone sheets (skipped when drag-dismissed so drag velocity handoff never
-// double-animates).
-func ApplyAdaptiveDialogMotion(c *ui.Context, backdrop, panel ui.Element, sheet bool, dismissedByDrag bool) {
+// ApplyAdaptiveDialogMotion lets a dialog in the middle of a window come in and
+// go softly. A sheet, which comes from the window's edge and goes back there, has
+// SheetLeaves instead.
+func ApplyAdaptiveDialogMotion(c *ui.Context, backdrop, panel ui.Element) {
 	if c == nil {
 		return
 	}
 	if MotionContextDisabled(c) {
 		backdrop.Transition(ui.ElementTransition{Duration: -1})
 		panel.Transition(ui.ElementTransition{Duration: -1})
-		return
-	}
-	if sheet {
-		if dismissedByDrag {
-			return
-		}
-		backdrop.Transition(ui.ElementTransition{
-			Duration:     160 * time.Millisecond,
-			ExitDuration: 150 * time.Millisecond,
-			Ease:         MotionEaseOut,
-			Exit:         &ui.Motion{Opacity: 0},
-		})
-		panel.Transition(ui.ElementTransition{
-			ExitDuration: 185 * time.Millisecond,
-			ExitEase:     MotionEaseOut,
-			Exit:         &ui.Motion{YPercent: 100},
-		})
 		return
 	}
 	mode := MotionContextMode(c)
@@ -631,6 +620,19 @@ func ApplySubtleFadeEnterExit(c *ui.Context, el ui.Element, yOffset float32) ui.
 		ExitEase:     MotionEaseOut,
 		Enter:        &ui.Motion{Y: yOffset, Opacity: 0.01, Scale: 0.97, Blur: 1.5},
 		Exit:         &ui.Motion{Y: yOffset, Opacity: 0, Scale: 0.97, Blur: 1.5},
+	})
+}
+
+// ApplyCardEnterExit has a card that opens over the page come from y beside its
+// place and go back there. What is in it and where it stands changes at once.
+func ApplyCardEnterExit(c *ui.Context, el ui.Element, y float32) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
+		return el
+	}
+	anim := MotionPopoverAnim(MotionContextMode(c))
+	return el.Transition(ui.ElementTransition{
+		Animation: &anim, Colors: true, ExitDuration: popoverLeaves, ExitEase: ui.EaseOut,
+		Enter: &ui.Motion{Y: y, Scale: 0.97}, Exit: &ui.Motion{Y: y, Scale: 0.97},
 	})
 }
 

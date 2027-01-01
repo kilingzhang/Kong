@@ -3,7 +3,9 @@
 package remotehostsvc
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"iter"
 
 	"kong/internal/remotehost"
@@ -124,13 +126,25 @@ func (w *winHostAdapter) SendInput(ctx context.Context, events []remotehost.Inpu
 	return w.svc.SendInput(ctx, in)
 }
 
-// Diagnostics tells which encoder makes the pictures. Windows counts nothing
-// else yet; those counters stay at zero.
+// Diagnostics tells which encoder makes the pictures, and how much input went
+// to a window that takes none from Kong. Windows counts nothing else yet; those
+// counters stay at zero.
 func (w *winHostAdapter) Diagnostics(ctx context.Context, encoderID string) (remotehost.Diagnostics, error) {
 	enc, err := w.svc.Encoder(ctx, encoderID)
-	return remotehost.Diagnostics{Capture: remotehost.CaptureDiagnostics{
-		Codec: string(enc.Codec), Hardware: enc.Hardware, EncOutputs: enc.Pictures, LastError: enc.Refused,
-	}}, err
+	input, inputErr := w.svc.InputCount(ctx)
+	return remotehost.Diagnostics{
+		Capture: remotehost.CaptureDiagnostics{
+			Codec: string(enc.Codec), Hardware: enc.Hardware, EncOutputs: enc.Pictures, LastError: enc.Refused,
+		},
+		Input: remotehost.InputDiagnostics{Rejected: input.Refused, LastRejectReason: input.Why},
+	}, cmp.Or(err, inputErr)
+}
+
+// Reach tells whether Kong's helper answers, and whether the screen shows
+// something that nothing but the helper gets at.
+func (w *winHostAdapter) Reach(ctx context.Context) (ready, needed bool, err error) {
+	st, err := w.svc.Reach(ctx)
+	return st.Ready, st.Needed, err
 }
 
 func (w *winHostAdapter) ReleaseInput() error {
@@ -215,6 +229,35 @@ func (w *winHostAdapter) WindowAction(ctx context.Context, pid int, windowID uin
 
 func (w *winHostAdapter) WindowSnapshot(ctx context.Context, windowID uint32) ([]byte, error) {
 	return w.svc.WindowSnapshot(ctx, windowID)
+}
+
+func (w *winHostAdapter) TextField(ctx context.Context, displayID uint32) (remotehost.TextField, error) {
+	displays, err := w.svc.Displays(ctx)
+	if err != nil {
+		return remotehost.TextField{}, err
+	}
+	caret, ok := systemCaret()
+	if !ok {
+		return remotehost.TextField{}, nil
+	}
+	for _, d := range displays {
+		if d.ID != displayID && (displayID != 0 || !d.IsMain) || d.Width <= 0 || d.Height <= 0 {
+			continue
+		}
+		x, y := (caret.x-d.X)/float64(d.Width), (caret.y-d.Y)/float64(d.Height)
+		if x >= 0 && x <= 1 && y >= 0 && y <= 1 {
+			return remotehost.TextField{Editable: true, HasSpot: true, X: x, Y: y}, nil
+		}
+	}
+	return remotehost.TextField{Editable: true}, nil
+}
+
+func (w *winHostAdapter) DropFiles(context.Context, []string, uint32, float64, float64) (remotehost.FileDrop, error) {
+	return remotehost.FileDrop{}, errors.ErrUnsupported
+}
+
+func (w *winHostAdapter) IdleSeconds(context.Context) (float64, error) {
+	return secondsSinceInput()
 }
 
 func (w *winHostAdapter) RestoreWindows(ctx context.Context) error {

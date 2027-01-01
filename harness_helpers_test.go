@@ -21,7 +21,6 @@ import (
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
-	"kong/locales"
 	"log"
 	"math"
 	"os"
@@ -680,20 +679,6 @@ func (d *richTestVideoDecoder) Rewind() error {
 }
 
 func (d *richTestVideoDecoder) Duration() time.Duration { return 12 * time.Second }
-
-func (a *app) orchestratorGlobalSlotModels(tx locales.Messages) (plannerName, executorName string) {
-	plannerName = tx.SchedProfilesSlotPlanner()
-	executorName = tx.SchedProfilesSlotExecutor()
-	for _, prof := range a.settings.ExecutionProfilesList() {
-		switch strings.ToLower(strings.TrimSpace(prof.ID)) {
-		case agentproto.ProfileSlotPlanner:
-			plannerName = a.settings.ProfileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
-		case agentproto.ProfileSlotExecutor:
-			executorName = a.settings.ProfileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
-		}
-	}
-	return plannerName, executorName
-}
 
 func (a *app) selectTheme(t prefs.AppTheme) {
 	settingsui.SelectTheme(&a.prefs.Themes, t)

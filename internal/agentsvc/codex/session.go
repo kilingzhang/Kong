@@ -324,7 +324,6 @@ func (s *Session) prepareHostThread(rpcCtx context.Context, opts prepareHostThre
 		PromptPrefix:        opts.req.PromptPrefix,
 		AppendContext:       slices.Clone(opts.req.AppendContext),
 		UserTurnContext:     slices.Clone(opts.req.UserTurnContext),
-		AllowedTools:        slices.Clone(opts.req.AllowedTools),
 		IsSchedulerTurn:     opts.req.IsSchedulerTurn,
 	}
 	devInstr, hasScheduled := s.driver.svc.ComposeCodexDeveloperInstructions(sess, proj, plan, opts.req.Profile)
@@ -363,6 +362,11 @@ func (s *Session) buildTurnStartParams(rpcCtx context.Context, in turnStartParam
 			// let: that is work, and work is a helper's. Kong's tools do not
 			// go by this.
 			sandboxPolicy, approvalPolicy = protocol.SandboxPolicyReadOnly{}, protocol.AskForApproval(protocol.ApprovalPolicyNever)
+			approvalsReviewer = protocol.ApprovalsReviewerUser
+		}
+		if lock := s.driver.svc.StepLock(s.sessionID); lock != nil {
+			// Nobody asked for this work, so nobody is asked to let it do more.
+			sandboxPolicy, approvalPolicy = stepPolicy(lock), protocol.AskForApproval(protocol.ApprovalPolicyNever)
 			approvalsReviewer = protocol.ApprovalsReviewerUser
 		}
 	}
@@ -692,9 +696,6 @@ func ApprovalsReviewerForRuntimeMode(mode string) protocol.ApprovalsReviewer {
 }
 
 func hasActiveSchedulerReusingDevInstr(sess agentproto.Session) bool {
-	if sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled {
-		return true
-	}
 	if sess.Schedulers.Goal != nil && strings.EqualFold(strings.TrimSpace(sess.Schedulers.Goal.Status), "active") {
 		return true
 	}

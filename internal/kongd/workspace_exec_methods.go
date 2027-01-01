@@ -141,7 +141,7 @@ func (s *Server) handleWorkspaceExec(ctx context.Context, p kongproto.Principal,
 	var execErr *kongproto.APIError
 	started := time.Now()
 	changed, gen, _ := lease.CaptureChangesDuring(func() error {
-		execOut, execErr = s.runRemoteExecHere(ctx, newRemoteExecCaller(p, lease.Attachment.SessionID), resolved)
+		execOut, execErr = s.runRemoteExecHere(ctx, newRemoteExecCaller(p, lease.Attachment.SessionID), resolved, nil)
 		if execErr != nil {
 			return execErr
 		}

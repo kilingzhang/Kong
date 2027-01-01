@@ -48,84 +48,54 @@ func (s *Controller) sessionStalled(sess agentproto.Session) bool {
 		kit.SessionHasActiveTurnStall(sess)
 }
 
+// sessionAttentionRank is the call of a row on the user. A hive speaks for its
+// chat: only what waits for the user counts there, not what its agents wrote.
 func (s *Controller) sessionAttentionRank(sess agentproto.Session) (int, bool) {
-	pending, approvals := s.SessionPendingCounts(sess)
-	if pending > 0 {
-		if kit.SessionHasPendingApproval(sess, pending, approvals) {
+	if pending, approvals := s.SessionPendingCounts(sess); pending > 0 {
+		if s.rowAsksApproval(sess, pending, approvals) {
 			return sidebarAttentionPendingApproval, true
 		}
 		return sidebarAttentionAwaitingInput, true
 	}
-	if s.sessionStalled(sess) {
+	if _, room := s.roomRow(sess.ID); room {
+		return sidebarAttentionNone, false
+	}
+	unread := s.RowUnread(sess)
+	switch {
+	case s.sessionStalled(sess):
 		return sidebarAttentionStall, true
-	}
-	if !kit.SessionHasActiveWork(sess) && sess.HasUnread && sess.Status == "error" {
+	case unread && sess.Status == "error":
 		return sidebarAttentionError, true
-	}
-	if kit.SessionHasPlanReady(sess) {
+	case unread && kit.SessionHasPlanReady(sess):
 		return sidebarAttentionPlanReady, true
-	}
-	if !kit.SessionHasActiveWork(sess) && sess.HasUnread {
+	case unread:
 		return sidebarAttentionUnread, true
 	}
 	return sidebarAttentionNone, false
 }
 
 func (s *Controller) familyAttentionRank(fam SessionFamily) (int, bool) {
-	if r, room := s.roomRow(fam.Parent.ID); room {
-		return s.roomAttentionRank(fam, r)
-	}
-	best := sidebarAttentionNone
-	found := false
-	check := func(sess agentproto.Session) {
-		if r, ok := s.sessionAttentionRank(sess); ok && r < best {
-			best = r
-			found = true
-		}
-	}
-	check(fam.Parent)
+	best, _ := s.sessionAttentionRank(fam.Parent)
 	for i := range fam.Children {
-		check(fam.Children[i])
+		rank, _ := s.sessionAttentionRank(fam.Children[i])
+		best = min(best, rank)
 	}
-	return best, found
-}
-
-// roomAttentionRank is a room's call on the person: a question waiting on
-// them, or a member asking for an approval. A member that finished, failed or
-// has unread replies does not count; the room speaks for its members.
-func (s *Controller) roomAttentionRank(fam SessionFamily, r RoomRow) (int, bool) {
-	for i := range fam.Children {
-		pending, approvals := s.SessionPendingCounts(fam.Children[i])
-		if pending > 0 && kit.SessionHasPendingApproval(fam.Children[i], pending, approvals) {
-			return sidebarAttentionPendingApproval, true
-		}
-	}
-	if r.Waiting > 0 {
-		return sidebarAttentionAwaitingInput, true
-	}
-	return sidebarAttentionNone, false
+	return best, best != sidebarAttentionNone
 }
 
 func (s *Controller) summarizeBucketAlerts(families []SessionFamily) DrawerAlertSummary {
 	var sum DrawerAlertSummary
 	add := func(sess agentproto.Session) {
-		if s.SessionPendingCount(sess) > 0 {
+		switch prio := s.rowPriority(sess); {
+		case prio == sidebarNeedsInput:
 			sum.Pending++
-			return
-		}
-		if s.sessionStalled(sess) {
+		case s.sessionStalled(sess):
 			sum.Stalled++
-			return
-		}
-		if kit.SessionHasActiveWork(sess) {
+		case s.RowWorks(sess):
 			sum.Running++
-			return
-		}
-		if sess.HasUnread && sess.Status == "error" {
+		case prio == sidebarUnreadFailure:
 			sum.Failed++
-			return
-		}
-		if sess.HasUnread {
+		case prio == sidebarUnreadResult:
 			sum.Unread++
 		}
 	}
@@ -150,14 +120,14 @@ func (s *Controller) sessionRecentlyReadAt(sess agentproto.Session, now time.Tim
 	if now.UnixMilli()-*sess.LastReadAt >= sidebarRecentlyReadWindow.Milliseconds() {
 		return false
 	}
-	if sess.HasUnread || sess.SettledAt != nil || kit.SessionHasActiveWork(sess) || s.sessionNeedsAttention(sess) {
+	if sess.HasUnread || sess.SettledAt != nil || s.RowWorks(sess) || s.sessionNeedsAttention(sess) {
 		return false
 	}
 	return true
 }
 
 func (s *Controller) sessionIsFocusedAt(sess agentproto.Session, now time.Time) bool {
-	return kit.SessionHasActiveWork(sess) || s.sessionNeedsAttention(sess) || s.sessionRecentlyReadAt(sess, now)
+	return s.RowWorks(sess) || s.sessionNeedsAttention(sess) || s.sessionRecentlyReadAt(sess, now)
 }
 
 func familyLastReadAtMs(fam SessionFamily) int64 {
@@ -181,17 +151,6 @@ func (s *Controller) filterFamiliesBySession(pred func(agentproto.Session) bool,
 		for _, fam := range bucket {
 			parentSeen := seen[fam.Parent.ID]
 			seen[fam.Parent.ID] = true
-			// A room stays whole: its members fold under it, never beside it.
-			// A question of its own counts too, though none of them has it.
-			if r, room := s.roomRow(fam.Parent.ID); room {
-				if !parentSeen && (r.Waiting > 0 || pred(fam.Parent) || slices.ContainsFunc(fam.Children, pred)) {
-					out = append(out, fam)
-				}
-				for i := range fam.Children {
-					seen[fam.Children[i].ID] = true
-				}
-				continue
-			}
 			keepParent := !parentSeen && pred(fam.Parent)
 			var keptChildren []agentproto.Session
 			for i := range fam.Children {
@@ -270,8 +229,7 @@ func (s *Controller) desktopAttentionFamilies(working, pinned, recents, schedule
 
 // focusedBuckets sorts what the Pulse button of the desktop and the phone's
 // Pulse leave in the list: what needs the user, what was read a short while ago
-// and what is at work. Sessions skip names are left out, unless they belong to a
-// hive, which stays whole.
+// and what is at work. Sessions skip names are left out.
 func (s *Controller) focusedBuckets(now time.Time, skip func(agentproto.Session) bool, working, pinned, recents, scheduled, older []SessionFamily) (attention, recentlyRead, running []SessionFamily) {
 	focused := s.filterFamiliesBySession(func(sess agentproto.Session) bool {
 		return (skip == nil || !skip(sess)) && s.sessionIsFocusedAt(sess, now)
@@ -325,30 +283,18 @@ func (s *Controller) desktopRunningFamilies(working, pinned, recents, scheduled 
 	var out []rankedSession
 	seen := make(map[string]bool)
 	addSession := func(sess agentproto.Session) {
-		if seen[sess.ID] || !kit.SessionHasActiveWork(sess) {
+		if seen[sess.ID] || !s.RowWorks(sess) {
 			return
 		}
 		seen[sess.ID] = true
 		out = append(out, rankedSession{
 			sess:     sess,
-			priority: sidebarPriority(sess, s.SessionPendingCount(sess)),
+			priority: s.rowPriority(sess),
 			actMs:    max(sess.UpdatedAt, sess.CreatedAt),
 		})
 	}
-	rooms := map[string]SessionFamily{}
 	for _, bucket := range [][]SessionFamily{working, pinned, recents, scheduled} {
 		for _, fam := range bucket {
-			// A busy room shows as one row with its members under it.
-			if _, room := s.roomRow(fam.Parent.ID); room {
-				if _, dup := rooms[fam.Parent.ID]; !dup && slices.ContainsFunc(fam.Children, kit.SessionHasActiveWork) {
-					rooms[fam.Parent.ID] = fam
-					out = append(out, rankedSession{sess: fam.Parent, priority: sidebarPriority(fam.Parent, 0), actMs: max(fam.Parent.UpdatedAt, fam.Parent.CreatedAt)})
-				}
-				for i := range fam.Children {
-					seen[fam.Children[i].ID] = true
-				}
-				continue
-			}
 			addSession(fam.Parent)
 			for i := range fam.Children {
 				addSession(fam.Children[i])
@@ -366,10 +312,6 @@ func (s *Controller) desktopRunningFamilies(working, pinned, recents, scheduled 
 	})
 	res := make([]SessionFamily, len(out))
 	for i := range out {
-		if fam, room := rooms[out[i].sess.ID]; room {
-			res[i] = fam
-			continue
-		}
 		res[i] = SessionFamily{Parent: out[i].sess}
 	}
 	return res
@@ -451,7 +393,7 @@ func (s *Controller) computeDesktopTriageCounts(working, pinned, recents, schedu
 			return
 		}
 		seenSess[sess.ID] = true
-		if kit.SessionHasActiveWork(sess) {
+		if s.RowWorks(sess) {
 			counts.RunningCount++
 		}
 	}
@@ -470,17 +412,6 @@ func (s *Controller) computeDesktopTriageCounts(working, pinned, recents, schedu
 						counts.AttentionHasFailed = true
 					}
 				}
-			}
-			if _, room := s.roomRow(fam.Parent.ID); room {
-				// The Running list shows a busy room as one row.
-				if !seenSess[fam.Parent.ID] && slices.ContainsFunc(fam.Children, kit.SessionHasActiveWork) {
-					counts.RunningCount++
-				}
-				seenSess[fam.Parent.ID] = true
-				for i := range fam.Children {
-					seenSess[fam.Children[i].ID] = true
-				}
-				continue
 			}
 			considerRunning(fam.Parent)
 			for i := range fam.Children {
@@ -591,7 +522,7 @@ func (s *Controller) renderDesktopTriageBar(
 						kit.ApplySharedSelectionMatch(c, glideBg, sidebarTriageMatchKey{})
 					}
 					if spec.hasDot {
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(spec.dot).Shrink(0)
+						kit.RenderStatusDot(c, 6, spec.dot)
 					}
 					ui.Text(c, spec.label).FontSize(pillFont).FontWeight(weight).TextColor(fg).SingleLine()
 					if spec.count > 0 {

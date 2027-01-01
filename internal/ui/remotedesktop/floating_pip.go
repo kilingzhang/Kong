@@ -213,7 +213,7 @@ func (r *Controller) renderRDMiniControls(c *ui.Context, ch rdChromePalette, tx 
 			case controlling:
 				ui.Box(c.Key("rd-pip-controlling-dot")).Size(20, 20).Margin(4, 4, 0, 0).Radius(10).Center().
 					Background(ui.RGBA(17, 19, 27, 0.62)).Label(tx.RemoteDesktopControlling()).Children(func() {
-					ui.Box(c).Size(7, 7).Radius(3.5).Background(ch.emerald)
+					kit.RenderStatusDot(c, 7, ch.emerald)
 				})
 			}
 		})
@@ -241,7 +241,7 @@ func (r *Controller) renderRDMiniBar(c *ui.Context, ch rdChromePalette, tx local
 		Background(ui.RGBA(17, 19, 27, 0.86)).
 		Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
 		Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.32)).Children(func() {
-		dot := func() { ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(dotCol).Shrink(0) }
+		dot := func() { kit.RenderStatusDot(c, 6, dotCol) }
 		if !controlling {
 			dot()
 		}

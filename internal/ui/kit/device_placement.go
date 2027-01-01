@@ -104,50 +104,55 @@ func RenderDevicePlacementNoMatch(c *ui.Context, key string, p Palette, tx local
 	}
 }
 
-// RenderDevicePlacementField is Run on Another Device as a form field, for
-// a scheduled task: a pop-up button that names the device that runs it and
-// opens the panel.
-func RenderDevicePlacementField(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState, options DevicePlacementOptions) {
-	label := FirstDisplayHostLabelOr(tx.DevicePlacementThisDevice(), options.HostLabel)
-	switch {
+// DevicePlacementName is the device that runs an agent, by the name it has in
+// the agent's line: "" where the work stays on the device it is on already.
+func DevicePlacementName(tx locales.Messages, state *DevicePlacementState, options DevicePlacementOptions) string {
+	switch target := state.Target(); {
 	case state.Requirements != nil:
-		label = tx.RunElsewhereKongPicks()
-	case state.Target() != "":
-		var cards []kongproto.NodeCard
-		if options.Cards != nil {
-			cards = options.Cards()
+		if labels := state.Requirements.Labels; len(labels) > 0 {
+			return tx.RunElsewhereKongPicks() + ": " + strings.Join(labels, ", ")
 		}
-		label = FirstNonEmptyString(devicePlacementCardLabel(cards, state.Target(), ""), state.Target())
+		return tx.RunElsewhereKongPicks()
+	case target == "":
+		return ""
+	case options.Cards != nil:
+		return FirstDisplayHostLabelOr(tx.DevicesUnnamed(), devicePlacementCardLabel(options.Cards(), target, ""), target)
+	default:
+		return FirstDisplayHostLabelOr(tx.DevicesUnnamed(), target)
 	}
-	t := c.Theme()
-	_, _, _, _, _, _, segmentColor, _ := SettingsSurfacesFor(t)
-	fill := segmentColor
-	if t.Dark {
-		fill = t.Background.Mix(ui.Hex("#ffffff"), .08)
+}
+
+// RenderDevicePlacementPicks is Run on Another Device in the card of an agent:
+// the devices side by side, and under them what keeps the picked one from
+// opening the project's files, or what Kong picks one by. There is nothing to
+// pick while the user has a single device.
+func RenderDevicePlacementPicks(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState, options DevicePlacementOptions) {
+	d := placementPen{key: key, p: p, tx: tx, surf: AgentSurfaces(1, c.Theme(), p), state: state, options: options, card: true, disabled: options.Disabled}
+	if options.Cards != nil {
+		d.cards = options.Cards()
 	}
-	b := ui.ButtonBase(c.Key(key+"-field")).Role(ui.RolePopUpButton).Label(tx.RunElsewhereRunsOn()+": "+label).
-		Disabled(options.Disabled).Expanded(state.Open).
-		Height(WorkspaceControlSize(c, 26)).Padding(0, 9, 0, 11).Gap(6).Radius(7).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(180).Border(1, t.Text.Alpha(.12))
-	switch {
-	case b.Pressed():
-		fill = fill.Mix(t.Text, .07)
-	case TouchHover(c, b):
-		fill = fill.Mix(t.Text, .035)
+	choices := devicePlacementChoices(tx, state, d.cards, options)
+	if len(choices) < 2 && state.Requirements == nil && state.Target() == "" {
+		return
 	}
-	b.Background(fill)
-	ApplyHoverColorTransition(c, b)
-	b.Children(func() {
-		ui.Text(c, label).FontSize(FontBody).FontWeight(WeightMedium).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1)
-		ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
-			ChevronUpDown.StandardView(c, t.TextMuted)
-		})
-	})
-	b.OnClick(func() {
-		PlayTouchHapticSelection(c)
-		state.Open = !state.Open
-	})
-	RenderDevicePlacementPanel(c, key, p, tx, state, b, options)
+	picks := make([]WhoPick, 0, len(choices)+1)
+	for _, choice := range choices {
+		picks = append(picks, WhoPick{Key: "on-" + choice.serverID, Label: choice.label, On: choice.selected, Off: d.disabled || choice.blocked, Run: func() { state.take(choice) }})
+	}
+	kong := devicePlacementChoice{pick: true, label: tx.RunElsewhereKongPicks(), selected: state.Requirements != nil}
+	picks = append(picks, WhoPick{Key: "on-pick", Label: kong.label, On: kong.selected, Off: d.disabled, Run: func() { state.take(kong) }})
+	RenderWhoPicks(c, p, tx.RoomStartComputer(), picks)
+	for _, choice := range choices {
+		if choice.blocked {
+			RenderWhoHint(c, p, choice.label+" · "+choice.detail)
+		}
+	}
+	if card := selectedRemotePlacementCard(choices); card != nil {
+		d.warning(c, card)
+	}
+	if state.Requirements != nil {
+		d.requirements(c)
+	}
 }
 
 // placementPen draws the parts of Run on Another Device.
@@ -160,6 +165,7 @@ type placementPen struct {
 	options  DevicePlacementOptions
 	cards    []kongproto.NodeCard
 	sheet    bool
+	card     bool // in the card of an agent, which has its own edge
 	disabled bool
 }
 
@@ -484,25 +490,26 @@ func (d placementPen) choice(c *ui.Context, choice devicePlacementChoice) {
 	})
 	row.OnClick(func() {
 		PlayTouchHapticSelection(c)
-		state.MountSetupErr = ""
-		state.NoMatch = false
-		switch {
-		case choice.pick:
-			if state.Requirements == nil {
-				state.Requirements = &kongproto.DeviceRequirements{}
-			}
-			state.TargetServerID = ""
-			state.reveal = true
-			return // Its requirements follow.
-		case choice.serverID == "":
-			state.TargetServerID = ""
-		default:
-			state.TargetServerID = choice.serverID
-		}
-		state.Requirements = nil
-		// A device that lacks file access says under the list how to get it.
-		state.Open = choice.needsAccess
+		state.take(choice)
 	})
+}
+
+// take has the agent run on what was picked.
+func (state *DevicePlacementState) take(choice devicePlacementChoice) {
+	state.MountSetupErr = ""
+	state.NoMatch = false
+	if choice.pick {
+		if state.Requirements == nil {
+			state.Requirements = &kongproto.DeviceRequirements{}
+		}
+		state.TargetServerID = ""
+		state.reveal = true
+		return // Its requirements follow.
+	}
+	state.TargetServerID = choice.serverID
+	state.Requirements = nil
+	// A device that lacks file access says under the list how to get it.
+	state.Open = choice.needsAccess
 }
 
 // warning explains why the picked device cannot open the project's files
@@ -526,9 +533,12 @@ func (d placementPen) warning(c *ui.Context, card *kongproto.NodeCard) {
 		refresh = false
 	}
 	box := ui.Column(c.Key(d.key+"-warning")).Shrink(0).Padding(9, 10).Radius(8).Gap(8).Background(p.WarningContainer)
-	if d.sheet {
+	switch {
+	case d.card:
+		box.Margin(4, 8)
+	case d.sheet:
 		box.Margin(2, 0, 8, 0)
-	} else {
+	default:
 		box.Margin(0, 6, 6, 6)
 	}
 	box.Children(func() {
@@ -618,9 +628,12 @@ func devicePlacementCardLabel(cards []kongproto.NodeCard, hostID, rawLabel strin
 func (d placementPen) requirements(c *ui.Context) {
 	p, tx, req := d.p, d.tx, d.state.Requirements
 	col := ui.Column(c.Key(d.key + "-requirements")).FillWidth().Shrink(0).Gap(8)
-	if d.sheet {
+	switch {
+	case d.card:
+		col.Padding(2, 8, 6, 8)
+	case d.sheet:
 		col.Padding(2, d.rowPadX(), 10, d.rowPadX())
-	} else {
+	default:
 		col.Padding(2, 14, 12, 14)
 	}
 	col.Children(func() {

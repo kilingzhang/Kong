@@ -32,11 +32,12 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		agentproto.CtrlMCPToolRoomOpen, agentproto.CtrlMCPToolRoomInvite, agentproto.CtrlMCPToolRoomSay,
 		agentproto.CtrlMCPToolRoomTask, agentproto.CtrlMCPToolRoomRead,
 		"render_html", "render_ui", "preview_html", "preview_ui",
-		"plan_exit", "plan_enter", "goal_complete", "bot_offer", "bot_react", "bot_progress", "bot_memory", "bot_life", "bot_photo", "bot_voice", "routine", "kong_api",
-		agentproto.CtrlMCPToolBotSay, agentproto.CtrlMCPToolBotWork, agentproto.CtrlMCPToolBotGlance, agentproto.CtrlMCPToolBotRecall, agentproto.CtrlMCPToolBotKeep,
+		"goal_complete", "bot_offer", "bot_react", "bot_progress", "bot_memory", "bot_life", "bot_photo", "bot_voice", "routine", "kong_api",
+		agentproto.CtrlMCPToolBotSay, agentproto.CtrlMCPToolBotWork, agentproto.CtrlMCPToolBotGlance, agentproto.CtrlMCPToolBotRecall, agentproto.CtrlMCPToolBotKeep, agentproto.CtrlMCPToolBotCopy,
 		agentproto.CtrlMCPToolBotApps, agentproto.CtrlMCPToolBotAppCall,
 		agentproto.CtrlMCPToolSecretRequest, agentproto.CtrlMCPToolSecretRun,
-		agentproto.CtrlMCPToolPersonalApps, agentproto.CtrlMCPToolBrowser, agentproto.CtrlMCPToolHandOver:
+		agentproto.CtrlMCPToolPersonalApps, agentproto.CtrlMCPToolBrowser, agentproto.CtrlMCPToolHandOver,
+		agentproto.CtrlMCPToolRemoteControl:
 		return name, true
 	default:
 		return "", false
@@ -187,6 +188,9 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 	}
 	if name == agentproto.CtrlMCPToolPersonalApps {
 		return controlMCPPersonalAppStepLabel(tx, args, running, item.Status == "failed" || item.Status == "declined"), true
+	}
+	if name == agentproto.CtrlMCPToolRemoteControl {
+		return controlMCPScreenStepLabel(tx, args, running, item.Status == "failed" || item.Status == "declined"), true
 	}
 	if label, ok := controlMCPBrowserStepLabel(tx, name, args, running, item.Status == "failed" || item.Status == "declined"); ok {
 		return label, true
@@ -409,6 +413,40 @@ func controlMCPBrowserStepLabel(tx locales.Messages, name string, args map[strin
 		return tx.CtrlMcpBrowserUpload(), true
 	}
 	return tx.CtrlMcpBrowserUsed(), true
+}
+
+// stepIsPicture reports a step that is there for its picture: one an agent
+// looked at, or the screen after it used remote control.
+func stepIsPicture(item *AgentRenderItem) bool {
+	if item.Kind == "image_view" {
+		return true
+	}
+	if item.Kind != "mcp_tool" || len(item.Media) == 0 || item.Media[0].Kind != agentproto.MediaKindLocalImage {
+		return false
+	}
+	name, ok := NormalizeControlMCPToolName(item.ToolServer, item.ToolName)
+	return ok && name == agentproto.CtrlMCPToolRemoteControl
+}
+
+// controlMCPScreenStepLabel says what an agent did with remote control.
+func controlMCPScreenStepLabel(tx locales.Messages, args map[string]any, running, failed bool) string {
+	switch {
+	case failed:
+		return tx.CtrlMcpScreenFailed()
+	case running:
+		return tx.CtrlMcpScreenRunning()
+	}
+	switch jsonMapString(args, "action") {
+	case agentproto.RemoteControlLook, agentproto.RemoteControlWait:
+		return tx.CtrlMcpScreenLook()
+	case agentproto.RemoteControlClick:
+		return tx.CtrlMcpScreenClick()
+	case agentproto.RemoteControlType, agentproto.RemoteControlKey:
+		return tx.CtrlMcpScreenType()
+	case agentproto.RemoteControlPassword:
+		return tx.CtrlMcpScreenPassword()
+	}
+	return tx.CtrlMcpScreenUsed()
 }
 
 // controlMCPBotRoutineStepLabel says what a bot did with its routines, with
@@ -656,16 +694,6 @@ func controlMCPAgentStepLabel(tx locales.Messages, name string, running bool) (s
 			return tx.CtrlMcpRoomReadRunning(), true
 		}
 		return tx.CtrlMcpRoomReadDone(), true
-	case "plan_exit":
-		if running {
-			return tx.CtrlMcpPlanExitRunning(), true
-		}
-		return tx.CtrlMcpPlanExitDone(), true
-	case "plan_enter":
-		if running {
-			return tx.CtrlMcpPlanEnterRunning(), true
-		}
-		return tx.CtrlMcpPlanEnterDone(), true
 	case "goal_complete":
 		if running {
 			return tx.CtrlMcpGoalCompleteRunning(), true

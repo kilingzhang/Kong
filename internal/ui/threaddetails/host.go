@@ -67,7 +67,14 @@ type Host interface {
 	FindProject(projectID string) (agentproto.Project, bool)
 	FindSession(sessionID string) (agentproto.Session, bool)
 	SessionViewInfo(sessionID string) SessionViewInfo
-	SubagentsFor(sessionID string) []agentproto.Session
+	// OwnedChats returns the chats that belong to an owner, with up to archived of
+	// those in the archive.
+	OwnedChats(owner agentproto.SessionOwner, archived int) agentproto.OwnedChats
+	// ScheduledTaskRuns lists the chats a task opened, limit at most and the
+	// newest first, and tells how many there are, the archive included.
+	ScheduledTaskRuns(taskID string, limit int) ([]agentproto.Session, int)
+	// SessionOwner says what a chat is part of, false for one of the user's own.
+	SessionOwner(tx locales.Messages, sess agentproto.Session) (OwnerRow, bool)
 	SideChatsFor(sessionID string) []agentproto.Session
 	SideChatDisabledReason(tx locales.Messages, blockID string) string
 	SideChatAttentionKind(sessionID string) string
@@ -131,8 +138,12 @@ type Host interface {
 	ToggleRightPanel(blockID string)
 	OpenRightPanelSurface(blockID, kind, target string)
 	SwitchBlockSession(blockID, sessionID string)
-	OpenSubagentPane(subSessionID, parentBlockID string)
-	EnsureOrchestratorSplitOpen(blockID, sessionID string)
+	// OpenOwnedChat opens a chat that belongs to the chat of a block, or to the
+	// same schedule.
+	OpenOwnedChat(sess agentproto.Session, blockID string)
+	MayShowInList(sess agentproto.Session) bool
+	SetInList(sessionID string, on bool)
+	StopSession(sessionID string)
 	SelectedOpenInApp() OpenInApp
 	ResolvedOpenInApps() []OpenInApp
 	LaunchOpenInApp(appID, root string) error
@@ -150,9 +161,7 @@ type Host interface {
 	// ChatUsage returns the limits that count for the chat of a block, and reads
 	// them again when they are old.
 	ChatUsage(blockID string) []kongproto.ProviderAccountLimits
-	OrchestratorStatusLabel(tx locales.Messages, viewStatus, sessStatus string, hasItems bool, msgCount int, state *agentproto.OrchestratorState) string
 	SubagentStatusLabel(tx locales.Messages, status string) string
-	SubagentStatusTone(p kit.Palette, tones kit.AgentTones, status string) ui.Color
 	IsWorkflowSession(sub agentproto.Session) bool
 	RenderWorkflowLineageRow(c *ui.Context, args WorkflowLineageRowArgs)
 	RenderWorktreeRepoSwitcher(c *ui.Context, args WorktreeRepoSwitcherArgs)

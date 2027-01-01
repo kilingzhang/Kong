@@ -507,6 +507,7 @@ func TestDesktopDownloadsFromTheSidePanel(t *testing.T) {
 		}
 	}
 	d.a.explorer().OpenExplorerInWorkspace(d.blk.ID, "")
+	panesSettle(d.tt)
 	var row ui.Rect
 	for range 100 {
 		d.tt.Frame()

@@ -28,6 +28,10 @@ func (d *installedDriver) BinaryStatus(context.Context) (agentproto.ProviderBina
 	return agentproto.ProviderBinaryState{Driver: d.name, Installed: d.installed}, nil
 }
 
+func (d *installedDriver) ConfigureBinary(ctx context.Context, _ agentproto.ProviderBinaryConfig) (agentproto.ProviderBinaryState, error) {
+	return d.BinaryStatus(ctx)
+}
+
 // accountDriver is an installedDriver whose agent keeps an account of its own.
 type accountDriver struct {
 	*installedDriver

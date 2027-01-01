@@ -1472,7 +1472,7 @@ func TestAgentSessionSettleCascadeRPC(t *testing.T) {
 	}
 
 	parent := mkSess("Parent", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot})
-	lineageChild := mkSess("Lineage Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: parent.ID})
+	lineageChild := mkSess("Lineage Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: parent.ID})
 	grandchild := mkSess("Grandchild", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: lineageChild.ID})
 	detachedChild := mkSess("Detached Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: parent.ID})
 	manualChild := mkSess("Manual Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot})
@@ -1626,7 +1626,7 @@ func TestAgentSessionFamilyArchiveUnreadUnarchiveRPC(t *testing.T) {
 	}
 
 	parent := mkSess("Parent", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot})
-	child := mkSess("Lineage Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: parent.ID})
+	child := mkSess("Lineage Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: parent.ID})
 	manual := mkSess("Manual Child", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot})
 	detached := mkSess("Detached", agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: parent.ID})
 

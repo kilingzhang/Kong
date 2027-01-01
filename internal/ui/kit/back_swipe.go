@@ -1,6 +1,10 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	"slices"
+
+	"github.com/egoist/mygo/ui"
+)
 
 const (
 	// BackSwipeEdge is how far from the screen's left edge a swipe that goes
@@ -11,9 +15,9 @@ const (
 	backSwipeStrip = float32(16)
 	// backSwipeNarrowStrip is that beside buttons, which keep their taps.
 	backSwipeNarrowStrip = float32(10)
-	// backSwipeShift is how far to the left the page beneath stands while the
+	// PageBelowShift is how far to the left the page beneath stands while the
 	// page over it covers it, of the width, as in the system's own pages.
-	backSwipeShift = float32(0.22)
+	PageBelowShift = float32(0.30)
 	// BackSwipeShade is how dark that page is then.
 	BackSwipeShade = float32(0.18)
 )
@@ -100,15 +104,11 @@ func (b BackSwipe) FollowOver(c *ui.Context, backdrop, panel ui.Element, shade f
 	if x > 0.5 {
 		backdrop.Translate(-x, 0)
 		panel.Translate(x, 0)
-		backdrop.Background(ui.RGBA(0, 0, 0, shade*(1-min(1, x/b.width(c)))))
+		DialogShade(backdrop).Background(ui.RGBA(0, 0, 0, shade*(1-min(1, x/b.width(c)))))
 		panel.Shadow(-8, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24))
 	}
 	if back {
-		// It has left: nothing shows it leave once more.
-		panel.Opacity(0)
-		for _, e := range []ui.Element{backdrop, panel} {
-			e.Transition(ui.ElementTransition{ExitDuration: -1})
-		}
+		SheetGone(backdrop, panel)
 	}
 	return back
 }
@@ -152,7 +152,7 @@ func (b BackSwipe) Beneath(c *ui.Context, key string, x float32, under func()) {
 	covered := 1 - max(0, min(1, x/w))
 	if under != nil {
 		ui.Box(c.Key(key+"-beneath")).Absolute().Fill().IgnoreInput(true).AccessHidden(true).Clip().
-			Cache().Translate(-w*backSwipeShift*covered, 0).Children(under)
+			Cache().Translate(-w*PageBelowShift*covered, 0).Children(under)
 	}
 	ui.Box(c.Key(key + "-beneath-shade")).Absolute().Fill().IgnoreInput(true).Background(ui.RGBA(0, 0, 0, BackSwipeShade*covered))
 }
@@ -172,12 +172,73 @@ type SwipeLevel struct {
 	Back, Under func()
 }
 
-// Level draws a part of a sheet, which a swipe to the right leaves for the part
-// it was opened from.
+// swipeLevels are the parts of a sheet on the way to the one it shows.
+type swipeLevels struct {
+	names []string
+	swept bool // a finger has taken the last one away
+	last  int  // the last step but 0
+}
+
+// step notes that the sheet shows name now, and reports how it got there: 1 from
+// the part before, -1 back from one after it, 0 when nothing moves.
+func (l *swipeLevels) step(name string, first bool) int {
+	at := slices.Index(l.names, name)
+	was, swept := len(l.names)-1, l.swept
+	l.swept = false
+	switch {
+	case first:
+		l.names = append(l.names[:0], name)
+		if was < 1 {
+			return 0
+		}
+	case at < 0:
+		l.names = append(l.names, name)
+		if was < 0 {
+			return 0
+		}
+		return 1
+	case at == was:
+		return 0
+	default:
+		l.names = l.names[:at+1]
+	}
+	if swept {
+		return 0
+	}
+	return -1
+}
+
+type swipeLevelsKey struct{}
+
+// Level draws a part of a sheet, which comes in from the right over the part it
+// was opened from, and goes back there with its Back button and with a swipe. In
+// a dialog of the Mac, where nothing is swiped, the parts take turns at once.
 func (b BackSwipe) Level(c *ui.Context, l SwipeLevel, draw func()) {
 	place := ui.Column(c.Key(l.Key)).AlignSelf(ui.Stretch).Grow(1).Shrink(1).MinWidth(0).MinHeight(0).Margin(0, -l.Inset, -l.Foot, -l.Inset)
+	levels := ui.Local(place, swipeLevelsKey{}, func() swipeLevels { return swipeLevels{} })
+	step := levels.step(l.Name, l.Back == nil)
+	if !UsesTouchControls(c) {
+		step = 0
+	}
+	if step != 0 {
+		levels.last = step
+	}
+	leave := ui.ElementTransition{Duration: -1, ExitDuration: -1}
+	if !MotionContextDisabled(c) && UsesTouchControls(c) {
+		// They have no ground of their own, so that the one that goes fades too.
+		leave.ExitDuration, leave.ExitEase, leave.Exit = sheetLeaves, MotionEaseOut, &ui.Motion{XPercent: 100}
+		if levels.last > 0 {
+			place.ChildExit(ui.Motion{XPercent: -100 * PageBelowShift})
+		}
+	}
 	place.Children(func() {
-		page := ui.Column(c.Key(l.Key+"-"+l.Name)).FillWidth().Grow(1).Shrink(1).MinWidth(0).MinHeight(0).Padding(0, l.Inset).Gap(l.Gap)
+		page := ui.Column(c.Key(l.Key+"-"+l.Name)).FillWidth().Grow(1).Shrink(1).MinWidth(0).MinHeight(0).Padding(0, l.Inset).Gap(l.Gap).
+			ZIndex(len(levels.names) - 1).Transition(leave)
+		if away := comesIn(c, page, step != 0, MotionNavPushAnimForMode(MotionContextMode(c))); away > 0 && levels.last > 0 {
+			page.TranslatePercent(100*away, 0)
+		} else if away > 0 {
+			page.TranslatePercent(-100*PageBelowShift*away, 0).Opacity(1 - away)
+		}
 		gone := false
 		if l.Back != nil {
 			if b.Width == 0 {
@@ -186,19 +247,20 @@ func (b BackSwipe) Level(c *ui.Context, l SwipeLevel, draw func()) {
 			var x float32
 			x, gone = b.Follow(c, page)
 			if x > 0.5 {
-				page.ZIndex(1)
 				w := b.width(c)
 				shown := min(1, x/w)
 				// Cut off where the page begins, which has no ground of its own:
 				// the sheet may be of glass.
 				ui.Box(c.Key(l.Key + "-under")).Absolute().Left(0).Top(0).Bottom(0).Width(x).Clip().IgnoreInput(true).AccessHidden(true).Children(func() {
 					ui.Column(c).Absolute().Left(0).Top(0).Bottom(0).Width(w).Padding(0, l.Inset).Gap(l.Gap).
-						Opacity(0.4+0.6*shown).Translate(-w*backSwipeShift*(1-shown), 0).Children(l.Under)
+						Opacity(0.4+0.6*shown).Translate(-w*PageBelowShift*(1-shown), 0).Children(l.Under)
 				})
 			}
 		}
 		page.Children(draw)
 		if gone {
+			levels.swept = true
+			page.Transition(ui.ElementTransition{Duration: -1, ExitDuration: -1})
 			l.Back()
 			c.Invalidate()
 		}

@@ -9,8 +9,6 @@ import (
 const (
 	rdTouchHoldThreshold = 450 * time.Millisecond
 	rdTouchDragThreshold = float32(12)
-	rdTouchDragAntiDrag  = "anti_drag"
-	rdTouchDragClassic   = "classic_drag"
 )
 
 type rdTouchGesturePhase int
@@ -20,6 +18,7 @@ const (
 	rdTouchPhasePending
 	rdTouchPhaseScroll
 	rdTouchPhaseDrag
+	rdTouchPhasePan
 )
 
 type rdTouchPointArgs struct {
@@ -33,36 +32,24 @@ type rdTouchPointArgs struct {
 	now       time.Time
 }
 
-// rdTouchGestureState tracks mobile direct-touch anti-drag gestures:
-//   - Early slide (>= 12pt before 450ms) emits precise scroll events (touchSlideScroll).
-//   - Stationary hold >= 450ms followed by drag (>= 12pt) enters left-drag selection.
-//   - Short tap lifts as left click; stationary hold >= 450ms lifts as right click.
-//   - Classic mode enters left-drag selection immediately on >= 12pt movement.
+// rdTouchGestureState follows one finger on the computer's picture:
+//   - A slide scrolls. Where the picture is larger than its space it moves the
+//     picture instead (pans).
+//   - Holding still and then sliding drags.
+//   - A tap clicks; holding still and letting go is the right button.
 type rdTouchGestureState struct {
-	dragMode string
-	phase    rdTouchGesturePhase
-	startX   float32
-	startY   float32
-	lastX    float32
-	lastY    float32
-	startNX  float64
-	startNY  float64
-	startAt  time.Time
-	clicks   int
-	mods     []string
-}
-
-func (s *rdTouchGestureState) isClassicDrag() bool {
-	return s != nil && s.dragMode == rdTouchDragClassic
-}
-
-func (s *rdTouchGestureState) toggleMode() string {
-	if s.isClassicDrag() {
-		s.dragMode = rdTouchDragAntiDrag
-	} else {
-		s.dragMode = rdTouchDragClassic
-	}
-	return s.dragMode
+	phase   rdTouchGesturePhase
+	startX  float32
+	startY  float32
+	lastX   float32
+	lastY   float32
+	startNX float64
+	startNY float64
+	startAt time.Time
+	clicks  int
+	mods    []string
+	// pans is set where a slide moves the picture.
+	pans bool
 }
 
 func (s *rdTouchGestureState) reset() {
@@ -76,6 +63,7 @@ func (s *rdTouchGestureState) reset() {
 	s.startAt = time.Time{}
 	s.clicks = 0
 	s.mods = nil
+	s.pans = false
 }
 
 func (s *rdTouchGestureState) begin(a rdTouchPointArgs) {
@@ -109,7 +97,11 @@ func (s *rdTouchGestureState) move(a rdTouchPointArgs) []kongproto.RemoteHostInp
 		if !a.now.IsZero() && !s.startAt.IsZero() {
 			elapsed = a.now.Sub(s.startAt)
 		}
-		if !s.isClassicDrag() && elapsed < rdTouchHoldThreshold {
+		if elapsed < rdTouchHoldThreshold && s.pans {
+			s.phase = rdTouchPhasePan
+			return nil
+		}
+		if elapsed < rdTouchHoldThreshold {
 			s.phase = rdTouchPhaseScroll
 			return []kongproto.RemoteHostInputEvent{
 				{

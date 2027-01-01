@@ -7,9 +7,9 @@ import (
 )
 
 // HandoffBundle carries bounded workspace context (UnifiedDiff <= 64 KiB, CommandSummary tails <= 8 KiB each)
-// across vendor switches, Orchestrator phase flips, and Verifier reviews without sharing private vendor reasoning tokens.
+// across vendor switches without sharing private vendor reasoning tokens.
 type HandoffBundle struct {
-	Kind            string           `json:"kind"` // "user_switch" | "plan_to_exec" | "exec_to_review" | "to_verifier" | "failover"
+	Kind            string           `json:"kind"` // "user_switch", or what the caller of a turn named it
 	Instruction     string           `json:"instruction,omitempty"`
 	UnifiedDiff     string           `json:"unified_diff,omitempty"`
 	RecentCommands  []CommandSummary `json:"recent_commands,omitempty"`
@@ -39,18 +39,14 @@ type PendingHandoffState struct {
 }
 
 // SchedulerEventMeta describes a chronological 26pt scheduler_event timeline card
-// (phase handoff, 2-failure escalation, soft-gate notice, goal pause/complete, failover).
+// (an agent switch, a goal pause or completion, a turn stall).
 type SchedulerEventMeta struct {
-	Module        string                   `json:"module"`                // "goal" | "orchestrator" | "switch" | "bot" | "flow"
-	EventKind     string                   `json:"event_kind"`            // "phase_handoff" | "two_failure_escalation" | "soft_gate" | "goal_paused" | "goal_completed" | "failover"
+	Module        string                   `json:"module"`                // "goal" | "switch" | "bot" | "flow"
+	EventKind     string                   `json:"event_kind"`            // "provider_switch" | "goal_paused" | "goal_completed"
 	ReasonCode    string                   `json:"reason_code,omitempty"` // structured fixed-flow code for localized UI rendering
 	FromPhase     string                   `json:"from_phase,omitempty"`
 	ToPhase       string                   `json:"to_phase,omitempty"`
-	FromSlot      string                   `json:"from_slot,omitempty"`
 	ToSlot        string                   `json:"to_slot,omitempty"`
-	StepCount     int                      `json:"step_count,omitempty"`    // invocations since handoff when event emitted
-	StepCadence   int                      `json:"step_cadence,omitempty"`  // configured review cadence threshold
-	FailureCount  int                      `json:"failure_count,omitempty"` // consecutive command failures
 	Title         string                   `json:"title"`
 	Detail        string                   `json:"detail,omitempty"`
 	TargetTurnID  string                   `json:"target_turn_id,omitempty"`
@@ -195,6 +191,9 @@ type SessionSelectionUpdate struct {
 	ContextWindow      string
 	AlwaysThinking     *bool
 	Ultracode          *bool
+	// NextTurn leaves the running turn on what it started with, messages into it
+	// included. The selection counts from the turn after it.
+	NextTurn bool
 }
 
 // ThreadMetadataPatch updates stored Git metadata on a thread.
@@ -244,11 +243,10 @@ type IndexSnapshot struct {
 	// ProjectRefs are the projects of other computers that sessions here
 	// work on. They are kept apart so that no list takes them for projects of
 	// this computer.
-	ProjectRefs      []Project          `json:"project_refs,omitempty"`
-	Sessions         []Session          `json:"sessions"`
-	ArchivedSessions []Session          `json:"archived_sessions,omitempty"`
-	Profiles         []ExecutionProfile `json:"profiles,omitempty"`
-	Revision         uint64             `json:"revision"`
+	ProjectRefs      []Project `json:"project_refs,omitempty"`
+	Sessions         []Session `json:"sessions"`
+	ArchivedSessions []Session `json:"archived_sessions,omitempty"`
+	Revision         uint64    `json:"revision"`
 }
 
 // ModelOption describes an available provider model and its reasoning efforts.
@@ -507,12 +505,15 @@ type PendingRequest struct {
 	Card *RequestCard `json:"review,omitempty"`
 	// Parked is set on a request of a bot, which goes on without the answer.
 	// The answer starts it again.
-	Parked                bool                        `json:"parked,omitempty"`
-	ForwardedToDispatcher bool                        `json:"forwardedToDispatcher,omitempty"`
-	HandlerAttribution    string                      `json:"handlerAttribution,omitempty"`
-	SubagentSessionID     string                      `json:"subagentSessionId,omitempty"`
-	SubagentTitle         string                      `json:"subagentTitle,omitempty"`
-	ExtensionOverlays     map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
+	Parked                bool `json:"parked,omitempty"`
+	ForwardedToDispatcher bool `json:"forwardedToDispatcher,omitempty"`
+	// OnlyUser is set when nobody but the user may answer: no leading chat, no
+	// saved rule, and no permission mode.
+	OnlyUser           bool                        `json:"onlyUser,omitempty"`
+	HandlerAttribution string                      `json:"handlerAttribution,omitempty"`
+	SubagentSessionID  string                      `json:"subagentSessionId,omitempty"`
+	SubagentTitle      string                      `json:"subagentTitle,omitempty"`
+	ExtensionOverlays  map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
 }
 
 // RequestDecision supplies the user or dispatcher response to a PendingRequest.

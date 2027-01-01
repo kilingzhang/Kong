@@ -60,7 +60,7 @@ func (a *Controller) renderBotWorkAct(c *ui.Context, rc *chatPaneRenderCtx, key 
 	if projName != "" {
 		metaText = projName + " · " + statusText
 	}
-	canMove := a.AgentCanShowBotWorkInSessions(sess)
+	canMove := a.AgentMayShowInList(sess)
 	showFooter := canMove || running || sess.ShowInSessions
 	openSession := func() {
 		a.Host.TouchHapticSelection(c)
@@ -90,7 +90,7 @@ func (a *Controller) renderBotWorkAct(c *ui.Context, rc *chatPaneRenderCtx, key 
 					if running {
 						kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, kit.SidebarStatusSpritePalette(statusTone), a.Host.AgentMotionDisabled(c))
 					} else {
-						ui.Box(c).Size(7, 7).Radius(3.5).Background(statusTone)
+						kit.RenderStatusDot(c, 7, statusTone)
 					}
 				})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -114,11 +114,11 @@ func (a *Controller) renderBotWorkAct(c *ui.Context, rc *chatPaneRenderCtx, key 
 				ui.Row(c.Key("actions")).FillWidth().MinWidth(0).Padding(0, 11, 11, 33).Gap(6).AlignItems(ui.Center).Children(func() {
 					if sess.ShowInSessions {
 						ui.Row(c.Key("in-sessions")).Padding(2, 7).Radius(6).Background(p.Accent.Alpha(.12)).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
-							ui.Text(c, tx.BotsWorkInSessions()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
+							ui.Text(c, tx.HelperInList()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 						})
 					} else if canMove {
 						moveBtn := ui.ButtonBase(c.Key("move")).Padding(3, 8).Radius(6).
-							Background(p.Accent.Alpha(.12)).Label(tx.BotsWorkMoveToSessions()).Shrink(0)
+							Background(p.Accent.Alpha(.12)).Label(tx.HelperShowInList()).Shrink(0)
 						if moveBtn.Pressed() {
 							moveBtn.Background(p.Accent.Alpha(.22))
 						} else if kit.TouchHover(c, moveBtn) {
@@ -126,7 +126,7 @@ func (a *Controller) renderBotWorkAct(c *ui.Context, rc *chatPaneRenderCtx, key 
 						}
 						kit.ApplyHoverColorTransition(c, moveBtn)
 						moveBtn.Children(func() {
-							ui.Text(c, tx.BotsWorkMoveToSessions()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
+							ui.Text(c, tx.HelperShowInList()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 						})
 						sid := sess.ID
 						kit.BindTouchClick(c, moveBtn, func() {
@@ -180,124 +180,20 @@ func (a *Controller) buildBotWorkActMenuItems(
 	if canMove {
 		sid := sess.ID
 		if sess.ShowInSessions {
-			botIc := kit.BotIcon
+			listIc := kit.AgentListMinusIcon
 			items = append(items, kit.ActionSheetItem{
-				Label: tx.BotsWorkMoveToBot(),
-				Icon:  &botIc,
+				Label: tx.HelperTakeOutOfList(),
+				Icon:  &listIc,
 				Run:   func() { a.AgentSetSessionShowInSessions(sid, false) },
 			})
 		} else {
-			sessIc := kit.MobileSessionsIcon
+			listIc := kit.AgentListPlusIcon
 			items = append(items, kit.ActionSheetItem{
-				Label: tx.BotsWorkMoveToSessions(),
-				Icon:  &sessIc,
+				Label: tx.HelperShowInList(),
+				Icon:  &listIc,
 				Run:   func() { a.AgentSetSessionShowInSessions(sid, true) },
 			})
 		}
 	}
 	return items
-}
-
-// renderBotWorkPeekBanner shows a top bar when the user opens an unmoved bot
-// background session in the Sessions workbench, linking back to the Bot and
-// letting the user explicitly move the session into their Sessions list.
-func (a *Controller) renderBotWorkPeekBanner(
-	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
-	blk *kit.UIBlock, sess agentproto.Session,
-) {
-	if !sess.IsHiddenBotWork() {
-		return
-	}
-	bots := a.Host.Bots()
-	var botName, botChatID string
-	var face kit.BotFace
-	hasBot := false
-	if bots != nil {
-		if e, ok := bots.Find(kit.AgentSessionServerID(sess), sess.BotID); ok {
-			hasBot = true
-			botName = strings.TrimSpace(e.Name)
-			botChatID = e.ChatSessionID
-			face = kit.BotFace{BotAvatar: e.Avatar, Picture: bots.Picture(e), ID: e.ID, Still: true}
-		}
-	}
-
-	bannerText := tx.BotWorkBannerFromFallback()
-	backLabel := tx.BotWorkBannerBackFallback()
-	if hasBot && botName != "" {
-		bannerText = tx.BotWorkBannerFrom(botName)
-		backLabel = tx.BotWorkBannerBack(botName)
-	}
-	canMove := a.AgentCanShowBotWorkInSessions(sess)
-	narrow := kit.IsPhoneWorkspace(c)
-
-	renderLead := func() {
-		ui.Row(c.Key("lead")).Grow(1).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-			if hasBot {
-				kit.RenderBotPicture(c, face, 18)
-			} else {
-				kit.BotIcon.DrawView(c, 14, tones.Secondary, 0, true).Shrink(0)
-			}
-			ui.Text(c, bannerText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
-		})
-	}
-	renderActions := func() {
-		ui.Row(c.Key("actions")).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			if hasBot && botChatID != "" {
-				backBtn := ui.ButtonBase(c.Key("back")).Height(24).Padding(0, 8).Radius(6).
-					Background(p.Text.Alpha(.06)).Label(backLabel).Shrink(0)
-				if backBtn.Pressed() {
-					backBtn.Background(p.Pressed)
-				} else if kit.TouchHover(c, backBtn) {
-					backBtn.Background(p.Hover)
-				}
-				kit.ApplyHoverColorTransition(c, backBtn)
-				backBtn.Children(func() {
-					ui.Text(c, backLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
-				})
-				chatID := botChatID
-				kit.BindTouchClick(c, backBtn, func() {
-					a.Host.TouchHapticSelection(c)
-					a.BindActivePaneToSession(chatID)
-				})
-			}
-			if canMove {
-				moveBtn := ui.ButtonBase(c.Key("move")).Height(24).Padding(0, 9).Radius(6).
-					Background(p.Accent.Alpha(.14)).Label(tx.BotsWorkMoveToSessions()).Shrink(0)
-				if moveBtn.Pressed() {
-					moveBtn.Background(p.Accent.Alpha(.24))
-				} else if kit.TouchHover(c, moveBtn) {
-					moveBtn.Background(p.Accent.Alpha(.20))
-				}
-				kit.ApplyHoverColorTransition(c, moveBtn)
-				moveBtn.Children(func() {
-					ui.Text(c, tx.BotsWorkMoveToSessions()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
-				})
-				sid := sess.ID
-				kit.BindTouchClick(c, moveBtn, func() {
-					a.Host.TouchHapticSelection(c)
-					a.AgentSetSessionShowInSessions(sid, true)
-				})
-			} else {
-				ui.Box(c.Key("in-bot-ws")).Height(24).Padding(0, 8).Radius(6).Center().
-					Background(p.Text.Alpha(.05)).Shrink(0).Children(func() {
-					ui.Text(c, tx.BotWorkBannerInBotWorkspace()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine()
-				})
-			}
-		})
-	}
-
-	key := "bot-work-peek-" + blk.ID
-	if narrow {
-		ui.Column(c.Key(key)).FillWidth().MinWidth(0).Padding(8, 10).Gap(6).Radius(10).
-			Background(p.Text.Alpha(.035)).Border(1, tones.CardBorder).Children(func() {
-			renderLead()
-			renderActions()
-		})
-		return
-	}
-	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Padding(6, 10).Gap(10).Radius(10).AlignItems(ui.Center).
-		Background(p.Text.Alpha(.035)).Border(1, tones.CardBorder).Children(func() {
-		renderLead()
-		renderActions()
-	})
 }

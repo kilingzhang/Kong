@@ -28,6 +28,18 @@ type fpMarkdownViewState struct {
 	mdAnchor            string
 	mdAnchorVer         uint64
 	mdScroll            ui.ScrollState
+	// writing is the file while it is changed in the rendered view, which
+	// formatted says it can be. carry has that view go on where the other one
+	// was, for some frames.
+	writing   kit.MarkdownField
+	formatted bool
+	carry     fpMarkdownCarry
+}
+
+// fpMarkdownCarry is how far down a document was read, from 0 to 1.
+type fpMarkdownCarry struct {
+	part   float32
+	frames int
 }
 
 type fpStructuredViewState struct {

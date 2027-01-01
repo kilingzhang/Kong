@@ -58,31 +58,46 @@ func (s *Controller) phonePulse(c *ui.Context) *phonePulse {
 func (s *Controller) buildPhonePulse(now time.Time, cards []string) phonePulse {
 	out := phonePulse{cards: slices.Clone(cards)}
 	hasCard := func(sess agentproto.Session) bool { return slices.Contains(cards, sess.ID) }
+	// uncarded reports whether something in the row of a chat waits for the user
+	// that no card shows.
+	uncarded := func(sess agentproto.Session) bool {
+		if own, _ := s.OwnPendingCounts(sess); own > 0 && !hasCard(sess) {
+			return true
+		}
+		carded := 0
+		if s.helpers(sess.ID).Waiting > 0 {
+			for _, helper := range s.h.SessionRows().InRow(sess.ID) {
+				if own, _ := s.OwnPendingCounts(*helper); own > 0 && !hasCard(*helper) {
+					return true
+				} else if own > 0 {
+					carded++
+				}
+			}
+		}
+		r, room := s.roomRow(sess.ID)
+		return room && r.Waiting > carded
+	}
 	working, pinned, recents, scheduled, older, _, _ := s.FamilyBuckets(now)
-	attention, recent, running := s.focusedBuckets(now, hasCard, working, pinned, recents, scheduled, older)
+	attention, recent, running := s.focusedBuckets(now, func(sess agentproto.Session) bool { return hasCard(sess) && !uncarded(sess) }, working, pinned, recents, scheduled, older)
 	out.recent = recent
 	for _, fam := range attention {
-		if r, room := s.roomRow(fam.Parent.ID); room && r.Waiting == 0 && !slices.ContainsFunc(fam.Children, func(sess agentproto.Session) bool {
-			return !hasCard(sess) && s.SessionPendingCount(sess) > 0
-		}) {
-			// Its members' requests all have their cards.
-			if s.familyBucketMetrics(fam).hasActiveWork {
-				running = append(running, fam)
-			}
-			continue
-		}
-		if rank, _ := s.familyAttentionRank(fam); rank <= sidebarAttentionAwaitingInput {
-			out.waiting = append(out.waiting, fam)
-		} else {
+		rank, _ := s.familyAttentionRank(fam)
+		switch {
+		case rank > sidebarAttentionAwaitingInput:
 			out.look = append(out.look, fam)
+		case uncarded(fam.Parent) || slices.ContainsFunc(fam.Children, uncarded):
+			out.waiting = append(out.waiting, fam)
+		case s.familyBucketMetrics(fam).hasActiveWork:
+			// All that waits in it has a card.
+			running = append(running, fam)
 		}
 	}
 	out.running = running
 	// A filter never hides that something waits.
-	for _, sess := range s.h.IndexSessions() {
-		if sess.SettledAt == nil && sess.ArchivedAt == nil && !sess.IsHiddenChild() && !s.h.IsSessionInScope(sess) &&
-			!hasCard(sess) && s.SessionPendingCount(sess) > 0 {
-			out.waiting = append(out.waiting, SessionFamily{Parent: sess})
+	rows, sessions := s.h.SessionRows(), s.h.IndexSessions()
+	for i := range sessions {
+		if sess := &sessions[i]; sess.SettledAt == nil && rows.Has(sess) && !s.h.IsSessionInScope(*sess) && uncarded(*sess) {
+			out.waiting = append(out.waiting, SessionFamily{Parent: *sess})
 		}
 	}
 	for _, fam := range recent {
@@ -151,7 +166,7 @@ func (s *Controller) renderPhonePulse(c *ui.Context, base sidebarSectionArgs, pa
 	if len(pulse.cards) > 0 {
 		cards = func() { s.h.RenderPulseApprovals(c, t, p) }
 	}
-	section("phone-pulse-waiting", tx.MobilePulseHeading(), waiting, p.Danger, cards, "wait-sess-", pulse.waiting)
+	section("phone-pulse-waiting", tx.MobilePulseHeading(), waiting, colors.Pending, cards, "wait-sess-", pulse.waiting)
 	section("phone-pulse-screens", tx.RemoteDesktopResidentSection(), screens, p.Accent, func() { s.h.RenderPulseScreens(c, t, p) }, "", nil)
 	tone := colors.Completed
 	if botsAttention > 0 {
@@ -166,7 +181,7 @@ func (s *Controller) renderPhonePulse(c *ui.Context, base sidebarSectionArgs, pa
 func (s *Controller) renderPhonePulseEmpty(c *ui.Context, sec sidebarSectionArgs) {
 	p, tx := sec.p, sec.tx
 	ui.Column(c.Key("phone-pulse-empty")).FillWidth().Grow(1).MinHeight(240).Center().Padding(20, 20).Gap(10).Children(func() {
-		kit.RenderPixelPlanetBadge(c, 36, sec.t.Dark, p)
+		kit.RenderEmptyMark(c, p)
 		ui.Text(c, tx.MobilePulseEmptyTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
 		ui.Text(c, tx.MobilePulseEmptyDesc()).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(232)
 		all := tx.SidebarShowAllSessions()

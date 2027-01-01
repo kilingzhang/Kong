@@ -125,8 +125,6 @@ func (a *Controller) EnsureModelCatalogForScopeAsync(serverID, scope string) {
 	switch scope {
 	case "", ComposerScopeFavorites:
 		a.EnsureModelCatalogsForServerAsync(sid)
-	case ComposerScopeOrchestration:
-		return
 	case agentproto.EngineCodex:
 		if cxSt, ok := a.CodexStatusForServer(sid); !ok || len(cxSt.Models) == 0 || a.codexStatusStaleForServer(sid, 60*time.Second) {
 			a.RefreshCodexStatusForServerAsync(sid)

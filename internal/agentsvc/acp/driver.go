@@ -551,6 +551,8 @@ type inFlightACPTool struct {
 	Cwd         string
 	Started     bool
 	StartedAtMs int64
+	// Query is what one of Kong's own tools was asked to do; the step names it.
+	Query string
 }
 
 func (s *Session) Driver() string { return agentproto.DriverACP }

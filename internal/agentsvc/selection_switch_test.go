@@ -895,26 +895,76 @@ func TestSideChatInheritsEffectiveSelection(t *testing.T) {
 	}
 }
 
-func TestInheritProfileUsesEffectiveSelection(t *testing.T) {
-	svc, _, parent := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
-	pending := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
-		Driver:             agentproto.DriverClaude,
-		ProviderInstanceID: "claude:work",
-		Model:              "claude-b",
-		Effort:             "high",
-	})
-	if _, _, err := svc.store.UpdateSession(parent.ID, func(st *agentproto.Session) {
-		st.PendingSelection = &pending
-	}); err != nil {
-		t.Fatalf("stage pending selection: %v", err)
-	}
-	parent, _, _ = svc.store.FindSession(parent.ID)
+// The user picked another agent or model "from the next turn": messages into
+// the running turn leave it on what it runs on, and the pick waits for its end.
+func TestNextTurnPickLeavesTheRunningTurnAlone(t *testing.T) {
+	for _, pick := range []agentproto.SessionSelectionUpdate{
+		{Engine: agentproto.EngineClaude, Model: "claude-b", Effort: "high", NextTurn: true},
+		{Engine: agentproto.EngineCodex, Model: "gpt-b", Effort: "high", NextTurn: true},
+	} {
+		t.Run(pick.Engine, func(t *testing.T) {
+			svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
+			var steers []ProviderTurnRequest
+			driver.steerHook = func(_ context.Context, req ProviderTurnRequest) (string, bool, error) {
+				steers = append(steers, req)
+				return selectionSwitchActiveTurn(driver, sess.ID), true, nil
+			}
+			if _, _, err := svc.SetSessionSelectionFull(sess.ID, pick); err != nil {
+				t.Fatalf("SetSessionSelectionFull: %v", err)
+			}
+			// The chat sends the pick along with every message.
+			message := agentproto.StartTurnOptions{
+				SessionID: sess.ID, Prompt: "one more thing", Engine: pick.Engine,
+				Model: pick.Model, ReasoningEffort: pick.Effort, SkipTranslation: true,
+			}
+			for range 2 {
+				if _, _, steered, err := svc.SteerTurnDetailed(context.Background(), message); err != nil || !steered {
+					t.Fatalf("SteerTurnDetailed: steered=%v err=%v", steered, err)
+				}
+			}
+			for _, req := range steers {
+				if req.Model != "claude-a" || req.Profile.Model != "claude-a" || req.Effort != "low" {
+					t.Fatalf("a message switched the running turn: %+v", req)
+				}
+			}
+			driver.mu.Lock()
+			starts, interrupts := len(driver.startedPrompts), driver.interruptCalls
+			driver.mu.Unlock()
+			if len(steers) != 2 || starts != 1 || interrupts != 0 {
+				t.Fatalf("steers=%d starts=%d interrupts=%d, want 2, 1, 0", len(steers), starts, interrupts)
+			}
+			stored, _, _ := svc.store.FindSession(sess.ID)
+			if got := stored.EffectiveUserSelection(); agentproto.EngineForProfile(got) != pick.Engine || got.Model != pick.Model || got.Effort != pick.Effort {
+				t.Fatalf("the next turn lost the pick: %+v", got)
+			}
 
-	inherited, err := svc.ResolveProfile(agentproto.ProfileSlotInherit, parent)
-	if err != nil {
-		t.Fatalf("ResolveProfile: %v", err)
+			svc.takeTurnTracking(sess.ID) // the turn ends
+			if svc.turnKeepsSelection(sess.ID) {
+				t.Fatal("the pick still waits after the turn")
+			}
+		})
 	}
-	if inherited.ProviderInstanceID != "claude:work" || inherited.Model != "claude-b" || inherited.Effort != "high" {
-		t.Fatalf("inherit profile used the stale selection: %+v", inherited)
+}
+
+func TestSwitchingNowEndsTheWaitForTheNextTurn(t *testing.T) {
+	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
+	var model string
+	driver.steerHook = func(_ context.Context, req ProviderTurnRequest) (string, bool, error) {
+		model = req.Model
+		return selectionSwitchActiveTurn(driver, sess.ID), true, nil
+	}
+	if _, _, err := svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
+		Engine: agentproto.EngineClaude, Model: "claude-b", NextTurn: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{
+		SessionID: sess.ID, Prompt: "Continue", Engine: agentproto.EngineClaude, Model: "claude-c",
+		ForceSelectionSwitch: true, SkipTranslation: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if model != "claude-c" || svc.turnKeepsSelection(sess.ID) {
+		t.Fatalf("model=%q keeps=%v, want the switch at once", model, svc.turnKeepsSelection(sess.ID))
 	}
 }

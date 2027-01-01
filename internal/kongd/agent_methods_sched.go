@@ -10,7 +10,6 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/agentsvc/sched/goal"
-	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/kongproto"
 	"kong/internal/wsfsmount"
 	"strings"
@@ -117,86 +116,6 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 			"session": res.Session,
 			"goal":    res.Goal,
 			"summary": res.Summary,
-		})
-	default:
-		return nil, errAgentMethodUnhandled
-	}
-}
-
-func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
-	switch method {
-	case "agent.orchestrator.enable":
-		if s.sched == nil || s.sched.Orchestrator == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "orchestrator scheduler unavailable")
-		}
-		var in struct {
-			SessionID    string `json:"session_id"`
-			PlannerSlot  string `json:"planner_slot"`
-			ExecutorSlot string `json:"executor_slot"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		sess, _, ok := s.agent.FindSession(in.SessionID)
-		if !ok {
-			return nil, mapAgentError(agentsvc.ErrSessionNotFound)
-		}
-		if err := s.sched.Orchestrator.Enable(&sess, in.PlannerSlot, in.ExecutorSlot); err != nil {
-			return nil, mapAgentError(err)
-		}
-		latest, _, _ := s.agent.FindSession(in.SessionID)
-		return marshalResp(map[string]any{
-			"session":      latest,
-			"orchestrator": latest.Schedulers.Orchestrator,
-		})
-
-	case "agent.orchestrator.disable":
-		if s.sched == nil || s.sched.Orchestrator == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "orchestrator scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		sess, _, ok := s.agent.FindSession(in.SessionID)
-		if !ok {
-			return nil, mapAgentError(agentsvc.ErrSessionNotFound)
-		}
-		if err := s.sched.Orchestrator.Disable(&sess); err != nil {
-			return nil, mapAgentError(err)
-		}
-		latest, _, _ := s.agent.FindSession(in.SessionID)
-		return marshalResp(map[string]any{
-			"session":      latest,
-			"orchestrator": latest.Schedulers.Orchestrator,
-		})
-
-	case "agent.orchestrator.force_review":
-		if s.sched == nil || s.sched.Orchestrator == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "orchestrator scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		sess, _, ok := s.agent.FindSession(in.SessionID)
-		if !ok {
-			return nil, mapAgentError(agentsvc.ErrSessionNotFound)
-		}
-		if err := s.sched.Orchestrator.ForceReview(&sess); err != nil {
-			return nil, mapAgentError(err)
-		}
-		latest, _, _ := s.agent.FindSession(in.SessionID)
-		active, notice := s.sched.Orchestrator.SoftGateNotice(in.SessionID)
-		return marshalResp(map[string]any{
-			"session":          latest,
-			"orchestrator":     latest.Schedulers.Orchestrator,
-			"soft_gate_active": active,
-			"soft_gate_notice": notice,
 		})
 	default:
 		return nil, errAgentMethodUnhandled
@@ -411,7 +330,6 @@ func mapAgentError(err error) *kongproto.APIError {
 		errors.Is(err, agentsvc.ErrSessionNotFound),
 		errors.Is(err, agentproto.ErrRequestNotFound),
 		errors.Is(err, agentproto.ErrItemNotFound),
-		errors.Is(err, agentsvc.ErrProfileNotFound),
 		errors.Is(err, agentsvc.ErrScheduledTaskNotFound),
 		errors.Is(err, agentsvc.ErrWebhookDeliveryNotFound):
 		return kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, err.Error())
@@ -424,8 +342,7 @@ func mapAgentError(err error) *kongproto.APIError {
 		return kongproto.NewAPIError(kongproto.ErrCodeMountUnavailable, 409, err.Error())
 	case errors.Is(err, agentsvc.ErrCreationModeDisabled),
 		errors.Is(err, ctrlmcp.ErrCapabilityDenied),
-		errors.Is(err, goal.ErrCapabilityDenied),
-		errors.Is(err, orchestrator.ErrCapabilityDenied):
+		errors.Is(err, goal.ErrCapabilityDenied):
 		return kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, err.Error())
 	case errors.Is(err, agentsvc.ErrInvalidRootPath):
 		return kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())

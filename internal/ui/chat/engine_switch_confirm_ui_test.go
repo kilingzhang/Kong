@@ -165,7 +165,7 @@ func TestConfirmRunningSwitchAppliesSelection(t *testing.T) {
 	pv.PickerUI.ModelOverride = "gpt-a"
 
 	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
-	ctrl.confirmAgentSwitch(host.Msg())
+	ctrl.confirmAgentSwitch(host.Msg(), false)
 
 	if ctrl.State.MediaModals.SwitchConfirm.Open {
 		t.Fatal("expected confirm to close the switch confirmation")
@@ -185,7 +185,7 @@ func TestConfirmAfterTurnFinishedAppliesWithoutInterrupt(t *testing.T) {
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
 	ctrl.State.Index.Sessions[0].Status = "idle"
-	ctrl.confirmAgentSwitch(host.Msg())
+	ctrl.confirmAgentSwitch(host.Msg(), false)
 
 	if pv.PickerUI.ModelOverride != "gpt-b" {
 		t.Fatalf("confirm did not apply the pending selection: %q", pv.PickerUI.ModelOverride)
@@ -220,7 +220,7 @@ func TestConfirmRunningResetClearsOverrides(t *testing.T) {
 	if !ctrl.requestAgentResetConfirm(blk, pv) {
 		t.Fatal("reset that changes the running engine/model must ask for confirmation")
 	}
-	ctrl.confirmAgentSwitch(host.Msg())
+	ctrl.confirmAgentSwitch(host.Msg(), false)
 
 	if pv.PickerUI.EngineOverride != "" || pv.PickerUI.ModelOverride != "" {
 		t.Fatalf("confirmed reset did not clear overrides: engine=%q model=%q",
@@ -311,7 +311,7 @@ func TestConfirmRunningSwitchSteersContinueWithNewSelection(t *testing.T) {
 	if !ctrl.State.MediaModals.SwitchConfirm.Open {
 		t.Fatal("running model switch did not open confirmation")
 	}
-	ctrl.confirmAgentSwitch(host.Msg())
+	ctrl.confirmAgentSwitch(host.Msg(), false)
 
 	select {
 	case req := <-steerCh:
@@ -343,6 +343,82 @@ func TestConfirmRunningSwitchSteersContinueWithNewSelection(t *testing.T) {
 		if method == "agent.turn.interrupt" {
 			t.Fatalf("steer-capable confirmation interrupted the active turn: %v", gotMethods)
 		}
+	}
+}
+
+func TestNextTurnSwitchSavesThePickAndSendsNothing(t *testing.T) {
+	saved := make(chan map[string]any, 1)
+	var (
+		methodsMu sync.Mutex
+		methods   []string
+	)
+	p := prefs.Default()
+	rt := gateway.NewRuntime()
+	rt.Client = &settleStubGatewayClient{callFn: func(_ context.Context, _, method string, params any) (json.RawMessage, error) {
+		methodsMu.Lock()
+		methods = append(methods, method)
+		methodsMu.Unlock()
+		switch method {
+		case "agent.session.set_selection":
+			raw, _ := json.Marshal(params)
+			var req map[string]any
+			_ = json.Unmarshal(raw, &req)
+			saved <- req
+			return json.RawMessage(`{}`), nil
+		}
+		return json.RawMessage(`{}`), nil
+	}}
+	gwHost := &settleGatewayHost{}
+	mgr := gateway.NewManager(gateway.ManagerConfig{RT: &rt, Prefs: &p, Host: gwHost})
+	host := &engineSwitchResumeHost{settleChatHost: newSettleChatHost()}
+	ctrl := New(host, mgr, &rt, &p)
+	ctrl.State.StateDir = t.TempDir()
+	gwHost.ctrl = ctrl
+	t.Cleanup(mgr.CloseClientCache)
+
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "running",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "gpt-a", Effort: "medium",
+		},
+	}}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	host.layout.Blocks[blk.ID] = blk
+	sv := ctrl.State.EnsureSessionView(blk.SessionID)
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-1"
+	pv := ctrl.State.EnsurePaneView(blk.ID)
+	pv.PickerUI.ModelOverride = "gpt-a"
+	pv.Draft = "keep this draft"
+
+	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "gpt-b", true)
+	if !ctrl.State.MediaModals.SwitchConfirm.Open {
+		t.Fatal("running model switch did not open confirmation")
+	}
+	ctrl.confirmAgentSwitch(host.Msg(), true)
+
+	select {
+	case req := <-saved:
+		if req["model"] != "gpt-b" || req["next_turn"] != true {
+			t.Fatalf("saved selection = %v, want gpt-b from the next turn", req)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the pick was not saved")
+	}
+	time.Sleep(50 * time.Millisecond)
+	methodsMu.Lock()
+	defer methodsMu.Unlock()
+	for _, method := range methods {
+		if method == "agent.turn.steer" || method == "agent.turn.interrupt" {
+			t.Fatalf("the running turn was touched: %v", methods)
+		}
+	}
+	if ctrl.State.MediaModals.SwitchConfirm.Open || pv.Draft != "keep this draft" {
+		t.Fatalf("open=%v draft=%q", ctrl.State.MediaModals.SwitchConfirm.Open, pv.Draft)
 	}
 }
 
@@ -393,7 +469,7 @@ func TestConfirmRunningDefaultModelSwitchSendsAuthoritativeEmptyModel(t *testing
 	if !ctrl.State.MediaModals.SwitchConfirm.Open {
 		t.Fatal("running default-model switch did not open confirmation")
 	}
-	ctrl.confirmAgentSwitch(host.Msg())
+	ctrl.confirmAgentSwitch(host.Msg(), false)
 
 	select {
 	case req := <-steerCh:
@@ -461,7 +537,7 @@ func TestConfirmRunningResetSteersEffectiveSelection(t *testing.T) {
 	if !ctrl.requestAgentResetConfirm(blk, pv) {
 		t.Fatal("reset to the effective pending selection did not request confirmation")
 	}
-	ctrl.confirmAgentSwitch(host.Msg())
+	ctrl.confirmAgentSwitch(host.Msg(), false)
 
 	select {
 	case req := <-steerCh:

@@ -7,7 +7,7 @@ embedded asset trees, and the Tear harness itself. This file records how each
 package was covered and where its findings are written down. The
 2026-12-12 expansion added direct models for six more stateful packages
 (portfwd, clientcache, profilesync, worktree, termsvc, gitpanel); a second
-2026-12-12 pass added the scheduler modules (goal, orchestrator) and the
+2026-12-12 pass added the goal scheduler module and the
 offline outbox controller.
 
 ## Method
@@ -75,7 +75,6 @@ approximation had produced a model-side failure at 50 trials.
 
 | Model | Production packages exercised | Trials | Result |
 | --- | --- | --- | --- |
-| `orchestrator.tear.ts` | `internal/agentsvc/sched/orchestrator` (phase machine, gates) | 100 | PASS |
 | `goal.tear.ts` | `internal/agentsvc/sched/goal` (goal lifecycle, budgets, routing) | 100 | PASS |
 | `outbox.tear.ts` | `internal/ui/chat/outbox` (offline queue controller) | 100 | PASS |
 
@@ -84,10 +83,7 @@ the throwaway bridge reply shapes (a missing resume start prompt and two
 classification fields), not in the production packages. The goal model now
 also covers room deferral and `ResumeOnWake`, and the outbox model reproduces
 Go slice-range aliasing while `DrainForAllConnected` removes entries during
-synchronous dispatch. `orchestrator.tear.ts` covers slot combinations, soft
-gates (two failures, cadence, user interjection, force review), `plan_enter` /
-`plan_exit` payloads, executor/planner prompt selection (including the
-`plan_review_user` trigger), approval interception, and crash healing.
+synchronous dispatch.
 
 ## Package coverage
 
@@ -158,7 +154,6 @@ logic of its own.
 | `internal/agentsvc/pi` | review | review note R3 |
 | `internal/agentsvc/remote` | review | review note R4 |
 | `internal/agentsvc/sched/goal` | review + model | PASS (`goal.tear.ts`) |
-| `internal/agentsvc/sched/orchestrator` | review + model | PASS (`orchestrator.tear.ts`); review note R5 |
 | `internal/agentsvc/services` | review | review note R6 (downgraded) |
 | `internal/agentsvc/worktree` | model | PASS (`worktree.tear.ts`); review note R7 |
 | `internal/aiprovider` | review | no defect found |
@@ -258,7 +253,6 @@ logic of its own.
 | `internal/ui/devices` | review | review notes R24, R25 |
 | `internal/ui/explorer` | review | part of R18 |
 | `internal/ui/kit` | review | no defect found |
-| `internal/ui/orchestrator` | review | no defect found |
 | `internal/ui/overview` | review | Finding 17 |
 | `internal/ui/remotedesktop` | review | part of R20 |
 | `internal/ui/settings` | review | review note R26 |
@@ -567,7 +561,7 @@ Every note except R6 and R21 was fixed on 2026-12-12.
   is rolled back when the prompt was not sent.
 - R2. `internal/agentsvc/acp/session_turn_updates.go`: cancelled turns mapped
   to `interrupted` with a synthetic exit code 0, which let
-  `orchestrator_hooks.go` clear `consecutiveFailures`. **Fixed 2026-12-12:**
+  a scheduler module take a cancelled command for a passed one. **Fixed 2026-12-12:**
   the exit code is now derived from the outcome (completed → 0, failed → 1,
   interrupted → nil).
 - R3. `internal/agentsvc/pi/driver.go`: the prompt-ack flag was cleared and
@@ -579,12 +573,6 @@ Every note except R6 and R21 was fixed on 2026-12-12.
   mode/model/effort/service tier, while `SteerTurn` computed them but did not
   persist them. **Fixed 2026-12-12:** `SteerTurn` now persists all four; the
   driver test covers it.
-- R5. `internal/agentsvc/sched/orchestrator/orchestrator_hooks.go`: plan-mode
-  tool matching compared against the bare `enter_plan_mode` name and missed
-  namespaced names such as `mcp__kong__plan_enter`. **Fixed 2026-12-12:**
-  `orchestratorControlToolBase` strips the `mcp__kong__`, `mcp__kong-ctrlmcp__`,
-  `kong-ctrlmcp:`, `kong-ctrlmcp/`, `kong-ctrlmcp.`, and `mcp_kong-ctrlmcp_`
-  prefixes; `TestNamespacedControlToolsMatchPhaseGuards` covers it.
 - R6. `internal/agentsvc/services/store.go` (downgraded): the `path+".tmp"`
   write is not atomic against a crash, but the callers hold the manager
   mutex, so no in-process interleaving was found. Not changed.

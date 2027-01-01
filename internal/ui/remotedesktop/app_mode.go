@@ -153,7 +153,6 @@ func (r *Controller) ensureRemoteDesktopDefaultViewMode(c *ui.Context) {
 			st.appLib.appTab = "running"
 		}
 		// Snug App Mode uses native touch (single-finger scroll + tap + long-press right-click).
-		st.cursorClip.trackpadMode = false
 		r.remoteDesktopOpenAppLibrary(st)
 	}
 }
@@ -411,7 +410,6 @@ func (r *Controller) remoteDesktopSetViewMode(mode string) {
 			remoteDesktopDismissAppScreenshot(st)
 			r.closeMobileSoftKeyboard(nil, st)
 			st.appLib.appModeHome = false
-			st.cursorClip.trackpadMode = !r.host.IsDesktopPlatform()
 			if st.client != nil && (st.avDisplay.virtualDisplayOn || st.avDisplay.virtualDisplayID != 0 || hasKongVirtualDisplay(st.displays)) {
 				r.remoteDesktopDisableVirtualDisplay(true, false)
 			}
@@ -428,7 +426,6 @@ func (r *Controller) remoteDesktopSetViewMode(mode string) {
 		if st.appLib.appTab == "" {
 			st.appLib.appTab = "running"
 		}
-		st.cursorClip.trackpadMode = false
 		r.remoteDesktopOpenAppLibrary(st)
 		// Automatically create a portrait/aspect-matched mobile virtual display so
 		// apps open full-bleed with readable text instead of letterboxed 16:9.
@@ -448,7 +445,6 @@ func (r *Controller) remoteDesktopSetViewMode(mode string) {
 		st.appStage.activeAppZoomable = false
 		st.appStage.activeAppWidth = 0
 		remoteDesktopClearAppBusy(st)
-		st.cursorClip.trackpadMode = !r.host.IsDesktopPlatform()
 		if st.appLib.appModeUsed && st.client != nil {
 			r.remoteDesktopRestoreAppWindows(false)
 		}

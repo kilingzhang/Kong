@@ -103,12 +103,12 @@ func (s *Controller) renderSidebarWorkbenchRow(
 		}
 		focusBtn.Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(statusCol).Shrink(0)
+				kit.RenderStatusDot(c, 6, statusCol)
 				rowIcon.StandardView(c, sideTones.TitleRecede).Shrink(0)
 				ui.Text(c, it.Title).Grow(1).MinWidth(0).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 					TextColor(p.Text).SingleLine().Ellipsis("…")
 				if it.Unread {
-					ui.Box(c).Size(5.5, 5.5).Radius(2.75).Background(p.Accent).Shrink(0)
+					kit.RenderStatusDot(c, 6, p.Accent)
 				}
 				ui.Text(c, badgeText).FontSize(kit.FontMicro).TextColor(sideTones.Meta).SingleLine().Shrink(0)
 			})

@@ -26,7 +26,7 @@ type routineEdit struct {
 	flow   *agentproto.BotRoutineFlow
 	saving bool
 	err    string
-	caret  caretFollow
+	write  kit.MarkdownField
 }
 
 // How a schedule repeats, in the order the editor shows it.
@@ -341,13 +341,18 @@ func (ctl *Controller) renderRoutineEdit(c *ui.Context, p kit.Palette, tx locale
 		pagePart{key: "when", title: tx.BotsRoutineWhen()}.render(c, p, func() { ctl.renderTriggers(c, p, tx, ed, off) })
 		pagePart{key: "what", title: tx.BotsRoutineInstruction()}.render(c, p, func() {
 			// It grows with the text. The page scrolls, not the field.
-			area := ui.TextAreaBase(c.Key("bot-routine-instruction"), &ed.instruction).Label(tx.BotsRoutineInstruction()).
-				Placeholder(tx.BotsRoutineInstructionHint()).LineHeight(1.5).Lines(6, agentproto.MaxBotRoutineInstruction).Disabled(off)
-			routineFieldLook(c, p, area).Padding(cardPad)
-			if area.Changed() {
-				ed.err = ""
+			box := routineFieldBox(ui.Column(c.Key("bot-routine-instruction")), p, ed.write.Focused()).Padding(cardPad)
+			box.Children(func() {
+				if _, changed := ed.write.Render(c, &ed.instruction, kit.MarkdownFieldOpts{
+					Theme: kit.MarkdownThemeOf(ctl.host, c, kit.MarkdownNotes, routineFieldFont(c)), Label: tx.BotsRoutineInstruction(),
+					Hint: tx.BotsRoutineInstructionHint(), HintColor: p.Tertiary, Disabled: off, MinLines: 6,
+				}); changed {
+					ed.err = ""
+				}
+			})
+			if !off {
+				box.OnClick(ed.write.Focus)
 			}
-			ed.caret.follow(c, area, ed.instruction, st.place(), st.view)
 		})
 		pagePart{key: "flow", title: tx.FlowTitle()}.render(c, p, func() {
 			quietCard(c, "bot-routine-flow").Gap(8).Padding(cardPad).Children(func() {
@@ -382,16 +387,20 @@ func routineInput(c *ui.Context, p kit.Palette, key string, value *string, label
 	if kit.IsPhoneWorkspace(c) {
 		h = 44
 	}
-	return routineFieldLook(c, p, ui.TextInputBase(c.Key(key), value).Label(label)).Height(h).Padding(0, cardPad)
+	in := ui.TextInputBase(c.Key(key), value).Label(label).FontSize(routineFieldFont(c)).TextColor(p.Text).PlaceholderColor(p.Tertiary)
+	return routineFieldBox(in, p, in.Focused()).Height(h).Padding(0, cardPad)
 }
 
-func routineFieldLook(c *ui.Context, p kit.Palette, in ui.Element) ui.Element {
-	font := kit.FontBody
+func routineFieldFont(c *ui.Context) float32 {
 	if kit.IsPhoneWorkspace(c) {
-		font = kit.FontHeading
+		return kit.FontHeading
 	}
-	in.FillWidth().MinWidth(0).Radius(10).FontSize(font).TextColor(p.Text).PlaceholderColor(p.Tertiary).Background(p.SurfaceSubtle)
-	if in.Focused() {
+	return kit.FontBody
+}
+
+func routineFieldBox(in ui.Element, p kit.Palette, focused bool) ui.Element {
+	in.FillWidth().MinWidth(0).Radius(10).Background(p.SurfaceSubtle)
+	if focused {
 		return in.Border(1, p.Accent.Alpha(.6))
 	}
 	return in.Border(1, p.Border)

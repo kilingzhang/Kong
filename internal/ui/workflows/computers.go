@@ -3,7 +3,6 @@ package workflows
 import (
 	"slices"
 
-	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -45,14 +44,6 @@ func (b *board) placeWord(d *pen, ref string) string {
 	return dev.Label
 }
 
-// withPlace puts the computer an agent works on behind its words.
-func withPlace(words, place string) string {
-	if words == "" || place == "" {
-		return words + place
-	}
-	return words + " · " + place
-}
-
 // serverOf is what the app calls the computer an agent works on, home for the
 // one of the run.
 func (ctl *Controller) serverOf(ref, home string) string {
@@ -77,7 +68,7 @@ func (ctl *Controller) deviceID(serverID string) string {
 // the first of that computer when it is known to lack it.
 func (ctl *Controller) agentOn(a agentproto.FlowAgent, serverID string) agentproto.FlowAgent {
 	has := ctl.host.Agents(serverID)
-	if a.Agent == "" || len(has) == 0 || slices.Contains(has, a.Agent) {
+	if !realAgent(a) || len(has) == 0 || slices.Contains(has, a.Agent) {
 		return a
 	}
 	return agentproto.FlowAgent{Agent: has[0], Computer: a.Computer}
@@ -123,33 +114,16 @@ func (d *pen) onWord(on string) (word string, away bool) {
 	return dev.Label, dev.Away
 }
 
-// onRow is the line of an agent's card that says on which computer it works
-// and picks another. There is none while the user has one computer.
-func (d *pen) onRow(c *ui.Context, key, on string, set func(id string)) {
+// onField has in the card of an agent on which computer it works. There is
+// nothing to pick while the user has one.
+func (d *pen) onField(c *ui.Context, on string, set func(id string)) {
 	if on == "" && len(d.ctl.host.Devices()) < 2 {
 		return
 	}
-	word, away := d.onWord(on)
-	row := ui.ButtonBase(c.Key("on")).FillWidth().Height(kit.TouchReach(c, 30)).Padding(0, 10).Radius(9).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
-		KeepFocus().FocusRing(false).Label(d.tx.FlowOnTitle() + ": " + word)
-	if kit.TouchHover(c, row) {
-		row.Background(d.p.Text.Alpha(.035))
+	kit.RenderWhoPicks(c, d.p, d.tx.RoomStartComputer(), whoPicks(d.onItems(on, set)))
+	if word, away := d.onWord(on); away {
+		kit.RenderWhoHint(c, d.p, kit.JoinWords(word, d.tx.FlowOnAway()))
 	}
-	row.Children(func() {
-		tone := d.tones.Secondary
-		if away {
-			tone = d.st.Pending.Mix(d.p.Text, .3)
-		}
-		ui.Box(c.Key("mark")).Size(16, 18).Center().Shrink(0).Children(func() {
-			kit.WSDeviceIcon.DrawView(c, 13, tone, sfsymbols.Medium, true)
-		})
-		d.line(c, word, kit.FontLabel, kit.WeightRegular, tone).Grow(1).Basis(0).MinWidth(0)
-		if away {
-			d.line(c, d.tx.FlowOnAway(), kit.FontCaption, kit.WeightRegular, tone).Shrink(0)
-		}
-		pickIcon.DrawView(c, 9, d.tones.Tertiary, sfsymbols.Medium, true).Shrink(0)
-	})
-	d.menu(c, row, "flow-on-"+key, d.tx.FlowOnTitle(), func() []menuItem { return d.onItems(on, set) })
 }
 
 // awayAt is the computer a node waits for because it is out of reach.
@@ -284,7 +258,7 @@ func (d *pen) carryField(c *ui.Context, k *carried, to string) {
 		d.text(c, d.tx.FlowCarryGrants(host.ServerLabel(to)), kit.FontLabel, kit.WeightMedium, d.p.Text).LineHeight(1.4)
 		for i, g := range granted {
 			ui.Row(c.Key(i)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Box(c.Key("dot")).Size(5, 5).Radius(2.5).Margin(6, 0, 0, 2).Background(d.st.Pending).Shrink(0)
+				kit.RenderStatusDot(c.Key("dot"), 6, d.st.Pending).Margin(6, 0, 0, 2)
 				d.text(c, d.tx.FlowCarryGrant(say(d.tx, g.Name), kit.FlowGrantList(d.tx, g.Grants)), kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0)
 			})
 		}

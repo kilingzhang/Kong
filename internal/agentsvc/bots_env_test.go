@@ -49,6 +49,8 @@ type botScriptDriver struct {
 	// word, unless decides is set, which has it run like any other.
 	undecided int
 	decides   bool
+	// route gives a turn its step by what it was told, before the scripted ones.
+	route func(sessionID, prompt string) (step botTurnStep, ok bool)
 	// models is what the agent lists, for the tests that need a list.
 	models []agentproto.ModelOption
 }
@@ -158,7 +160,13 @@ func (s *botScriptSession) StartTurn(_ context.Context, req ProviderTurnRequest)
 	if asked {
 		d.undecided++
 	}
-	if asked && !d.decides {
+	routed, ok := botTurnStep{}, false
+	if d.route != nil {
+		routed, ok = d.route(s.cfg.SessionID, req.Prompt)
+	}
+	if ok {
+		step = routed
+	} else if asked && !d.decides {
 		step.reply = ""
 	} else if len(d.steps) > 0 {
 		step, d.steps = d.steps[0], d.steps[1:]

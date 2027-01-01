@@ -329,6 +329,19 @@ func (s *Controller) ModelDisplayLabelForEngine(tx locales.Messages, serverID, e
 	return tx.AgentModelDefault()
 }
 
+// ModelWords names the model and the effort an agent works with, as the user
+// knows them: its usual ones where none is picked.
+func (s *Controller) ModelWords(tx locales.Messages, serverID, engine, modelID, effort string) string {
+	words := s.ModelDisplayLabelForEngine(tx, serverID, engine, modelID)
+	if effort == "" {
+		effort = s.DefaultEffortForEngineModel(serverID, engine, modelID)
+	}
+	if label := kit.AgentEffortLabel(tx, effort); label != "" {
+		words += " · " + label
+	}
+	return words
+}
+
 func (s *Controller) ModelSupportsFastForEngine(serverID, engine, modelID string) bool {
 	norm := agentproto.NormalizeEngine(engine)
 	if kit.IsSecondaryOptionalCLIDriver(norm) || !s.ProviderCapabilitiesForServer(serverID, norm).SupportsFastMode {

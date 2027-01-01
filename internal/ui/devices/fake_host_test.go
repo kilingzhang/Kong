@@ -20,6 +20,8 @@ import (
 )
 
 type fakeHost struct {
+	client            *kongrpc.Client
+	toasts            []string
 	mu                sync.Mutex
 	prefs             *prefs.Preferences
 	desktop           bool
@@ -53,6 +55,9 @@ type fakeHost struct {
 	pinnedGatewayID   string
 	ingressCandidates []IngressGatewayOption
 	mobileRetryCount  int
+	wakeable          map[string]bool
+	woken             []string
+	wakeState         gateway.WakeState
 
 	fetchICloudFn       func(context.Context)
 	callNodeRawFn       func(context.Context, string, string, any) (json.RawMessage, error)
@@ -134,13 +139,15 @@ func (f *fakeHost) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, opt
 func (f *fakeHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
 	return false
 }
-func (f *fakeHost) InvalidateAllWindows()           { f.invalidateCount++ }
-func (f *fakeHost) RunHubUIUpdate(fn func())        { fn() }
-func (f *fakeHost) RunServerMain(fn func())         { fn() }
-func (f *fakeHost) RuntimeReady() bool              { return false }
-func (f *fakeHost) FormatAppError(err error) string { return err.Error() }
-func (f *fakeHost) QueueErrorToast(err error)       { f.lastErrToast = err }
-func (f *fakeHost) ActionBlockedToast(t, b string)  { f.lastToastTitle, f.lastToastBody = t, b }
+func (f *fakeHost) InvalidateAllWindows()               { f.invalidateCount++ }
+func (f *fakeHost) RunHubUIUpdate(fn func())            { fn() }
+func (f *fakeHost) RunServerMain(fn func())             { fn() }
+func (f *fakeHost) RuntimeReady() bool                  { return false }
+func (f *fakeHost) FormatAppError(err error) string     { return err.Error() }
+func (f *fakeHost) QueueErrorToast(err error)           { f.lastErrToast = err }
+func (f *fakeHost) QueueToast(_, title, _ string)       { f.toasts = append(f.toasts, title) }
+func (f *fakeHost) ServerClient(string) *kongrpc.Client { return f.client }
+func (f *fakeHost) ActionBlockedToast(t, b string)      { f.lastToastTitle, f.lastToastBody = t, b }
 func (f *fakeHost) NotifyDevicesQuestion(id, title, body string) {
 	f.notices = append(f.notices, "question:"+title+"|"+body)
 }
@@ -274,6 +281,9 @@ func (f *fakeHost) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 }
 func (f *fakeHost) SyncRemoteHostsFromLocalServer()                     {}
 func (f *fakeHost) RetryRemoteHostAsync(string)                         {}
+func (f *fakeHost) CanWake(id string) bool                              { return f.wakeable[id] }
+func (f *fakeHost) WakeDevice(id string)                                { f.woken = append(f.woken, id) }
+func (f *fakeHost) WakeState(string) gateway.WakeState                  { return f.wakeState }
 func (f *fakeHost) RemoveRemoteHostAsync(kongproto.HostRecord)          {}
 func (f *fakeHost) ToggleRemoteHostDisabled(kongproto.HostRecord, bool) {}
 func (f *fakeHost) PingRemoteHost(string)                               {}

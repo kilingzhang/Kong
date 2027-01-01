@@ -457,7 +457,7 @@ func (d *pen) phoneWords(b *board, n *node) (string, ui.Color) {
 			return d.tx.FlowRunPaused(), d.tones.Secondary
 		case agentproto.FlowNodeAsking:
 			if n.Kind == agentproto.FlowNodeAsk && n.Work != "" {
-				return say(d.tx, n.Work), d.p.Text
+				return plainLine(say(d.tx, n.Work)), d.p.Text
 			}
 			if w := b.asked(n); w != nil {
 				return kit.FlowWhy(d.tx, w.Text), d.p.Text

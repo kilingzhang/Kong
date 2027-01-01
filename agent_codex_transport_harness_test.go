@@ -666,7 +666,6 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.FastMode = true
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
@@ -707,8 +706,9 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
-	a.chatCtrl().AgentSetPaneFastMode(pv, true)
+	a.chatCtrl().AgentSetPaneFastMode(blk, pv, true)
 	tt.Frame()
 
 	saveSnap := func(name string) {
@@ -738,7 +738,7 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	// Toggle Fast OFF mid-session and send turn -> must explicitly reset with "serviceTier":null.
 	tt.ClickAt(fastBtn.Bounds.X+fastBtn.Bounds.W/2, fastBtn.Bounds.Y+fastBtn.Bounds.H/2)
 	tt.Frame()
-	if a.prefs.Interface.FastMode {
+	if a.chatCtrl().AgentPaneFastMode(blk, pv) {
 		t.Fatal("expected FastMode=false after toggle click")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -758,7 +758,7 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	sendPrompt("check off reset")
 
 	// Re-enable FastMode=true, then switch to DeepSeek V4.1 Flash (ServiceTiers: [] -> unsupported).
-	a.chatCtrl().AgentSetPaneFastMode(pv, true)
+	a.chatCtrl().AgentSetPaneFastMode(blk, pv, true)
 	pv.PickerUI.ModelOverride = "auto/deepseek-v4.1-flash"
 	tt.Frame()
 
@@ -774,11 +774,11 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	}
 	saveSnap("fast-mode-02-unsupported-disabled")
 
-	// Clicking disabled Fast button must NOT clear user's global FastMode preference for supported models.
+	// Clicking disabled Fast button must NOT clear the chat's fast mode for supported models.
 	tt.ClickAt(fastBtn2.Bounds.X+fastBtn2.Bounds.W/2, fastBtn2.Bounds.Y+fastBtn.Bounds.H/2)
 	tt.Frame()
-	if !a.prefs.Interface.FastMode {
-		t.Fatal("expected clicking disabled Fast button on unsupported model to preserve global FastMode=true")
+	if !a.chatCtrl().AgentPaneFastMode(blk, pv) {
+		t.Fatal("expected clicking disabled Fast button on unsupported model to keep fast mode chosen")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()

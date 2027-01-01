@@ -19,7 +19,6 @@ const (
 	modelMemoBitExpanded
 	modelMemoBitListOpen
 	modelMemoBitSheet
-	modelMemoBitHasOrch
 	modelMemoBitCanCollapse
 )
 
@@ -30,8 +29,6 @@ type modelPickerMemoCache struct {
 	query          string
 	effEngine      string
 	effModel       string
-	activeOrchID   string
-	orchCount      int
 	locale         string
 	favSig         uint64
 	catalogSig     uint64
@@ -52,7 +49,6 @@ type modelPickerRowMetrics struct {
 	itemPadX      float32
 	itemGap       float32
 	labelFontSize float32
-	subFontSize   float32
 }
 
 func computeModelPickerSignatures(a *Controller, popSID string, agents []ComposerAgentSpec, extraModelsFn func(string) []composerModelRowItem, extraAgents []ComposerAgentSpec) (favSig, catalogSig uint64) {
@@ -79,14 +75,9 @@ func computeModelPickerSignatures(a *Controller, popSID string, agents []Compose
 }
 
 func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFrameCtx, row composerModelRowItem, rm modelPickerRowMetrics, showShortcut string) {
-	p, tones, surf, tx, props, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.props, fc.st
+	p, tones, surf, tx, props := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.props
 	keyID := fc.KeyID
-	isActive := false
-	if row.IsOrchestration {
-		isActive = row.Value == props.activeOrchestrationID
-	} else {
-		isActive = props.activeOrchestrationID == "" && row.Engine == fc.effEngine && row.Value == fc.EffModel
-	}
+	isActive := row.Engine == fc.effEngine && row.Value == fc.EffModel
 	isFav := a.gwMgr.IsFavoriteEngineModelForServer(fc.popSID, row.Engine, row.Value)
 	slugSuffix := row.Value
 	if slugSuffix == "" {
@@ -94,16 +85,9 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 	}
 	keySuffix := row.Engine + "-" + slugSuffix
 	rEng, rVal, lockedRow := row.Engine, row.Value, row.LockedOther
-	curRowH := rm.rowH
-	if row.Subtitle != "" {
-		curRowH = 44
-		if fc.sheet {
-			curRowH = 56
-		}
-	}
-	ui.Row(c.Key("model-row-" + keyID + "-" + keySuffix)).FillWidth().MinHeight(curRowH).PaddingEnd(rm.rowPadEnd).Gap(2).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("model-row-" + keyID + "-" + keySuffix)).FillWidth().MinHeight(rm.rowH).PaddingEnd(rm.rowPadEnd).Gap(2).AlignItems(ui.Center).Children(func() {
 		item := ui.ButtonBase(c.Key("model-opt-"+keyID+"-"+keySuffix)).
-			MinHeight(curRowH).Grow(1).MinWidth(0).Radius(rm.itemRadius).Padding(0, rm.itemPadX).Gap(rm.itemGap).
+			MinHeight(rm.rowH).Grow(1).MinWidth(0).Radius(rm.itemRadius).Padding(0, rm.itemPadX).Gap(rm.itemGap).
 			AlignItems(ui.Center).Justify(ui.Start).
 			Role(ui.RoleOption).Label(row.Label).AccessSelected(isActive).Disabled(lockedRow)
 		if lockedRow {
@@ -127,9 +111,7 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 				iconCol = p.Accent
 			}
 			renderModelPickerIconSlot(c, func() {
-				if row.IsOrchestration {
-					row.AgentIcon.StandardView(c, iconCol)
-				} else if row.ShowAgent {
+				if row.ShowAgent {
 					row.AgentIcon.DrawView(c, 13, iconCol, 0, false)
 				} else if row.Value == "" {
 					kit.AgentSparkIcon.StandardView(c, p.Accent)
@@ -137,25 +119,12 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 					row.AgentIcon.DrawView(c, 12.5, iconCol, 0, false)
 				}
 			})
-			if row.Subtitle != "" {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-						lbl := ui.Text(c, row.Label).FontSize(rm.labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
-						if isActive {
-							lbl.FontWeight(kit.WeightStrong)
-							kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
-						}
-					})
-					ui.Text(c, row.Subtitle).FontSize(rm.subFontSize).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
-				})
-			} else {
-				lbl := ui.Text(c, row.Label).FontSize(rm.labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
-				if isActive {
-					lbl.FontWeight(kit.WeightStrong)
-					kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
-				}
-				ui.Box(c).Grow(1).MinWidth(4)
+			lbl := ui.Text(c, row.Label).FontSize(rm.labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
+			if isActive {
+				lbl.FontWeight(kit.WeightStrong)
+				kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
 			}
+			ui.Box(c).Grow(1).MinWidth(4)
 			if row.ShowAgent {
 				ui.Text(c, row.AgentLabel).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			}
@@ -178,24 +147,6 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 				props.OnSelectModel(rEng, rVal, fc.sheet)
 			}
 		})
-		if row.IsOrchestration && props.onConfigureOrchestration != nil {
-			cfgBtn := ui.ButtonBase(c.Key("model-orch-cfg-"+keyID+"-"+keySuffix)).
-				Size(rm.starSize, rm.starSize).Radius(8).Center().Shrink(0).
-				Label(tx.SchedOrcConfigureRolesAction()).Tooltip(tx.SchedOrcConfigureRolesAction())
-			if cfgBtn.Pressed() {
-				cfgBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, cfgBtn) {
-				cfgBtn.Background(surf.RowHover)
-			}
-			kit.ApplyTouchPressScale(c, cfgBtn, 0.90, fc.DisableMotion)
-			cfgBtn.Children(func() { kit.SettingsIcon.StandardView(c, tones.Tertiary) }).OnClick(func() {
-				a.Host.TouchHapticSelection(c)
-				*st.Open = false
-				*st.ListOpen = false
-				*st.Query = ""
-				props.onConfigureOrchestration()
-			})
-		}
 		starLbl, starIcon, starCol := tx.AgentModelFavoriteAdd(), kit.AgentStarOutlineIcon, tones.Tertiary
 		if isFav {
 			starLbl, starIcon, starCol = tx.AgentModelFavoriteRemove(), kit.AgentStarFilledIcon, p.Accent
@@ -219,17 +170,17 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 
 func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx, scroll *ui.ScrollState, viewH float32) {
 	scope, q := fc.Scope, fc.q
-	scopeLoading := q == "" && scope != ComposerScopeFavorites && scope != ComposerScopeOrchestration && a.Host.ModelCatalogLoadingForEngine(fc.popSID, scope)
+	scopeLoading := q == "" && scope != ComposerScopeFavorites && a.Host.ModelCatalogLoadingForEngine(fc.popSID, scope)
 	if len(fc.visibleRows) == 0 {
 		a.renderModelPickerEmptyState(c, fc, scopeLoading, viewH)
 		return
 	}
 	rm := modelPickerRowMetrics{
-		rowH: 30, starSize: 26, rowPadEnd: 12, itemRadius: 6, itemPadX: 8, itemGap: 6, labelFontSize: kit.FontBody, subFontSize: kit.FontCaption,
+		rowH: 30, starSize: 26, rowPadEnd: 12, itemRadius: 6, itemPadX: 8, itemGap: 6, labelFontSize: kit.FontBody,
 	}
 	if fc.sheet {
 		rm = modelPickerRowMetrics{
-			rowH: 46, starSize: 44, rowPadEnd: 8, itemRadius: 10, itemPadX: 10, itemGap: 8, labelFontSize: kit.FontReading, subFontSize: kit.FontLabel,
+			rowH: 46, starSize: 44, rowPadEnd: 8, itemRadius: 10, itemPadX: 10, itemGap: 8, labelFontSize: kit.FontReading,
 		}
 	}
 	maxHotkeys := 4
@@ -260,15 +211,7 @@ func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCt
 		Gap:       rowGap,
 		Overscan:  max(float32(200), viewH*0.5),
 		FillWidth: true,
-		EstRowH: func(i int) float32 {
-			if fc.visibleRows[i].Subtitle != "" {
-				if fc.sheet {
-					return 56
-				}
-				return 44
-			}
-			return rm.rowH
-		},
+		EstRowH:   func(int) float32 { return rm.rowH },
 		RenderRow: func(i int) {
 			a.renderModelPickerRowItem(c, fc, fc.visibleRows[i], rm, shortcuts[i])
 		},
@@ -277,7 +220,7 @@ func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCt
 }
 
 func (a *Controller) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffortFrameCtx, anchor, panel ui.Element) {
-	p, tones, surf, tx, props, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.props, fc.st
+	p, tones, surf, tx, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.st
 	keyID := fc.KeyID
 	sheetFadeCol := surf.PopoverBg
 	sheetFadeCol.A = 255
@@ -335,9 +278,6 @@ func (a *Controller) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffort
 						favStar = kit.AgentStarFilledIcon
 					}
 					renderSheetPill("model-sheet-fav-"+keyID, ComposerScopeFavorites, tx.AgentModelFavorites(), favStar, true, len(fc.favRows), false)
-					if fc.hasOrchestrations {
-						renderSheetPill("model-sheet-orch-"+keyID, ComposerScopeOrchestration, tx.ComposerPickerOrchestration(), kit.AgentPlanRunIcon, true, len(props.orchestrations), false)
-					}
 					orderedAgents := make([]ComposerAgentSpec, 0, len(fc.agents))
 					for _, ag := range fc.agents {
 						if ag.ID == fc.effEngine {
@@ -435,21 +375,16 @@ func (a *Controller) populateModelEffortPopoverCached(c *ui.Context, fc *modelEf
 	if fc.sheet {
 		curFlags |= modelMemoBitSheet
 	}
-	if len(props.orchestrations) > 0 {
-		curFlags |= modelMemoBitHasOrch
-	}
 
 	rawScope := strings.TrimSpace(*st.Scope)
 	rawQuery := strings.TrimSpace(*st.Query)
-	const compareMask = modelMemoBitValid | modelMemoBitCanSwitch | modelMemoBitExpanded | modelMemoBitListOpen | modelMemoBitSheet | modelMemoBitHasOrch
+	const compareMask = modelMemoBitValid | modelMemoBitCanSwitch | modelMemoBitExpanded | modelMemoBitListOpen | modelMemoBitSheet
 	if (memo.flags&compareMask) == curFlags &&
 		memo.popSID == popSID &&
 		memo.scope == rawScope &&
 		memo.query == rawQuery &&
 		memo.effEngine == effEngine &&
 		memo.effModel == effModel &&
-		memo.activeOrchID == props.activeOrchestrationID &&
-		memo.orchCount == len(props.orchestrations) &&
 		memo.locale == loc &&
 		memo.favSig == favSig &&
 		memo.catalogSig == catSig {
@@ -466,7 +401,6 @@ func (a *Controller) populateModelEffortPopoverCached(c *ui.Context, fc *modelEf
 		fc.Scope = memo.scope
 		fc.q = strings.ToLower(rawQuery)
 		fc.sheetSearchActive = fc.sheet && (ui.FocusedValue(c, fc.searchFocused) || *fc.searchFocused || fc.q != "")
-		fc.hasOrchestrations = len(props.orchestrations) > 0
 		fc.canCollapse = memo.flags&modelMemoBitCanCollapse != 0
 		fc.usableFavCount = memo.usableFavCount
 		fc.agents = memo.agents
@@ -486,7 +420,7 @@ func (a *Controller) populateModelEffortPopoverCached(c *ui.Context, fc *modelEf
 			}
 		}
 		if !hasEff {
-			allowUnlisted := !canSwitchEngine || strings.HasPrefix(props.KeyID, "profile-") || props.KeyID == "sched-task"
+			allowUnlisted := !canSwitchEngine || props.KeyID == "sched-task"
 			if !allowUnlisted {
 				inst, known := a.Host.EngineInstalledStatusForServer(popSID, effEngine)
 				allowUnlisted = inst || (!known && !kit.IsSecondaryOptionalCLIDriver(effEngine))
@@ -517,17 +451,7 @@ func (a *Controller) populateModelEffortPopoverCached(c *ui.Context, fc *modelEf
 	if ex, ok := extraByID[effEngine]; ok && ex.Label != "" {
 		activeAgentLabel = ex.Label
 	}
-	hasOrchestrations := len(props.orchestrations) > 0
 	favRows := a.FavoriteComposerModelRows(tx, popSID, canSwitchEngine, effEngine)
-	if hasOrchestrations {
-		for _, orow := range props.orchestrations {
-			if a.gwMgr.IsFavoriteEngineModelForServer(popSID, ComposerScopeOrchestration, orow.Value) {
-				orow.ShowAgent = true
-				orow.LockedOther = false
-				favRows = append(favRows, orow)
-			}
-		}
-	}
 	if props.agentModelsFn != nil && len(props.extraAgents) > 0 {
 		for _, ex := range props.extraAgents {
 			for _, row := range props.agentModelsFn(ex.ID) {
@@ -546,7 +470,6 @@ func (a *Controller) populateModelEffortPopoverCached(c *ui.Context, fc *modelEf
 		}
 	}
 	fc.activeAgentLabel = activeAgentLabel
-	fc.hasOrchestrations = hasOrchestrations
 	fc.usableFavCount = usableFavCount
 	fc.agents = agents
 	fc.extraByID = extraByID
@@ -563,8 +486,6 @@ func (a *Controller) populateModelEffortPopoverCached(c *ui.Context, fc *modelEf
 		query:          rawQuery,
 		effEngine:      effEngine,
 		effModel:       effModel,
-		activeOrchID:   props.activeOrchestrationID,
-		orchCount:      len(props.orchestrations),
 		locale:         loc,
 		favSig:         favSig,
 		catalogSig:     catSig,

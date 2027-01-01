@@ -1061,30 +1061,18 @@ func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.Schedulers.Orchestrator = &agentproto.OrchestratorState{
-			Enabled: true,
-			Phase:   "plan",
-		}
+		st.Schedulers.Flow = &agentproto.FlowSeat{Flow: "flow-1", Node: "build"}
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	execOverride := agentproto.ExecutionProfile{
-		ID:                 agentproto.ProfileSlotExecutor,
-		Driver:             agentproto.DriverACP,
-		ProviderInstanceID: "acp:antigravity",
-		Model:              "gemini-4-carbon",
-		Effort:             "high",
-	}
 	mod := &agyMockSettledModule{
 		nextAction: agentsvc.SettledAction{
-			Kind:            agentsvc.SettledContinueTurn,
-			Tier:            agentsvc.TierIntraTurnPhase,
-			NextPrompt:      "Execute plan now",
-			ProfileOverride: &execOverride,
+			Kind:       agentsvc.SettledContinueTurn,
+			NextPrompt: "Run the tests now",
 		},
 	}
-	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
+	hc := agentsvc.NewHookChain()
 	hc.Register(mod)
 	svc.SetHookChain(hc)
 
@@ -1098,7 +1086,7 @@ func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t
 		n := promptCount
 		mu.Unlock()
 		if n == 2 {
-			// Emit a completed command tool call + completed compaction on the executor turn.
+			// Emit a completed command tool call + completed compaction on the continued turn.
 			conn.sendUpdate(sessionID, map[string]any{
 				"sessionUpdate": "tool_call_update",
 				"toolCallId":    "tc-cmd-1",
@@ -1142,7 +1130,7 @@ func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t
 	mod.mu.Unlock()
 
 	if len(gotSettled) != 2 {
-		t.Fatalf("expected 2 OnTurnSettled callbacks (plan + auto-continued execute), got %d (%+v)", len(gotSettled), gotSettled)
+		t.Fatalf("expected 2 OnTurnSettled callbacks (first turn + automatic continuation), got %d (%+v)", len(gotSettled), gotSettled)
 	}
 	hasCmdStep := false
 	hasCmpStep := false

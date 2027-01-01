@@ -286,13 +286,16 @@ func (s *botsScene) agent(t *testing.T, name string) {
 	if !s.tt.HasText(tx.ComposerEngineAntigravity()) {
 		t.Fatalf("the dialog should name the new agent: %v", s.tt.Texts())
 	}
-	clickNamed(t, s.tt, ui.RoleButton, tx.BotsSave())
-	s.frames(4)
 	if saved.ID != e.ID || saved.Profile == nil || saved.Profile.ProviderInstanceID != "acp:antigravity" || saved.Profile.Model != "gemini-4-argon" {
 		t.Fatalf("saved %+v", saved)
 	}
-	if s.tt.HasText(tx.BotsAgentDesc(e.Name)) {
-		t.Fatal("the dialog stays open")
+
+	// The other agents stand beside it, one press away.
+	saved = agentproto.BotUpsertInput{}
+	clickNamed(t, s.tt, ui.RoleRadio, tx.ComposerEngineCodex())
+	s.frames(8)
+	if saved.Profile == nil || saved.Profile.Driver != agentproto.DriverCodex || saved.Profile.Model != "" {
+		t.Fatalf("saved %+v", saved)
 	}
 }
 

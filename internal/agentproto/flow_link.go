@@ -67,6 +67,7 @@ type FlowChatStart struct {
 	Issue     *IssueBinding `json:"issue,omitempty"`
 	Flow      string        `json:"flow"`
 	Node      string        `json:"node"`
+	Schedule  string        `json:"schedule,omitempty"`
 }
 
 // FlowNews is what a run tells the session of a node. It names the node every
@@ -80,6 +81,9 @@ type FlowNews struct {
 	Wake string `json:"wake,omitempty"`
 	// Stop ends the turn the session is in for the run.
 	Stop bool `json:"stop,omitempty"`
+	// Over says that the run needs the session no more: it is over, or another
+	// session has the node now.
+	Over bool `json:"over,omitempty"`
 }
 
 // FlowReport is what a run hears of the session of a node. One of Turn,

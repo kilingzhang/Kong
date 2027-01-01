@@ -117,10 +117,6 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 	if sv.Goal == nil && res.Session.Schedulers.Goal != nil {
 		sv.Goal = res.Session.Schedulers.Goal.Clone()
 	}
-	sv.Orchestrator = res.Session.Schedulers.Orchestrator.Clone()
-	if sv.Orchestrator == nil || !sv.Orchestrator.Enabled || !strings.EqualFold(sv.Orchestrator.Phase, "execute") {
-		sv.Sched.OrchestratorSoftGateNotice = ""
-	}
 	if len(res.Warnings) > 0 {
 		sv.Warnings = append([]string(nil), res.Warnings...)
 	} else {

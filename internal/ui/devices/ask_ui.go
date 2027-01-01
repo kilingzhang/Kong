@@ -486,7 +486,7 @@ func (d *Controller) RenderAskDialogs(c *ui.Context, p kit.Palette) {
 func (d *Controller) askDialog(c *ui.Context, key string, open *bool, onDismiss func(), body func(btnH float32)) {
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	ui.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
 		scrimAlpha, shadowAlpha, borderAlpha := float32(.30), float32(.26), float32(.13)
 		if t.Dark {
 			scrimAlpha, shadowAlpha, borderAlpha = .58, .54, .18

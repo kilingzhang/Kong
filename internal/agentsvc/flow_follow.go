@@ -44,7 +44,7 @@ func (s *Service) flowStands(sum agentproto.FlowSummary, news bool) agentproto.F
 // tellFollower tells the computer of the chat or the Bot a run here belongs to
 // how the run stands, when that changed. It does not wait.
 func (s *Service) tellFollower(home string, sum agentproto.FlowSummary, news bool) {
-	stands := strings.Join([]string{sum.State, strings.Join(sum.At, "\n"), sum.Asks, sum.Why, sum.EndedHow, sum.EndName, sum.Owner.Task.ID}, "\x00")
+	stands := strings.Join([]string{sum.State, strings.Join(sum.At, "\n"), sum.Asks, sum.Why, sum.EndedHow, sum.EndName, sum.Owner.Task.ID, sum.Steps}, "\x00")
 	flows := &s.sched.flows
 	flows.mu.Lock()
 	same := flows.stood[sum.ID] == stands
@@ -131,7 +131,10 @@ func (s *Service) keepFollowedFlow(n agentproto.FlowStands) error {
 	was := s.sched.flows.followed[n.Flow.ID].Flow
 	s.sched.flows.followed[n.Flow.ID] = n
 	s.sched.flows.mu.Unlock()
-	s.flowWaitChanged(flowAsksUser(was), flowAsksUser(n.Flow))
+	s.flowListedChanged(flowListed(was), flowListed(n.Flow))
+	if n.Flow.State == agentproto.FlowOver {
+		s.sweepHelpersSoon() // the chat may have waited for nothing else
+	}
 	return nil
 }
 
@@ -144,7 +147,8 @@ func (s *Service) forgetFollowedFlow(sum agentproto.FlowSummary) error {
 	delete(s.sched.flows.followed, sum.ID)
 	delete(s.sched.flows.told, sum.ID)
 	s.sched.flows.mu.Unlock()
-	s.flowWaitChanged(flowAsksUser(was), false)
+	s.flowListedChanged(flowListed(was), "")
+	s.sweepHelpersSoon()
 	return nil
 }
 
@@ -221,34 +225,108 @@ func flowAsksUser(sum agentproto.FlowSummary) bool {
 	return sum.Owner.Kind == agentproto.FlowOwnerChat && sum.State == agentproto.FlowWaiting && sum.EndedAtMs == 0
 }
 
-// flowsWaiting counts, for each chat here, the runs it started that wait for
-// the user, wherever they are. The list of chats shows them.
-func (s *Service) flowsWaiting() map[string]int {
+// chatFlows is what the list of chats shows of the runs started in a chat: how
+// many wait for the user, and how far the one is that changed last.
+type chatFlows struct {
+	waiting int
+	steps   string
+	at      int64
+}
+
+func (f *chatFlows) add(sum agentproto.FlowSummary) {
+	if flowAsksUser(sum) {
+		f.waiting++
+	}
+	if sum.UpdatedAtMs >= f.at {
+		f.steps, f.at = sum.Steps, sum.UpdatedAtMs
+	}
+}
+
+// flowsUnderWay are the runs that are not over of each chat here, wherever they
+// are. A run here that waits for the user and has no chat or Bot to tell them is
+// shown on the newest of its own chats among sessions.
+func (s *Service) flowsUnderWay(sessions []agentproto.Session) map[string]chatFlows {
 	mod := s.Flows()
 	if mod == nil {
 		return nil
 	}
-	out := map[string]int{}
-	for _, sum := range mod.Flows() {
-		if flowAsksUser(sum) && s.otherDevice(sum.Owner.Device) == "" {
-			out[sum.Owner.ID]++
+	out := map[string]chatFlows{}
+	alone := map[string]*agentproto.Session{}
+	add := func(sum agentproto.FlowSummary) {
+		if sum.Owner.Kind == agentproto.FlowOwnerChat && flowListed(sum) != "" {
+			f := out[sum.Owner.ID]
+			f.add(sum)
+			out[sum.Owner.ID] = f
+		}
+	}
+	for _, sum := range mod.Unfinished() {
+		if s.otherDevice(sum.Owner.Device) == "" {
+			add(sum)
+		}
+		if !sum.Owner.HasChat() && flowNeedsUser(sum) {
+			alone[sum.ID] = nil
+		}
+	}
+	if len(alone) > 0 {
+		for i := range sessions {
+			sess := &sessions[i]
+			seat := sess.Schedulers.Flow
+			if seat == nil || seat.Home != "" {
+				continue
+			}
+			if last, ok := alone[seat.Flow]; ok && (last == nil || sess.CreatedAt >= last.CreatedAt) {
+				alone[seat.Flow] = sess
+			}
+		}
+		for _, sess := range alone {
+			if sess != nil {
+				f := out[sess.ID]
+				f.waiting++
+				out[sess.ID] = f
+			}
 		}
 	}
 	s.sched.flows.mu.Lock()
 	defer s.sched.flows.mu.Unlock()
 	for _, n := range s.sched.flows.followed {
-		if flowAsksUser(n.Flow) {
-			out[n.Flow.Owner.ID]++
-		}
+		add(n.Flow)
 	}
 	return out
 }
 
-// flowWaitChanged tells the apps when a run of a chat here began or stopped to
-// wait for the user.
-func (s *Service) flowWaitChanged(was, is bool) {
+// flowListed is what the list of chats shows of a run: how far the run of a chat
+// is, and of one without a chat or a Bot only that it waits for the user. It is
+// "" for one that is over.
+func flowListed(sum agentproto.FlowSummary) string {
+	switch {
+	case sum.State == agentproto.FlowOver || sum.EndedAtMs != 0:
+		return ""
+	case !sum.Owner.HasChat():
+		if flowNeedsUser(sum) {
+			return "waits"
+		}
+		return ""
+	case sum.Owner.Kind != agentproto.FlowOwnerChat:
+		return ""
+	case flowAsksUser(sum):
+		return "asks " + sum.Steps
+	}
+	return "runs " + sum.Steps
+}
+
+// flowListedChanged tells the apps when the list of chats shows a run
+// differently.
+func (s *Service) flowListedChanged(was, is string) {
 	if was != is {
-		s.issues.work.run(&s.sched.schedWG, "flows-waiting", func() { s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot()) })
+		s.issues.work.run(&s.sched.schedWG, "flows-listed", func() { s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot()) })
+	}
+}
+
+// flowEnds hears of the records of a run here. Its chats can be put away once it
+// is over.
+func (s *Service) flowEnds(records []agentproto.FlowRecord) {
+	if slices.ContainsFunc(records, func(r agentproto.FlowRecord) bool { return r.Kind == agentproto.FlowRecordEnd }) {
+		s.sweepHelpersSoon()
 	}
 }
 

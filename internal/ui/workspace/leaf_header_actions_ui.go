@@ -281,9 +281,7 @@ func (w *Controller) renderLeafPaneActionItems(
 	}
 	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.SessionWindows()) <= 1) {
 		addAction(headerActionTone, "close-"+blk.ID, kit.CloseIcon, tx.LayoutClosePane(), func() {
-			if blk.Kind == kit.BlockKindOrchestrator {
-				w.host.CloseOrchestratorPaneBlock(blk)
-			} else if blk.Kind == kit.BlockKindWireInspector {
+			if blk.Kind == kit.BlockKindWireInspector {
 				w.host.CloseWireInspectorBlock(blk)
 			}
 			wl.CloseBlock(blk.ID)

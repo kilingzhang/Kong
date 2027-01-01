@@ -35,6 +35,7 @@ func TestPrivacyGuardSIGKILLParentPipeEOFRecovery(t *testing.T) {
 		envTestGuardStateDir+"="+stateDir,
 		envTestGuardMarkerFile+"="+markerPath,
 	)
+	parent.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, err := parent.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +80,8 @@ func TestPrivacyGuardSIGKILLParentPipeEOFRecovery(t *testing.T) {
 	}
 
 	started := time.Now()
-	if err := syscall.Kill(parent.Process.Pid, syscall.SIGKILL); err != nil {
+	// Like launchd, which kills the whole group of a server that died.
+	if err := syscall.Kill(-parent.Process.Pid, syscall.SIGKILL); err != nil {
 		t.Fatalf("SIGKILL mock parent: %v", err)
 	}
 	_ = parent.Wait()

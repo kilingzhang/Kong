@@ -55,6 +55,9 @@ type OpenOptions struct {
 	// Bot is the bot that opens the room for the person, if one does, and
 	// BotHost its computer when that is another one.
 	Bot, BotHost string
+	// NamesFrom is what the members' names are picked from, the room's id when
+	// empty.
+	NamesFrom string
 	// KeepGoing is the goal, with its budget flags, that the lead gets
 	// before anybody is woken; none when empty.
 	KeepGoing string
@@ -118,9 +121,9 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 	}
 	recs := []agentproto.RoomRecord{{Author: by, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{
 		ProjectID: opts.ProjectID, Title: opts.Title, Goal: opts.Goal, Mode: opts.Mode, Files: opts.Files,
-		BaseBranch: base, Branch: branch, From: dir, Bot: opts.Bot, BotHost: opts.BotHost,
+		BaseBranch: base, Branch: branch, From: dir, Bot: opts.Bot, BotHost: opts.BotHost, NamesFrom: opts.NamesFrom,
 	}}}
-	recs = append(recs, joinRecords(id, opts.Members)...)
+	recs = append(recs, joinRecords(cmp.Or(opts.NamesFrom, id), opts.Members)...)
 	memberIDs := make([]string, len(opts.Members))
 	for i := range opts.Members {
 		memberIDs[i] = recs[1+i].Member.ID
@@ -235,8 +238,8 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 
 // joinRecords are the records of a new room's members. Whoever has no name yet
 // gets one of the room's names nobody took.
-func joinRecords(id string, members []MemberSpec) []agentproto.RoomRecord {
-	names := agentproto.RoomMemberNames(id)
+func joinRecords(seed string, members []MemberSpec) []agentproto.RoomRecord {
+	names := agentproto.RoomMemberNames(seed)
 	taken := map[string]bool{}
 	for _, spec := range members {
 		if spec.Name != "" {
@@ -311,7 +314,7 @@ func (m *Module) Invite(ctx context.Context, roomID, author string, specs []Memb
 	for _, mem := range lr.state.members {
 		taken[strings.ToLower(mem.Name)] = true
 	}
-	names := agentproto.RoomMemberNames(roomID)
+	names := agentproto.RoomMemberNames(cmp.Or(lr.state.open.NamesFrom, roomID))
 	var recs []agentproto.RoomRecord
 	var fx effects
 	next := len(lr.state.members)

@@ -37,6 +37,29 @@ func (a *Controller) openMarkdownLink(blockID, sid, dest string, services ui.Ser
 	}
 }
 
+// openLinkOutside opens a link in this computer's own browser, or a file in its
+// own app. It reports false for what only Kong can show: a task, or a file or a
+// localhost address of another computer.
+func (a *Controller) openLinkOutside(blockID, sid, dest, projectRoot string, remoteFS bool, services ui.Services) bool {
+	if target, ok := kit.ParseHostFilePreviewTarget(dest, projectRoot, remoteFS); ok {
+		if !a.fileOpensOutside(blockID, sid, target.Path, remoteFS) || !a.Host.RuntimeReady() {
+			return false
+		}
+		go func() { _ = mygo.Shell.OpenPath(target.Path) }()
+		return true
+	}
+	if !a.Host.WebLinkWorksOutside(sid, dest) {
+		return false
+	}
+	services.OpenURL(strings.TrimSpace(dest))
+	return true
+}
+
+// fileOpensOutside reports whether a linked file is on this computer.
+func (a *Controller) fileOpensOutside(blockID, sid, path string, remoteFS bool) bool {
+	return !remoteFS && a.FileServerID(blockID, path) == sid && a.Host.IsDesktopPlatform()
+}
+
 func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options, args agentMarkdownLinkArgs) {
 	pv, blockID, serverID, projectRoot, remoteFS, tx := args.Pv, args.BlockID, args.ServerID, args.ProjectRoot, args.remoteFS, args.Tx
 	services := c.Services()
@@ -84,6 +107,9 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 			services.Invalidate()
 			return
 		}
+		if kit.OpensOutside(a.Host.HeldKeys()) && a.openLinkOutside(blockID, sid, dest, projectRoot, remoteFS, services) {
+			return
+		}
 		if target, ok := kit.ParseHostFilePreviewTarget(dest, projectRoot, remoteFS); ok {
 			a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, target)
 			services.Invalidate()
@@ -98,6 +124,9 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		services := getServices()
 		curTx := getTx()
+		if kit.ControlClick(a.Host.HeldKeys()) && a.openLinkOutside(blockID, sid, dest, projectRoot, remoteFS, services) {
+			return // a menu without items does not show
+		}
 		if task, ok := a.Host.TaskAt(dest); ok {
 			a.taskLinkMenu(m, blockID, dest, task, curTx, services)
 		} else if target, ok := kit.ParseHostFilePreviewTarget(dest, projectRoot, remoteFS); ok {
@@ -105,7 +134,7 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 				a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, target)
 				services.Invalidate()
 			}
-			if !remoteFS && a.FileServerID(blockID, target.Path) == sid && a.Host.IsDesktopPlatform() {
+			if a.fileOpensOutside(blockID, sid, target.Path, remoteFS) {
 				if m.Item(curTx.FilePreviewOpenExternal()).Chosen() {
 					if a.Host.RuntimeReady() {
 						go func(p string) { _ = mygo.Shell.OpenPath(p) }(target.Path)
@@ -128,6 +157,9 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 		} else {
 			if m.Item(curTx.AgentOpenURL()).Chosen() {
 				a.openMarkdownLink(blockID, sid, dest, services)
+			}
+			if a.Host.WebLinkWorksOutside(sid, dest) && m.Item(curTx.RpBrowserOpenExternal()).Chosen() {
+				services.OpenURL(strings.TrimSpace(dest))
 			}
 			if m.Item(curTx.AgentCopyURL()).Chosen() {
 				services.WriteClipboard(dest)

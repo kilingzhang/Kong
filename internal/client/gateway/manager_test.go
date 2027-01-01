@@ -225,7 +225,6 @@ func (h *stubGatewayHost) ApplyServerMeshProfileLive(kongproto.MeshProfile)     
 func (h *stubGatewayHost) HandleRemoteDeviceSettingsEvent(string, kongrpc.SequencedEvent) bool {
 	return false
 }
-func (h *stubGatewayHost) SetRemoteProfiles(string, []agentproto.ExecutionProfile) {}
 func (h *stubGatewayHost) GetKongCLIState(string) (gateway.KongCLIState, bool) {
 	return gateway.KongCLIState{}, false
 }

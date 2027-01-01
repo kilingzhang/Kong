@@ -177,7 +177,7 @@ func (v *view) bar(c *ui.Context) {
 			text, waiting := v.status(false)
 			tone := v.tones.Secondary
 			if waiting {
-				tone = p.Accent
+				tone = kit.WaitingColor(c.Theme().Dark)
 			}
 			ui.Column(c).MinWidth(0).Shrink(1).Children(func() {
 				if v.args.Back != nil {
@@ -280,7 +280,7 @@ func (v *view) statePill(c *ui.Context) {
 	}
 	ui.Row(c.Key("room-state-"+v.args.BlockID)).Height(22).Padding(0, 9, 0, 7).Radius(11).Gap(6).AlignItems(ui.Center).Shrink(0).
 		Background(tone.Alpha(.12)).Children(func() {
-		ui.Box(c).Size(7, 7).Radius(4).Background(tone)
+		kit.RenderStatusDot(c, 7, tone)
 		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
 	})
 }

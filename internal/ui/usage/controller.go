@@ -131,23 +131,21 @@ type Controller struct {
 	Refreshing bool
 	Scroll     ui.ScrollState
 	// pager turns the metrics on the phone, and drawn is the one being drawn.
-	pager                kit.PhonePager
-	drawn                string
-	ChartPlotHandle      ui.Handle
-	ModelChartPlotHandle ui.Handle
-	ChartHoverIdx        int
-	ChartHoverPt         ui.Point
-	Dialogs              DialogsState
-	Magpie               MagpieView
-	RevealedEmails       map[string]bool
-	ActiveSegKey         string
-	LimitPopoverOpen     bool
-	MetricSeg            int
-	MetricSegSync        string
-	WindowSeg            int
-	WindowSegSync        int
-	BreakdownSeg         int
-	BreakdownSegSync     string
+	pager            kit.PhonePager
+	drawn            string
+	ChartHoverIdx    int
+	ChartHoverPt     ui.Point
+	Dialogs          DialogsState
+	Magpie           MagpieView
+	RevealedEmails   map[string]bool
+	ActiveSegKey     string
+	LimitPopoverOpen bool
+	MetricSeg        int
+	MetricSegSync    string
+	WindowSeg        int
+	WindowSegSync    int
+	BreakdownSeg     int
+	BreakdownSegSync string
 }
 
 // New constructs a Usage Controller backed by host.

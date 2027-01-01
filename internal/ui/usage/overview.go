@@ -144,7 +144,7 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 						}
 						ui.Row(c.Key("prov-rank-"+string(pt.Provider))).FillWidth().Padding(7, 10).Radius(kit.PhoneCardRadius).
 							Background(cardBg).Border(cardBorderW, cardBorder).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(col)
+							ui.Box(c).Size(7, 7).Radius(2).Shrink(0).Background(col)
 							usageProviderIcon(pt.Provider).StandardView(c, col)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -199,7 +199,8 @@ func (u *Controller) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading
 	isCost := u.host.UsagePrefs().Metric != "tokens"
 	targetIDs := u.usageSelectedHostIDs()
 	if len(targetIDs) == 0 {
-		ui.Box(c).FillWidth().Padding(48, 24).Center().Children(func() {
+		ui.Column(c).FillWidth().Padding(48, 24).Center().Gap(12).Children(func() {
+			kit.RenderEmptyMark(c, p)
 			ui.Text(c, tx.UsageEmptyHosts()).FontSize(kit.FontBody).TextColor(p.Muted)
 		})
 		return

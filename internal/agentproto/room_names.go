@@ -8,7 +8,7 @@ import (
 	"unicode"
 )
 
-// roomNames name a room's members; a room takes one list, picked from its id.
+// roomNames name a room's members; a room takes one list, picked from its seed.
 var roomNames = [][]string{
 	{"Jade", "Opal", "Amber", "Onyx", "Pearl", "Ruby", "Topaz", "Garnet", "Beryl", "Coral"},
 	{"Oak", "Pine", "Cedar", "Birch", "Maple", "Willow", "Aspen", "Elm", "Rowan", "Hazel"},
@@ -18,17 +18,18 @@ var roomNames = [][]string{
 
 // RoomMemberNames are the names a room gives its members, in the order they
 // come. The app shows them before the room is open, so both sides pick them
-// from the room's id alone. The list is shared: do not change it.
-func RoomMemberNames(roomID string) []string {
+// from seed alone, which Room.NameSeed says. The list is shared: do not change
+// it.
+func RoomMemberNames(seed string) []string {
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(roomID))
+	_, _ = h.Write([]byte(seed))
 	return roomNames[int(h.Sum32()%uint32(len(roomNames)))]
 }
 
 // NextRoomName is the first name of a room that none of taken has, or "" when
 // they are all given.
-func NextRoomName(roomID string, taken []string) string {
-	for _, name := range RoomMemberNames(roomID) {
+func NextRoomName(seed string, taken []string) string {
+	for _, name := range RoomMemberNames(seed) {
 		if !hasName(taken, name) {
 			return name
 		}

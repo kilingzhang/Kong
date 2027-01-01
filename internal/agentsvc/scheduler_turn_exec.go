@@ -30,7 +30,7 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 	cwd := s.resolveSessionCwd(sess, proj)
 	schedActive := !allSchedulersNil(&sess)
 
-	// Fresh user turns reset P3 watermarks when schedulers are active.
+	// Fresh user turns reset the guard watermarks when schedulers are active.
 	if !opts.IsSchedulerTurn {
 		if schedActive {
 			if hc := s.HookChain(); hc != nil {
@@ -52,9 +52,6 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 	}
 	if len(opts.UserTurnContext) > 0 {
 		plan.UserTurnContext = append(plan.UserTurnContext, opts.UserTurnContext...)
-	}
-	if len(opts.AllowedTools) > 0 {
-		plan.AllowedTools = append(plan.AllowedTools, opts.AllowedTools...)
 	}
 
 	if schedActive {
@@ -205,7 +202,7 @@ func (s *Service) resolveTurnHandoffAndMCP(
 		hasConversation
 
 	// Pin session_read exposure per native thread at thread creation time so resuming an
-	// existing thread (in Orchestration mode or manual A -> B -> A switching) never mutates its
+	// existing thread (switching A -> B -> A) never mutates its
 	// MCP tool catalog or invalidates its prompt KV cache mid-thread.
 	targetNeedsThreadRead := sess.SessionAlwaysNeedsThreadReadTool()
 	if !targetNeedsThreadRead {
@@ -407,7 +404,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			return sess, "", tErr
 		}
 		s.releaseTurnSlot(sessionID)
-		return s.handleSynchronousStartError(ctx, sessionID, prompt, setup.effProfile, opts.IsSchedulerTurn, setup.isScheduledOverride, err)
+		return s.handleSynchronousStartError(ctx, sessionID, setup.effProfile, setup.isScheduledOverride, err)
 	}
 
 	// Evaluate 4-state ProviderSwitchService transition against live session state.
@@ -606,6 +603,7 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 			agentproto.CtrlMCPToolBotGlance,
 			agentproto.CtrlMCPToolBotRecall,
 			agentproto.CtrlMCPToolBotKeep,
+			agentproto.CtrlMCPToolBotCopy,
 			"bot_offer",
 			"bot_react",
 			"bot_progress",
@@ -620,10 +618,9 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 			"secret_run",
 			"personal_apps",
 			"browser",
+			agentproto.CtrlMCPToolRemoteControl,
 			"hand_over",
 			"kong_api",
-			"plan_exit",
-			"plan_enter",
 			"room_open",
 			"room_invite",
 			"room_say",
@@ -680,7 +677,7 @@ func isBuiltInControlToolName(name string) bool {
 		return false
 	}
 	switch base {
-	case "goal_complete", agentproto.CtrlMCPToolBotSay, "plan_exit", "plan_enter":
+	case "goal_complete", agentproto.CtrlMCPToolBotSay:
 		return true
 	default:
 		return false

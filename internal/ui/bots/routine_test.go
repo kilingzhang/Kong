@@ -208,10 +208,3 @@ func TestRoutineProblems(t *testing.T) {
 		}
 	}
 }
-
-func TestKeepLines(t *testing.T) {
-	got := keepLines("One\ntwo\n\n- three\n- four\n```\na\nb\n```\nfive")
-	if want := "One  \ntwo\n\n- three  \n- four  \n```\na\nb\n```\nfive"; got != want {
-		t.Fatalf("%q, want %q", got, want)
-	}
-}

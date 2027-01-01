@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -18,25 +19,7 @@ func formatPresenceLastSeen(tx locales.Messages, now time.Time, lastSeenMs int64
 	if lastSeenMs <= 0 {
 		return ""
 	}
-	seenAt := time.UnixMilli(lastSeenMs)
-	elapsed := now.Sub(seenAt)
-	if elapsed < 0 {
-		elapsed = 0
-	}
-	var stamp string
-	switch {
-	case elapsed < time.Minute:
-		stamp = tx.RemoteLastSeenMinsFmt(1)
-	case elapsed < time.Hour:
-		stamp = tx.RemoteLastSeenMinsFmt(int(elapsed.Minutes()))
-	case elapsed < 6*time.Hour:
-		stamp = tx.RemoteLastSeenHoursFmt(int(elapsed.Hours()))
-	case seenAt.Year() == now.Year() && seenAt.YearDay() == now.YearDay():
-		stamp = seenAt.Local().Format("15:04")
-	default:
-		stamp = seenAt.Local().Format("01/02 15:04")
-	}
-	return tx.RemoteLastSeenAtFmt(stamp)
+	return tx.RemoteLastSeenAtFmt(kit.LastSeenStamp(tx, now, lastSeenMs))
 }
 
 func remoteOfflineStatusLabel(tx locales.Messages, now time.Time, pres PresenceView) string {
@@ -72,7 +55,8 @@ func (d *Controller) offlineHost(serverID string) (offlineHost, bool) {
 		}
 		connecting, host.refused, host.pres = conn.Connecting, conn.Refused, conn.Presence
 	}
-	return host, !connecting || host.refused || host.pres.State == kongproto.NodePresenceRestarting
+	return host, !connecting || host.refused || host.pres.State == kongproto.NodePresenceRestarting ||
+		d.host.WakeState(host.serverID) == gateway.WakeTrying
 }
 
 // RenderChatHostOfflineStrip says above the message box that the chat's
@@ -120,6 +104,18 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	default:
 		bannerText = tx.ChatHostOfflineBannerFmt(hostLabel)
 	}
+	actionKey, actionLabel, onAction := "-device-page", tx.ChatDevicePage(), func() { d.OpenDevicePage(host.serverID) }
+	if offline && !refused {
+		switch d.host.WakeState(host.serverID) {
+		case gateway.WakeTrying:
+			bannerText = tx.ChatHostWakingBannerFmt(hostLabel)
+		case gateway.WakeFailed:
+			bannerText = tx.ChatHostWakeFailedBannerFmt(hostLabel)
+		}
+		if d.host.CanWake(host.serverID) && d.host.WakeState(host.serverID) != gateway.WakeTrying {
+			actionKey, actionLabel, onAction = "-wake", tx.DevicesWake(), func() { d.host.WakeDevice(host.serverID) }
+		}
+	}
 
 	key := "chat-host-offline-strip-" + opts.BlockID
 	disableMotion := d.host.MotionDisabled(c)
@@ -127,7 +123,6 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	if refused {
 		noticeTone = kit.NoticeToneDanger
 	}
-	onPage := func() { d.OpenDevicePage(host.serverID) }
 
 	compactStrip := !d.host.IsDesktopPlatform() || kit.NoticeCompactStack(c, opts.ColMaxW)
 	ui.Row(c.Key(key)).FillWidth().Justify(ui.Center).
@@ -140,9 +135,10 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 				glyphKind:     glyphKind,
 				refused:       refused,
 				noticeTone:    noticeTone,
-				pageLabel:     tx.ChatDevicePage(),
+				actionKey:     actionKey,
+				actionLabel:   actionLabel,
 				disableMotion: disableMotion,
-				onPage:        onPage,
+				onAction:      onAction,
 			})
 			return
 		}
@@ -166,11 +162,11 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
 				Palette:       p,
 				CardBorder:    opts.CardBorder,
-				Key:           key + "-device-page",
-				Label:         tx.ChatDevicePage(),
+				Key:           key + actionKey,
+				Label:         actionLabel,
 				Variant:       kit.NoticeActionNeutral,
 				DisableMotion: disableMotion,
-				OnClick:       onPage,
+				OnClick:       onAction,
 			})
 		})
 	})
@@ -184,9 +180,10 @@ type compactOfflineStripArgs struct {
 	glyphKind     string
 	refused       bool
 	noticeTone    kit.NoticeTone
-	pageLabel     string
+	actionKey     string
+	actionLabel   string
 	disableMotion bool
-	onPage        func()
+	onAction      func()
 }
 
 func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineStripArgs) {
@@ -224,7 +221,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 		kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
 		renderOfflineBannerText(c, p, a.bannerText, textCol, a.refused, false)
 		renderCompactOfflineAction(c, p, compactOfflineActionOpts{
-			key: a.key + "-device-page", label: a.pageLabel, disableMotion: a.disableMotion, onClick: a.onPage,
+			key: a.key + a.actionKey, label: a.actionLabel, disableMotion: a.disableMotion, onClick: a.onAction,
 		})
 	})
 }

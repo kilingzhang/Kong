@@ -34,7 +34,6 @@ type Host interface {
 	WorkspaceHost
 	SettingsHost
 	ThreadDetailsPort
-	OrchestratorPort
 	BrowserTranslationPort
 	ExplorerPort
 	DevicesPort
@@ -264,9 +263,7 @@ type SettingsHost interface {
 	ClaudePromptCacheTTL(st agentproto.ClaudeStatus) time.Duration
 	FormatClaudeCompactTokenCount(n int64) string
 	ClearRemoteAntigravityCallbackURL(serverID string)
-	SetRemoteExecutionProfiles(serverID string, profiles []agentproto.ExecutionProfile)
 	InvalidateArchiveCache()
-	ExecutionProfilesList() []agentproto.ExecutionProfile
 	UsageLimitSnapshot(serverID string) (kongproto.LimitsSnapshot, bool)
 	EnsureUsageLimitsForServer(serverID string)
 
@@ -291,6 +288,10 @@ type SettingsHost interface {
 	ModelSupportsFastForEngine(serverID, engine, modelID string) bool
 	DefaultEffortForEngineModel(serverID, engine, modelID string) string
 	EffortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []kit.SelectOption
+	// ModelWords names a model with its effort, the usual ones for "".
+	ModelWords(tx locales.Messages, serverID, engine, modelID, effort string) string
+	// RenderAgentChoice picks an agent and its model in the card about it.
+	RenderAgentChoice(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts)
 
 	ClaudeStatusForServer(serverID string) (agentproto.ClaudeStatus, bool)
 	ApplyClaudeStatus(serverID string, st agentproto.ClaudeStatus)

@@ -94,6 +94,7 @@ func (s *winService) Focus() error                    { return nil }
 func (s *winService) SetViewport(float64, float64, float64) error {
 	return nil
 }
+func (s *winService) LookAt(float64, float64, float64) error { return nil }
 
 func (s *winService) AttachFrameSink(onFrame func()) {
 	s.frameMu.Lock()

@@ -60,7 +60,7 @@ func TestAScheduleStartsAWorkflowInPlaceOfAChat(t *testing.T) {
 	})
 	frames(tt)
 	draft := &s.SchedTasks.EditorUI.Draft
-	chat := []string{tx.SchedTaskFieldDestination(), tx.RunElsewhereRunsOn(), tx.SchedTaskFieldThread(), tx.SchedTaskBoundModelHint()}
+	chat := []string{tx.SchedTaskFieldDestination(), tx.SchedTaskFieldThread(), tx.SchedTaskBoundModelHint()}
 	for _, name := range chat {
 		if !tt.HasText(name) {
 			t.Errorf("the editor of a chat has no %q: %q", name, tt.Texts())
@@ -103,7 +103,7 @@ func TestAScheduleStartsAWorkflowInPlaceOfAChat(t *testing.T) {
 	}
 	host.field.Set(nil)
 	frames(tt)
-	if !tt.HasText(tx.SchedTaskFieldDestination()) || !tt.HasText(tx.RunElsewhereRunsOn()) {
+	if !tt.HasText(tx.SchedTaskFieldDestination()) || !tt.HasText(tx.FlowPanelWho()) {
 		t.Error("without a Workflow the editor does not ask for the chat")
 	}
 	if err := tt.Click(tx.SchedTaskSaveAction()); err != nil {

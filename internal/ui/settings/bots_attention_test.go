@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +102,10 @@ func TestBotAttentionPage(t *testing.T) {
 			if !ah.view.Senses.PaceOff || ah.view.Senses.FrontOff || ah.view.Senses.ActsOff {
 				t.Fatalf("after switching pace off: %+v", ah.view.Senses)
 			}
+			clickLabel(t, tt, tx.BotsKnowWords())
+			if !ah.view.Senses.WordsOff || ah.view.Senses.ActsOff {
+				t.Fatalf("after switching the words off: %+v", ah.view.Senses)
+			}
 			clickLabel(t, tt, tx.BotsKnowUseful())
 			if len(ah.reacted) != 1 || ah.reacted[0].ID != "say-1" || ah.reacted[0].Taken != agentproto.BotTakenUseful {
 				t.Fatalf("judged %+v", ah.reacted)
@@ -109,9 +114,10 @@ func TestBotAttentionPage(t *testing.T) {
 				t.Fatalf("after calling it useful: %v", tt.Texts())
 			}
 
-			typeInto(t, tt, tx.BotsKnowGuidance(), " Never tell me about green CI runs.")
+			typeInto(t, tt, tx.BotsKnowGuidance(), " **Never** tell me about green CI runs.")
+			shootBoth(tt, "settings-attention-typed-"+lang)
 			clickLabel(t, tt, tx.BotsKnowGuidanceSave())
-			if !ah.guidance.Edited || ah.guidance.Text == "" || !tt.HasText(tx.BotsKnowGuidanceReset()) {
+			if !ah.guidance.Edited || !strings.Contains(ah.guidance.Text, "**Never** tell me") || !tt.HasText(tx.BotsKnowGuidanceReset()) {
 				t.Fatalf("after saving: %+v, %v", ah.guidance, tt.Texts())
 			}
 			clickLabel(t, tt, tx.BotsKnowGuidanceReset())

@@ -1,5 +1,7 @@
 package agentproto
 
+import "strings"
+
 // What ties a run and the chats of the app together (docs/specs/workflows.md 5):
 // a chat a run was started from, and a chat that does one of its nodes.
 
@@ -37,6 +39,11 @@ type FlowSeat struct {
 	Home string `json:"home,omitempty"`
 	Flow string `json:"flow"`
 	Node string `json:"node"`
+	// Schedule is the scheduled task that started the run, if one did.
+	Schedule string `json:"schedule,omitempty"`
+	// Over says that a run on another computer needs the session no more. The
+	// run of a session here is asked itself.
+	Over bool `json:"over,omitempty"`
 }
 
 // Clone returns a copy of s.
@@ -53,11 +60,23 @@ func (s *FlowSeat) Clone() *FlowSeat {
 type SessionFlowState struct {
 	// FlowsWaiting is how many runs started in this chat ask the user.
 	FlowsWaiting int `json:"flows_waiting,omitempty"`
+	// FlowSteps is how far the run under way in this chat is, as in
+	// FlowSummary.Steps.
+	FlowSteps string `json:"flow_steps,omitempty"`
 	// Doing is what the agent of a chat that does a node says it is doing.
 	Doing string `json:"doing,omitempty"`
 	// Talk says that the user says in this chat how a Workflow or a run is to
 	// be.
 	Talk FlowTalk `json:"flow_talk,omitzero"`
+}
+
+// FlowStepAt reads from the steps of a run (FlowSummary.Steps) at which of them
+// it is, counted from one. It is 0 of 0 without steps.
+func FlowStepAt(steps string) (at, of int) {
+	if i := strings.IndexAny(steps, string([]rune{FlowStepNow, FlowStepAsks})); i >= 0 {
+		return i + 1, len(steps)
+	}
+	return max(strings.Count(steps, string(rune(FlowStepDone))), min(1, len(steps))), len(steps)
 }
 
 // FlowOwner is what a run belongs to that is started in this chat: the chat,

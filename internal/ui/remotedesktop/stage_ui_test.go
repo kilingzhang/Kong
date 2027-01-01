@@ -129,7 +129,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 		r.remoteDesktopDialog(c, kit.Colors(true))
 	}, 390, 844)
 	tt.Frame()
-	for _, want := range []string{"dev-remote", "右键", "触控板区域"} {
+	for _, want := range []string{"返回", "断开", "键盘", "语音", "更多"} {
 		if !tt.HasText(want) {
 			t.Fatalf("mobile portrait controlling missing %q; texts=%v", want, tt.Texts())
 		}
@@ -137,20 +137,27 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	saveRemoteHostSnapshot(t, tt, "v4-mobile-portrait-docked-zh")
 
 	st.softKB.keyboardOpen = true
-	st.unlockUI.fnKeysOpen = true
 	st.softKB.modifiers["cmd"] = true
 	st.softKB.modLocked["cmd"] = true
 	st.softKB.modifiers["shift"] = true
 	tt.Frame()
-	for _, want := range []string{"⌘C", "⌘V", "⌘Space", "Esc", "Tab", "Fn", "F1", "F12"} {
+	for _, want := range []string{"粘贴", "esc", "tab", "⌘", "方向键"} {
 		if !tt.HasText(want) {
 			t.Fatalf("mobile keyboard bar missing %q; texts=%v", want, tt.Texts())
 		}
 	}
 	saveRemoteHostSnapshot(t, tt, "v4-mobile-portrait-kb-capsules-zh")
+	tt.Scroll(200, 844-rdPhoneKeysH/2, 900, 0) // the rest of the keys lie to the right
+	tt.Advance(time.Second)
+	tt.Click("Fn")
+	tt.Frame()
+	for _, want := range []string{"F1", "F12"} {
+		if !tt.HasText(want) {
+			t.Fatalf("function keys missing %q; texts=%v", want, tt.Texts())
+		}
+	}
 
 	st.softKB.keyboardOpen = false
-	st.unlockUI.fnKeysOpen = false
 	st.menusA.mobileSheetOpen = true
 	tt.Frame()
 	for _, want := range []string{"操作模式", "触控板", "直触", "仅观看", "画面质量", "高清", "帧率上限", "60 fps", "120 fps", "144 fps", "Kuycon P32U", "性能监控面板"} {
@@ -162,18 +169,18 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 
 	st.menusA.mobileSheetOpen = false
 	st.zoom = 1.5
-	st.menusA.mobileToolbarExpanded = false
 	st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = 844, 390
 	ttLand := ui.NewTester(func(c *ui.Context) {
 		h.ViewportSize(c)
 		r.remoteDesktopDialog(c, kit.Colors(true))
 	}, 844, 390)
 	ttLand.Frame()
-	saveRemoteHostSnapshot(t, ttLand, "v4-mobile-landscape-pullhandle-zh")
-
-	st.menusA.mobileToolbarExpanded = true
-	ttLand.Frame()
-	saveRemoteHostSnapshot(t, ttLand, "v4-mobile-landscape-expanded-zh")
+	for _, want := range []string{"返回", "断开", "键盘", "更多"} {
+		if !ttLand.HasText(want) {
+			t.Fatalf("sideways phone missing %q; texts=%v", want, ttLand.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, ttLand, "v4-mobile-landscape-zh")
 }
 
 func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
@@ -251,7 +258,7 @@ func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
 		r.remoteDesktopWindowView(c)
 	}, 1240, 780)
 	tt.Frame()
-	for _, want := range []string{"HEVC HDR", "14 ms", "2.4 ms", "12.5 Mbps", "卡顿次数", "松开以发送到远端桌面"} {
+	for _, want := range []string{"HEVC HDR", "14 ms", "2.4 ms", "12.5 Mbps", "卡顿次数", "松手，发送到桌面"} {
 		if !tt.HasText(want) {
 			t.Fatalf("full parity desktop view missing %q; texts=%v", want, tt.Texts())
 		}
@@ -770,6 +777,7 @@ func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
 	st.gen = 1
 	st.label = "Mac Studio"
 	st.sessionID = "sess-emb-mob"
+	st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID = "rp-1", "surf-1"
 	st.phase = remoteDesktopStreaming
 	st.codec = kongproto.RemoteHostCodecHEVC
 	st.decoder.streamFPS = 60
@@ -789,34 +797,31 @@ func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
 	tt.SetInsets(0, 0, 34, 0)
 	tt.Frame()
 
-	// Embedded mobile defaults to Desktop mode with trackpad + zoom (never stretched portrait App mode).
-	if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || !st.cursorClip.trackpadMode {
-		t.Fatalf("expected embedded mobile to default to desktop trackpad mode, got mode=%q home=%v trackpad=%v",
+	// A page of the workspace starts with the whole computer, touched directly.
+	if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || st.cursorClip.trackpadMode {
+		t.Fatalf("expected embedded mobile to start with the whole computer, got mode=%q home=%v trackpad=%v",
 			st.appLib.viewMode, st.appLib.appModeHome, st.cursorClip.trackpadMode)
 	}
 
-	// Video stream without a decoded frame must not falsely show emerald Controlling.
-	if tt.HasText(h.Msg().RemoteDesktopControlling()) {
-		t.Fatalf("did not expect In control badge before first video frame decodes; texts=%v", tt.Texts())
+	// Before the first picture there is nothing to type into.
+	if key, ok := tt.Access(h.Msg().RemoteDesktopPhoneType()); !ok || !key.Disabled {
+		t.Fatalf("the keyboard is offered before the first picture: %+v", key)
 	}
-	if !tt.HasText(h.Msg().RemoteDesktopConnecting()) {
-		t.Fatalf("expected honest connecting indicator while awaiting first frame; texts=%v", tt.Texts())
+	if !tt.HasText(h.Msg().RemoteDesktopStageStarting()) {
+		t.Fatalf("expected honest starting indicator while awaiting first frame; texts=%v", tt.Texts())
 	}
 
-	// Once a video frame has decoded, Controlling state and trackpad capsule appear cleanly within 402pt width.
+	// Once a picture has come, the bar takes typing.
 	st.decoder.hasDecodedFrame = true
 	st.decoder.jpeg = makeMockRemoteMacScreen(960, 540)
 	st.detail = "control_lease_conflict"
 	tt.Frame()
 
-	if !tt.HasText(h.Msg().RemoteDesktopControlling()) {
-		t.Fatalf("expected In control badge once video frame decoded; texts=%v", tt.Texts())
+	if key, ok := tt.Access(h.Msg().RemoteDesktopPhoneType()); !ok || key.Disabled {
+		t.Fatalf("the keyboard is not offered with a picture on: %+v", key)
 	}
-	if !tt.HasText(h.Msg().RemoteDesktopRightClick()) {
-		t.Fatalf("expected embedded desktop trackpad floating right-click control; texts=%v", tt.Texts())
-	}
-	if _, found := tt.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopMoreControls()); !found {
-		t.Fatalf("expected mobile embedded More controls button; texts=%v", tt.Texts())
+	if _, found := tt.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopPhoneMore()); !found {
+		t.Fatalf("expected More on the bar; texts=%v", tt.Texts())
 	}
 	if !tt.HasText(h.Msg().RemoteDesktopLeaseConflict()) {
 		t.Fatalf("expected wrapped lease conflict banner; texts=%v", tt.Texts())
@@ -863,11 +868,11 @@ func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
 		t.Fatalf("expected embedded bottom Home Bar after placing window; texts=%v", tt.Texts())
 	}
 
-	// Switching embedded stage back to Desktop restores trackpad mode.
+	// Switching back to the whole computer keeps direct touch.
 	r.remoteDesktopSetViewMode(rdViewModeDesktop)
 	tt.Frame()
-	if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || !st.cursorClip.trackpadMode {
-		t.Fatalf("expected embedded desktop switchback to restore trackpad mode; mode=%q home=%v trackpad=%v",
+	if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || st.cursorClip.trackpadMode {
+		t.Fatalf("expected the whole computer with direct touch; mode=%q home=%v trackpad=%v",
 			st.appLib.viewMode, st.appLib.appModeHome, st.cursorClip.trackpadMode)
 	}
 }

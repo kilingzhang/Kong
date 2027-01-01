@@ -288,7 +288,7 @@ func TestRemoteHostScreenLockAndSecureInputNeverInterruptSessionOrControl(t *tes
 		t.Fatalf("control acquire: %v", err)
 	}
 
-	env.locked = true
+	env.locked.Store(true)
 	select {
 	case <-viewer.closed:
 		t.Fatal("locking the Mac must not close an active stream")
@@ -301,7 +301,7 @@ func TestRemoteHostScreenLockAndSecureInputNeverInterruptSessionOrControl(t *tes
 		t.Fatalf("send input while screen locked must succeed so user can wake/unlock: %v", err)
 	}
 
-	env.locked = false
+	env.locked.Store(false)
 	env.secure = true
 	select {
 	case <-viewer.closed:

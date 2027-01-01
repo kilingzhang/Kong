@@ -181,9 +181,6 @@ func (a *Controller) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
 	a.State.Index = snap
 	a.State.StatCaches.indexMutSeq++
 	a.Host.InvalidateArchiveCache()
-	if len(snap.Profiles) > 0 {
-		a.State.Profiles = snap.Profiles
-	}
 	if a.State.SidebarSearch.SelectedProjectID != "" {
 		if _, ok := a.AgentFindProject(a.State.SidebarSearch.SelectedProjectID); !ok {
 			a.State.SidebarSearch.SelectedProjectID = ""
@@ -217,17 +214,6 @@ func (a *Controller) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
 	for _, sess := range snap.Sessions {
 		sv := a.State.EnsureSessionView(sess.ID)
 		sv.Status = sess.Status
-		prevOrc := sv.Orchestrator
-		sv.Orchestrator = sess.Schedulers.Orchestrator.Clone()
-		if sv.Orchestrator != nil && prevOrc != nil &&
-			strings.EqualFold(sv.Orchestrator.Phase, prevOrc.Phase) &&
-			len(prevOrc.ActivePlan) > len(sv.Orchestrator.ActivePlan) &&
-			strings.HasPrefix(prevOrc.ActivePlan, sv.Orchestrator.ActivePlan) {
-			sv.Orchestrator.ActivePlan = prevOrc.ActivePlan
-		}
-		if sv.Orchestrator == nil || !sv.Orchestrator.Enabled || !strings.EqualFold(sv.Orchestrator.Phase, "execute") {
-			sv.Sched.OrchestratorSoftGateNotice = ""
-		}
 		if sess.Schedulers.Goal != nil {
 			sv.Goal = sess.Schedulers.Goal.Clone()
 		} else {

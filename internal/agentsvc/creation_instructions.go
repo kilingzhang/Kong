@@ -70,18 +70,19 @@ func PrependUniqueInstructionBlocks(existing string, prefixBlocks ...string) str
 
 // SessionBaseInstructions returns persistent session environment instructions
 // (CreationInstructions, visual-answer guidance for sessions that expose
-// render_html, then AttachedWorkspaceInstructions). Safe when s is nil.
+// render_html, what to do about a popup of the system, then
+// AttachedWorkspaceInstructions). Safe when s is nil.
 func (s *Service) SessionBaseInstructions(sess agentproto.Session, proj agentproto.Project) string {
 	var base string
 	if s != nil {
 		base = s.CreationInstructions(sess, proj)
 	}
-	visual := ""
+	visual, popups := "", ""
 	if SessionExposesRenderHTML(sess) {
-		visual = VisualAnswerInstructions
+		visual, popups = VisualAnswerInstructions, remoteControlInstructions
 	}
 	att := AttachedWorkspaceInstructions(sess)
-	return PrependUniqueInstructionBlocks(att, base, visual)
+	return PrependUniqueInstructionBlocks(att, base, visual, popups)
 }
 
 // ComposeSessionDeveloperInstructions prepends SessionBaseInstructions ahead of any

@@ -23,7 +23,7 @@ type dialogSpec struct {
 func (ctl *Controller) dialog(c *ui.Context, spec dialogSpec) {
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	ui.DialogBase(c.Key(spec.key), spec.open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key(spec.key), spec.open, func(backdrop, panel ui.Element) {
 		scrim := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		shadow, border := float32(.24), float32(.12)
 		if t.Dark {

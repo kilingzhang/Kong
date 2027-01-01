@@ -170,6 +170,10 @@ type WorkspacePort interface {
 	// ShowOpenFileTab switches blockID's panel to the tab already showing target.
 	ShowOpenFileTab(blockID, projectRoot string, target kit.FilePreviewTarget) bool
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
+	// HeldKeys are the modifier keys held, and WebLinkWorksOutside reports
+	// whether an address named on serverID opens in this computer's browser.
+	HeldKeys() ui.Modifiers
+	WebLinkWorksOutside(serverID, rawURL string) bool
 	// OpenWebRoute leases the route web views of serverID's content load
 	// through; false when they load from this computer.
 	OpenWebRoute(serverID string) (kit.WebRoute, bool)

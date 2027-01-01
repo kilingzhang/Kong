@@ -87,9 +87,8 @@ func (a *Controller) sessionOverviewDesired() map[string]struct{} {
 		return nil
 	}
 	var desired map[string]struct{}
-	for _, sess := range a.State.Index.Sessions {
-		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() || a.hiddenSession(sess) ||
-			IsUntouchedEmptySession(sess) {
+	for sess := range a.AgentRowSessions() {
+		if sess.SettledAt != nil || IsUntouchedEmptySession(*sess) {
 			continue
 		}
 		if desired == nil {

@@ -19,6 +19,7 @@ import (
 )
 
 type fakeHost struct {
+	taskRuns                 []agentproto.Session
 	keptFiles                int64
 	devices                  []kit.DeviceSummary
 	confirmTitle             string // the last question asked before something is deleted
@@ -67,8 +68,6 @@ type fakeHost struct {
 	themes        []prefs.AppTheme
 	selectedTheme prefs.AppTheme
 	deletedThemes []string
-	profiles      []agentproto.ExecutionProfile
-	upsertedProf  []agentproto.ExecutionProfile
 	schedAway     []string
 	schedPage     bool
 	schedTasks    map[string]ScheduledTasksServerSnapshot
@@ -454,20 +453,6 @@ func (f *fakeHost) RenderSandboxSelect(c *ui.Context, key string, _ SandboxSelec
 }
 func (f *fakeHost) LeaveSettings()                                 {}
 func (f *fakeHost) EnsureScheduledTaskModelCatalogsAsync(_ string) {}
-func (f *fakeHost) ExecutionProfilesRaw(_ string) ([]agentproto.ExecutionProfile, bool) {
-	return f.profiles, len(f.profiles) == 0
-}
-func (f *fakeHost) ListProfilesAsync(_ string, onDone func([]agentproto.ExecutionProfile, error)) {
-	if onDone != nil {
-		onDone(f.profiles, nil)
-	}
-}
-func (f *fakeHost) UpsertProfileAsync(_ string, prof agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error)) {
-	f.upsertedProf = append(f.upsertedProf, prof)
-	if onDone != nil {
-		onDone(prof, nil)
-	}
-}
 func (f *fakeHost) ScheduledTasksSnapshot(serverID string) ScheduledTasksServerSnapshot {
 	if f.schedTasks == nil {
 		return ScheduledTasksServerSnapshot{Loaded: true, TimeZone: "UTC"}
@@ -488,7 +473,7 @@ func (f *fakeHost) ScheduledTasksServerIDs() []string {
 }
 func (f *fakeHost) ScheduledTasksAway() []string  { return f.schedAway }
 func (f *fakeHost) ScheduledTasksPageShows() bool { return f.schedPage }
-func (f *fakeHost) DestinationSessionsForProject(_ string) []agentproto.Session {
+func (f *fakeHost) DestinationSessionsForProject(_, _ string) []agentproto.Session {
 	return f.active
 }
 func (f *fakeHost) ScheduledTaskEntityID(serverID, device, rawID string) string {
@@ -528,6 +513,9 @@ func (f *fakeHost) ScheduleFlowRun(*ui.Context, *ui.Theme, kit.Palette, string) 
 	return ScheduleFlowRun{}, false
 }
 func (f *fakeHost) OpenFlowRun(string) {}
+func (f *fakeHost) ScheduledTaskRuns(_ string, limit int) ([]agentproto.Session, int) {
+	return f.taskRuns[:min(limit, len(f.taskRuns))], len(f.taskRuns)
+}
 func (f *fakeHost) RotateScheduledTaskWebhookTokenAsync(_, id string, onDone func(agentproto.ScheduledTask, error)) {
 	if onDone != nil {
 		onDone(agentproto.ScheduledTask{ID: id}, nil)

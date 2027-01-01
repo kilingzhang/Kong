@@ -218,7 +218,7 @@ func (a *Controller) RenderAgentTraceToolStep(c *ui.Context, args AgentTraceTool
 	a.applyAgentItemReveal(c, p, pv, item, stepCol)
 	tcItem := ToToolCardItem(item)
 	var image *toolcards.ImageView
-	if item.Kind == "image_view" && hasDetail {
+	if hasDetail && stepIsPicture(item) {
 		_, overridden := sv.Disclosures.ExpandedTools[itemKey]
 		if !overridden {
 			_, overridden = sv.Disclosures.ExpandedTools[item.ID]

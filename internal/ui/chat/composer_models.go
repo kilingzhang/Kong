@@ -13,11 +13,7 @@ import (
 	"kong/locales"
 )
 
-const (
-	ComposerScopeFavorites      = "favorites"
-	ComposerScopeOrchestration  = "orchestration"
-	OrchestrationIDOrchestrator = "orchestrator"
-)
+const ComposerScopeFavorites = "favorites"
 
 type ComposerAgentSpec struct {
 	ID        string
@@ -27,16 +23,14 @@ type ComposerAgentSpec struct {
 }
 
 type composerModelRowItem struct {
-	Engine          string
-	AgentLabel      string
-	AgentIcon       kit.IconRef
-	Value           string
-	Label           string
-	Subtitle        string
-	Modalities      []string
-	ShowAgent       bool
-	LockedOther     bool
-	IsOrchestration bool
+	Engine      string
+	AgentLabel  string
+	AgentIcon   kit.IconRef
+	Value       string
+	Label       string
+	Modalities  []string
+	ShowAgent   bool
+	LockedOther bool
 }
 
 // canSwitchPaneEngine reports whether the pane can switch agents/engines in place.
@@ -228,7 +222,7 @@ func (a *Controller) AgentSessionEffectiveEngine(sess agentproto.Session) string
 	return effEngine
 }
 
-// AgentSessionSelectionDisplay resolves the display engine, model label, effort, and orchestrator state for sess.
+// AgentSessionSelectionDisplay resolves the display engine, model label, and effort for sess.
 func (a *Controller) AgentSessionSelectionDisplay(tx locales.Messages, sess agentproto.Session) sidebarui.SessionSelectionDisplay {
 	if a != nil {
 		if latest, ok := a.AgentFindSession(sess.ID); ok {
@@ -236,15 +230,6 @@ func (a *Controller) AgentSessionSelectionDisplay(tx locales.Messages, sess agen
 		}
 	}
 	effEngine, effModel, effEffort, blk := a.sessionEffectiveSelection(sess)
-	if a != nil {
-		sv := a.State.Sessions[sess.ID]
-		if orc := a.EffectiveSessionOrchestrator(sv, sess); orc != nil && orc.Enabled {
-			return sidebarui.SessionSelectionDisplay{
-				Engine:       effEngine,
-				Orchestrator: true,
-			}
-		}
-	}
 	sid := kit.AgentSessionServerID(sess)
 	if a != nil && a.Host != nil {
 		sid = kit.AgentSessionServerID(sess)
@@ -358,55 +343,55 @@ func (a *Controller) SelectComposerEngineAndModel(
 	if pv == nil {
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(targetEngine), ComposerScopeOrchestration) {
-		a.SelectComposerOrchestration(blk, pv, modelVal, closePopover)
-		return
-	}
 	if a.composerSwitchInterruptsActiveTurn(blk, pv, targetEngine, modelVal) {
 		a.requestAgentSwitchConfirm(blk, pv, serverID, targetEngine, modelVal, closePopover)
 		return
 	}
-	a.applyComposerEngineAndModelSelection(tx, blk, pv, serverID, targetEngine, modelVal, closePopover)
+	a.applyComposerEngineAndModelSelection(tx, blk, pv, composerPick{
+		ServerID: serverID, Engine: targetEngine, Model: modelVal, ClosePopover: closePopover,
+	})
 }
 
 // applyComposerSelectionReset clears every picker override so the composer falls
 // back to the newest persisted selection. A staged PendingSelection is preserved
 // instead of being cancelled by an explicit live-engine write.
-func (a *Controller) applyComposerSelectionReset(blk *kit.UIBlock, pv *PaneView) {
+func (a *Controller) applyComposerSelectionReset(blk *kit.UIBlock, pv *PaneView, nextTurn bool) {
 	if pv == nil {
 		return
 	}
 	pv.PickerUI.EngineOverride = ""
 	pv.PickerUI.ModelOverride = ""
 	pv.PickerUI.EffortOverride = ""
+	pv.PickerUI.ServiceTierOverride = ""
 	pv.PickerUI.ContextWindowOverride = ""
 	pv.AlwaysThinkingOverride = nil
 	pv.UltracodeOverride = nil
 	pv.ProviderInstanceOverride = ""
 	a.AgentRememberComposerSelection(blk, pv)
-	a.agentSyncSessionSelectionIfEligible(blk, pv)
+	a.agentSyncSessionSelectionWithEngine(blk, pv, false, nextTurn)
 	pv.PickerUI.ModelPickerOpen = false
 	pv.PickerUI.ModelPickerQuery = ""
 	pv.PickerUI.ModelListOpen = false
 	a.Host.InvalidateAllWindows()
 }
 
+// composerPick is an agent and model picked in the composer.
+type composerPick struct {
+	ServerID, Engine, Model string
+	ClosePopover            bool
+	NextTurn                bool // the running turn stays as it is
+}
+
 func (a *Controller) applyComposerEngineAndModelSelection(
-	tx locales.Messages, blk *kit.UIBlock, pv *PaneView, serverID, targetEngine, modelVal string, closePopover bool,
+	tx locales.Messages, blk *kit.UIBlock, pv *PaneView, pick composerPick,
 ) {
 	if pv == nil {
 		return
 	}
-	pv.PendingOrchestrationID = ""
-	if blk != nil && blk.SessionID != "" {
-		sv := a.State.Sessions[blk.SessionID]
-		sess, _ := a.AgentFindSession(blk.SessionID)
-		if orc := a.EffectiveSessionOrchestrator(sv, sess); orc != nil && orc.Enabled {
-			a.TriggerOrchestratorDisable(blk.SessionID, sv)
-		}
-	}
+	serverID, targetEngine, modelVal := pick.ServerID, pick.Engine, pick.Model
 	normEngine := agentproto.NormalizeEngine(targetEngine)
 	curEngine := a.effectivePaneEngine(blk, pv)
+	fast := a.AgentPaneFastMode(blk, pv)
 	if normEngine != curEngine {
 		if !a.CanSwitchPaneEngine(blk) {
 			return
@@ -419,9 +404,6 @@ func (a *Controller) applyComposerEngineAndModelSelection(
 			}
 		} else {
 			pv.PickerUI.EngineOverride = normEngine
-		}
-		if normEngine == agentproto.EngineAntigravity && pv.PickerUI.FastMode {
-			a.AgentSetPaneFastMode(pv, false)
 		}
 	} else if a.CanSwitchPaneEngine(blk) {
 		if blk != nil && blk.SessionID != "" {
@@ -436,6 +418,12 @@ func (a *Controller) applyComposerEngineAndModelSelection(
 	}
 
 	sc := a.Host
+	if !sc.ProviderCapabilitiesForServer(serverID, normEngine).SupportsFastMode {
+		pv.PickerUI.ServiceTierOverride = ""
+	} else if fast {
+		// Kept here as well, so it is still chosen after a model without it.
+		pv.PickerUI.ServiceTierOverride = agentproto.ServiceTierFast
+	}
 	pv.PickerUI.ModelOverride = modelVal
 	if normEngine != agentproto.EngineClaude {
 		pv.PickerUI.ContextWindowOverride = ""
@@ -466,10 +454,10 @@ func (a *Controller) applyComposerEngineAndModelSelection(
 		}
 	}
 	a.AgentRememberComposerSelection(blk, pv)
-	a.agentSyncSessionSelectionExplicitEngine(blk, pv)
+	a.agentSyncSessionSelectionExplicitEngine(blk, pv, pick.NextTurn)
 	pv.PickerUI.ModelPickerQuery = ""
 	pv.PickerUI.ModelListOpen = false
-	if closePopover {
+	if pick.ClosePopover {
 		pv.PickerUI.ModelPickerOpen = false
 	}
 	a.Host.InvalidateAllWindows()

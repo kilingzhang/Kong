@@ -83,10 +83,10 @@ type hookRegistryState struct {
 	hookChain            HookChain
 	mcpGateway           MCPGateway
 	worktreeMgr          WorktreeManager
+	ownCopies            OwnCopies
 	recentCommandsBySess map[string][]agentproto.CommandSummary
 	touchedFilesBySess   map[string][]string
 	slashHandlers        []SlashCommandHandler
-	interjectionHandlers []UserInterjectionHandler
 	sessionExtraEnv      func(ctx context.Context, sess agentproto.Session, profile agentproto.ExecutionProfile) (map[string]string, error)
 	attachedHooks        AttachedWorkspaceHooks
 	warmHandoff          atomic.Bool
@@ -102,10 +102,11 @@ type providerSessionPool struct {
 type pendingRequestStore struct {
 	// forLeads is what the chats here are about to be told of the requests of
 	// the chats they lead (lead.go).
-	forLeads    leadNotices
-	reqMu       sync.Mutex
-	reqClosed   bool
-	pendingReqs map[string]*pendingRequestEntry
+	forLeads      leadNotices
+	remoteControl remoteControlAsks
+	reqMu         sync.Mutex
+	reqClosed     bool
+	pendingReqs   map[string]*pendingRequestEntry
 	// settling is what Kong looks at for a Bot right now, before any card exists.
 	settling map[*settlingRequest]struct{}
 	// questionSaveMu orders the writes of the open question cards.
@@ -215,6 +216,7 @@ type archiveSweepState struct {
 	autoArchiveCfg       agentproto.ArchivePolicyConfig
 	autoArchiveTimer     *time.Timer
 	sidebarSessionGroups map[string]string
+	helpers              helperSweepState
 }
 
 type worktreeServiceState struct {

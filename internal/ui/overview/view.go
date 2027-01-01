@@ -24,8 +24,10 @@ type SessionCard struct {
 	// Ask is what a session that waits for the user wants to know. AskID names
 	// the request when a plain yes or no answers it.
 	Ask, AskID string
-	Active     bool
-	HasUnread  bool
+	// AskedBy is the helper with the request, empty when it is this session.
+	AskedBy   string
+	Active    bool
+	HasUnread bool
 	// CanQuickSend enables the message box of the tile.
 	CanQuickSend bool
 	// Quiet marks a session with no live transcript to preview yet.
@@ -218,7 +220,7 @@ func (ctrl *Controller) renderEmpty(c *ui.Context, f *overviewFrame) {
 		ui.Box(c.Key("session-overview-window-grip")).Absolute().Top(0).Left(0).Right(f.right + f.pillW).Height(wallHeaderH).DragWindow()
 	}
 	ui.Column(c.Key("session-overview-empty")).Fill().Padding(24).Center().Gap(12).Children(func() {
-		renderOverviewMark(c, p, 56, 15, 5)
+		kit.RenderEmptyMark(c, p)
 		ui.Text(c, title).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		ui.Text(c, body).FontSize(kit.FontBody).TextColor(tones.Secondary).MaxLines(2)
 		if !others {
@@ -238,17 +240,6 @@ func (ctrl *Controller) renderEmpty(c *ui.Context, f *overviewFrame) {
 		})
 		btn.Children(func() {
 			ui.Text(c, tx.OverviewShowAll()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-		})
-	})
-}
-
-func renderOverviewMark(c *ui.Context, p kit.Palette, size, radius, gap float32) {
-	cell := size * 0.17
-	dot := func(color ui.Color) { ui.Box(c).Size(cell, cell).Radius(1.5).Background(color) }
-	ui.Box(c).Size(size, size).Radius(radius).Center().Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
-		ui.Column(c).Gap(gap).Children(func() {
-			ui.Row(c).Gap(gap).Children(func() { dot(p.Accent); dot(p.PixelSecondary) })
-			ui.Row(c).Gap(gap).Children(func() { dot(p.PixelTertiary); dot(p.Accent.Alpha(0.55)) })
 		})
 	})
 }

@@ -318,7 +318,7 @@ func (s *Controller) renderThemeEditorDialog(c *ui.Context) {
 	t, p, m := s.host.ApplyTheme(c)
 	_, contentBg, _, _, _, _, _, _ := kit.SettingsSurfacesFor(t)
 	vp := s.host.Viewport()
-	dialog := ui.DialogBase(c.Key("theme-editor-in-window"), &te.InWindowOpen, func(backdrop, panel ui.Element) {
+	dialog := kit.DialogBase(c.Key("theme-editor-in-window"), &te.InWindowOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .48))
 		sheet, _ := s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 744)
 		panel.Height(min(float32(520), max(float32(280), vp.WindowH-vp.SafeTop-vp.SafeBottom-16))).

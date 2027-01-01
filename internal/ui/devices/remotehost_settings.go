@@ -158,17 +158,6 @@ func (d *Controller) RemoteHostConfigureUnlock(cfg kongproto.RemoteHostUnlockCon
 	}()
 }
 
-// RemoteHostOpenScreenSharingSettings opens macOS Screen Sharing System Settings.
-func (d *Controller) RemoteHostOpenScreenSharingSettings() {
-	if !d.host.HasControlBackendFor(localServerID) {
-		return
-	}
-	go func() {
-		ctx := context.Background()
-		_ = d.host.CallServerNode(ctx, localServerID, "remotehost.screen_sharing.open", map[string]any{}, nil)
-	}()
-}
-
 // RenderRemoteHostSettingsSection renders host screen-sharing permission and unlock settings.
 func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	if !d.host.TargetSupportsRemoteDesktop(localServerID) {
@@ -265,14 +254,9 @@ func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palett
 		})
 		if !isWindowsHost {
 			kit.SettingsRule(c, p)
-			unlockReady := st.Status.ScreenSharingEnabled || st.Status.PreLoginInstalled
 			autoUnlockDetail := text("AutoUnlockDetail")
 			if st.Status.AutoUnlockEnabled && st.Status.AutoUnlockPasswordSet {
-				if unlockReady {
-					autoUnlockDetail = text("AutoUnlockReady")
-				} else {
-					autoUnlockDetail = text("AutoUnlockNeedSharing")
-				}
+				autoUnlockDetail = text("AutoUnlockReady")
 			}
 			kit.SettingsRow(c, p, text("AutoUnlock"), autoUnlockDetail, func() {
 				if !st.Status.AutoUnlockEnabled {
@@ -286,11 +270,6 @@ func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palett
 					return
 				}
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if st.Status.AutoUnlockPasswordSet && !unlockReady {
-						kit.SettingsButton(c, "remotehost-screen-sharing-open", p, text("EnableSharing")).
-							Disabled(disabled).
-							OnClick(d.RemoteHostOpenScreenSharingSettings)
-					}
 					kit.SettingsButton(c, "remotehost-unlock-password-edit", p, text("UnlockPasswordEdit")).
 						Disabled(unlockDisabled).
 						OnClick(func() {
@@ -358,7 +337,7 @@ func (d *Controller) remoteHostUnlockPasswordModal(c *ui.Context, p kit.Palette)
 		}, true)
 	}
 
-	ui.DialogBase(c.Key("remotehost-unlock-password-modal"), &st.UnlockEditing, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("remotehost-unlock-password-modal"), &st.UnlockEditing, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)

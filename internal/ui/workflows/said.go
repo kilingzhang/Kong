@@ -53,8 +53,10 @@ type saying struct {
 
 // draft is what is being written in one place.
 type draft struct {
-	text  string
-	field ui.Handle
+	text   string
+	field  ui.Handle
+	ink    kit.MarkdownInk
+	typing kit.MarkdownTyping
 }
 
 // sayings are what the user says of the drawing on a canvas: the sentence that
@@ -362,7 +364,8 @@ func (d *pen) mendButton(c *ui.Context, b *board, tone ui.Color) {
 	d.ghostWord(c, "mend", d.tx.FlowMend(), tone).Shrink(0).Disabled(b.said != nil && b.said.busy).OnClick(func() { d.ctl.mend(b, d.tx) })
 }
 
-// wordsField is a field like that of a message, with the button that sends it.
+// wordsField is a field like that of a message, formatted while it is written,
+// with the button that sends it.
 type wordsField struct {
 	draft *draft
 	hint  string
@@ -382,9 +385,21 @@ func (d *pen) wordsField(c *ui.Context, o wordsField) {
 		if o.auto {
 			in.AutoFocus()
 		}
+		if !o.off {
+			o.draft.typing.Space(in, &o.draft.text)
+		}
+		o.draft.ink.Apply(c, row, in, &o.draft.text, kit.MarkdownInkOpts{
+			Theme: kit.MarkdownThemeOf(d.ctl.host, c, kit.MarkdownNotes, kit.FontBody), LineHeight: 1.4, Bleed: 5, Lines: [2]int{1, 7}, Off: o.off,
+		})
+		o.draft.ink.Layer(c, in)
 		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key != ui.KeyEnter || k.Mods != 0 || d.touch {
-				return false // a finger's keyboard starts a new line
+			switch {
+			case k.Key != ui.KeyEnter:
+				return o.draft.ink.Key(k)
+			case k.Mods == ui.Shift || k.Mods == 0 && d.touch:
+				return kit.ContinueList(k) // a finger's keyboard starts a new line
+			case k.Mods != 0:
+				return false
 			}
 			o.draft.text = k.Text()
 			if o.wrote != nil {

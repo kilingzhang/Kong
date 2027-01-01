@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -139,7 +140,7 @@ func (d *pen) stageField(c *ui.Context, i int, r *stageRow) {
 	p, tx, st := d.p, d.tx, &d.ctl.stages
 	row := ui.Row(c.Key(r.id)).FillWidth().Height(d.reach(36)).Padding(0, 4, 0, 10).Radius(9).Gap(9).AlignItems(ui.Center).Shrink(0).Border(1, p.Text.Alpha(.12))
 	row.Children(func() {
-		ui.Image(c, ringAt(i+1, len(st.rows))).Size(16, 16).TextColor(p.Text.Alpha(.55))
+		mark{kind: pixelart.RingPart, step: i + 1, of: len(st.rows)}.draw(c, 16, p.Text.Alpha(.55))
 		name := tx.IssueStagesName()
 		in := ui.TextInputBase(c.Key("name"), &r.text).Grow(1).MinWidth(0).FillHeight().FontSize(kit.FontBody).TextColor(p.Text).
 			Placeholder(name).PlaceholderColor(d.tones.Tertiary).Label(name).MaxLength(agentproto.MaxIssueStage).

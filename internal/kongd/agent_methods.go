@@ -46,7 +46,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 	if strings.HasPrefix(method, "agent.apps.") {
 		return s.dispatchAppMethod(ctx, method, payload)
 	}
-	if method == "agent.user.trace" || strings.HasPrefix(method, "agent.session.digest.") {
+	if strings.HasPrefix(method, "agent.user.") || strings.HasPrefix(method, "agent.session.digest.") {
 		return s.dispatchUserTraceMethod(method, payload)
 	}
 	if strings.HasPrefix(method, "agent.worktree.") {
@@ -85,12 +85,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 			return s.dispatchAgentSessionMutationMethod(ctx, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
-			return s.dispatchAgentThreadsProfileMethod(ctx, method, payload)
+			return s.dispatchAgentReviewMethod(ctx, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) { return s.dispatchAgentGoalMethod(ctx, method, payload) },
-		func() (json.RawMessage, *kongproto.APIError) {
-			return s.dispatchAgentOrchestratorMethod(method, payload)
-		},
 		func() (json.RawMessage, *kongproto.APIError) {
 			return s.dispatchAgentRoomMethod(ctx, method, payload)
 		},
@@ -183,10 +180,21 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 		return marshalResp(reply)
 
 	case "agent.index.archived.list":
+		var in kongproto.AgentArchivedListInput
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		if in.OwnerID != "" {
+			sessions, total := s.agent.ArchivedOf(agentproto.SessionOwner{Kind: in.OwnerKind, ID: in.OwnerID}, in.OwnerDevice, in.Limit)
+			return marshalResp(map[string]any{"archived_sessions": sessions, "total": total})
+		}
 		wire := agentproto.ProjectIndexForWire(s.agent.Index())
 		return marshalResp(map[string]any{
 			"revision":          wire.Revision,
 			"archived_sessions": wire.ArchivedSessions,
+			"total":             len(wire.ArchivedSessions),
 		})
 
 	case "agent.project.add":
@@ -544,6 +552,9 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, caller *cli
 		if err != nil {
 			rollbackEmptySession()
 			return nil, mapAgentError(err)
+		}
+		if sess.Lineage.SpawnedBySessionID == "" {
+			s.agent.HearUser(ctx, sess.ID, in.InitialTurn.Prompt)
 		}
 		s.agent.FlushSession(sess.ID)
 		resp["session"] = startedSess

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -122,7 +123,7 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 		vp = a.wsCtrl().UpdateViewportProfile(c)
 	}
 	_, contentBg, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
-	dialog := ui.DialogBase(c.Key("mobile-qr-scanner"), &a.subsystems.qrScanner.open, func(backdrop, panel ui.Element) {
+	dialog := kit.DialogBase(c.Key("mobile-qr-scanner"), &a.subsystems.qrScanner.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.56))
 		sheet, bodyMaxH := a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, 420)
 		shadowBlur := float32(52)
@@ -190,40 +191,7 @@ func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.
 }
 
 func (a *app) feedbackPickImages(camera bool) {
-	go func() {
-		var paths []string
-		var err error
-		if camera {
-			pctx, pcancel := context.WithTimeout(context.Background(), 30*time.Second)
-			granted, permErr := ensureMobileCameraPermission(pctx)
-			pcancel()
-			if permErr != nil {
-				a.agentRunOnMain(func() {
-					tx := a.msg()
-					a.shell().ActionBlockedToast(tx.AgentAttachTakePhoto(), permErr.Error())
-				})
-				return
-			}
-			if !granted {
-				return
-			}
-			var path string
-			path, err = imagepicker.CaptureWithOptions(context.Background(), mobileCameraCaptureOptions())
-			if path != "" {
-				paths = []string{path}
-			}
-		} else {
-			paths, err = imagepicker.Pick(context.Background(), mobilePhotoLibraryPickerOptions())
-		}
-		if err != nil {
-			a.agentRunOnMain(func() {
-				tx := a.msg()
-				a.shell().ActionBlockedToast(tx.FeedbackAddAttachmentsAction(), err.Error())
-			})
-			return
-		}
-		a.agentRunOnMain(func() { a.shell().AddFeedbackAttachments(paths...) })
-	}()
+	a.pickPictures(camera, a.msg().FeedbackAddAttachmentsAction(), func(paths []string) { a.shell().AddFeedbackAttachments(paths...) })
 }
 
 func mobilePhotoLibraryPickerOptions() imagepicker.Options {
@@ -240,6 +208,16 @@ func mobileCameraCaptureOptions() imagepicker.Options {
 }
 
 func (a *app) agentPickImages(blockID string, camera bool) {
+	a.pickPictures(camera, a.msg().AgentAttachFiles(), func(paths []string) { a.chatCtrl().AgentAttachFiles(blockID, paths...) })
+}
+
+// pickPhotos asks for photos and videos from the phone's library.
+func (a *app) pickPhotos(what string, receive func([]string)) { a.pickPictures(false, what, receive) }
+
+// pickPictures asks for photos and videos, from the camera or the phone's
+// library, and hands on what the user chose. what names it in a message when
+// that fails.
+func (a *app) pickPictures(camera bool, what string, receive func([]string)) {
 	go func() {
 		var paths []string
 		var err error
@@ -249,8 +227,7 @@ func (a *app) agentPickImages(blockID string, camera bool) {
 			pcancel()
 			if permErr != nil {
 				a.agentRunOnMain(func() {
-					tx := a.msg()
-					a.shell().ActionBlockedToast(tx.AgentAttachTakePhoto(), permErr.Error())
+					a.shell().ActionBlockedToast(a.msg().AgentAttachTakePhoto(), permErr.Error())
 				})
 				return
 			}
@@ -264,15 +241,17 @@ func (a *app) agentPickImages(blockID string, camera bool) {
 			}
 		} else {
 			paths, err = imagepicker.Pick(context.Background(), mobilePhotoLibraryPickerOptions())
+			if runtime.GOOS == "ios" {
+				paths = libraryNames(paths)
+			}
 		}
-		if err != nil {
-			a.agentRunOnMain(func() {
-				tx := a.msg()
-				a.shell().ActionBlockedToast(tx.AgentAttachFiles(), err.Error())
-			})
-			return
-		}
-		a.agentRunOnMain(func() { a.chatCtrl().AgentAttachFiles(blockID, paths...) })
+		a.agentRunOnMain(func() {
+			if err != nil {
+				a.shell().ActionBlockedToast(what, err.Error())
+			} else if len(paths) > 0 {
+				receive(paths)
+			}
+		})
 	}()
 }
 

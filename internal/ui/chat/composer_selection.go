@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// syncDraftComposerSelection restores the new project's engine, model, and
-// effort while remembering the outgoing project's selection.
+// syncDraftComposerSelection restores the new project's engine, model, effort,
+// and speed while remembering the outgoing project's selection.
 func (a *Controller) syncDraftComposerSelection(blk *kit.UIBlock, pv *PaneView, projectID string) {
 	a.syncComposerSelectionForProject(blk, pv, projectID, false)
 }
@@ -29,6 +29,7 @@ func PaneComposerProjectSelection(pv *PaneView) prefs.ComposerProjectSelection {
 		Engine:             pv.PickerUI.EngineOverride,
 		Model:              pv.PickerUI.ModelOverride,
 		Effort:             pv.PickerUI.EffortOverride,
+		ServiceTier:        pv.PickerUI.ServiceTierOverride,
 		ContextWindow:      pv.PickerUI.ContextWindowOverride,
 		AlwaysThinking:     prefs.CloneBoolPtr(pv.AlwaysThinkingOverride),
 		ProviderInstanceID: pv.ProviderInstanceOverride,
@@ -52,7 +53,7 @@ func (a *Controller) syncComposerSelectionForProject(blk *kit.UIBlock, pv *PaneV
 	}
 	device := a.paneTargetHostID(blk, pv)
 	if allowSession && pv.ComposerSelProject == "" &&
-		(pv.PickerUI.EngineOverride != "" || pv.PickerUI.ModelOverride != "" || pv.PickerUI.EffortOverride != "" ||
+		(pv.PickerUI.EngineOverride != "" || pv.PickerUI.ModelOverride != "" || pv.PickerUI.EffortOverride != "" || pv.PickerUI.ServiceTierOverride != "" ||
 			pv.PickerUI.ContextWindowOverride != "" || pv.AlwaysThinkingOverride != nil ||
 			pv.UltracodeOverride != nil || pv.ProviderInstanceOverride != "") {
 		// An empty session that already carries an explicit selection keeps it;
@@ -159,6 +160,7 @@ func composerSelectionSubsetOf(pane, stored prefs.ComposerProjectSelection) bool
 	if !matches(normEngine(pane.Engine), normEngine(stored.Engine)) ||
 		!matches(pane.Model, stored.Model) ||
 		!matches(pane.Effort, stored.Effort) ||
+		!matches(pane.ServiceTier, stored.ServiceTier) ||
 		!matches(pane.ContextWindow, stored.ContextWindow) ||
 		!matches(pane.ProviderInstanceID, stored.ProviderInstanceID) {
 		return false
@@ -193,6 +195,7 @@ func applyComposerSelection(pv *PaneView, sel prefs.ComposerProjectSelection) {
 	pv.PickerUI.EngineOverride = sel.Engine
 	pv.PickerUI.ModelOverride = sel.Model
 	pv.PickerUI.EffortOverride = sel.Effort
+	pv.PickerUI.ServiceTierOverride = sel.ServiceTier
 	pv.PickerUI.ContextWindowOverride = sel.ContextWindow
 	pv.AlwaysThinkingOverride = prefs.CloneBoolPtr(sel.AlwaysThinking)
 	pv.UltracodeOverride = nil
@@ -210,7 +213,8 @@ func (a *Controller) composerSelectionOn(serverID string, sel prefs.ComposerProj
 	if inst, known := a.Host.EngineInstalledStatusForServer(serverID, engine); known && !inst {
 		return prefs.ComposerProjectSelection{}
 	}
-	out := prefs.ComposerProjectSelection{Engine: engine}
+	// A model without a fast mode leaves the choice alone, for one that has it.
+	out := prefs.ComposerProjectSelection{Engine: engine, ServiceTier: sel.ServiceTier}
 	ultrathink := a.Host.ProviderCapabilitiesForServer(serverID, engine).SupportsPromptUltrathink
 	if len(a.Host.ModelsForEngine(serverID, engine)) == 0 {
 		// Preserve remembered selection before catalog loads or while signed out,
@@ -251,8 +255,8 @@ func (a *Controller) composerSelectionOn(serverID string, sel prefs.ComposerProj
 	return out.Normalized()
 }
 
-// agentRememberComposerSelection stores the pane's engine, model, effort, and
-// Claude options under the project it composes for and the device that runs its
+// AgentRememberComposerSelection stores the pane's engine, model, effort, speed,
+// and Claude options under the project it composes for and the device that runs its
 // agent, using session values for unset overrides.
 func (a *Controller) AgentRememberComposerSelection(blk *kit.UIBlock, pv *PaneView) {
 	if a == nil || pv == nil || blk == nil {
@@ -267,6 +271,7 @@ func (a *Controller) AgentRememberComposerSelection(blk *kit.UIBlock, pv *PaneVi
 	engine := pv.PickerUI.EngineOverride
 	model := pv.PickerUI.ModelOverride
 	effort := pv.PickerUI.EffortOverride
+	serviceTier := pv.PickerUI.ServiceTierOverride
 	ctxWindow := pv.PickerUI.ContextWindowOverride
 	alwaysThinking := prefs.CloneBoolPtr(pv.AlwaysThinkingOverride)
 	ultracode := pv.UltracodeOverride != nil && *pv.UltracodeOverride
@@ -291,6 +296,9 @@ func (a *Controller) AgentRememberComposerSelection(blk *kit.UIBlock, pv *PaneVi
 			}
 			if effort == "" {
 				effort = baseSelection.Effort
+			}
+			if serviceTier == "" {
+				serviceTier = baseSelection.ServiceTier
 			}
 			if a.Host.ProviderCapabilitiesForServer(kit.AgentSessionServerID(sess), sessEngine).SupportsPromptUltrathink ||
 				(baseSelection.ContextWindow != "" || baseSelection.AlwaysThinking != nil || baseSelection.Ultracode) {
@@ -321,6 +329,7 @@ func (a *Controller) AgentRememberComposerSelection(blk *kit.UIBlock, pv *PaneVi
 		Engine:             engine,
 		Model:              model,
 		Effort:             effort,
+		ServiceTier:        serviceTier,
 		ContextWindow:      ctxWindow,
 		AlwaysThinking:     alwaysThinking,
 		Ultracode:          ultracode,

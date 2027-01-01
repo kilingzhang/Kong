@@ -248,6 +248,7 @@ func (g *PrivacyGuardManager) prepareGuardCommand(parentPID int, pipeR *os.File)
 		env = append(env, envPrivacyGuardPipeFD+"="+strconv.Itoa(fd))
 	}
 	cmd.Env = env
+	outliveServer(cmd)
 	return cmd, nil
 }
 
@@ -554,12 +555,41 @@ func openGuardPipeReader(cfg PrivacyGuardRunConfig) *os.File {
 func executeGuardRecovery(cfg PrivacyGuardRunConfig) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	err := recoverStalePrivacyStateWithHook(ctx, filepath.Dir(cfg.RecordPath), cfg.Backend, cfg.Restore)
+	restore := cfg.Restore
+	if restore == nil {
+		restore = func(ctx context.Context, rec kongd.PrivacyRecoveryRecord) error {
+			// The curtain went with the server. What it hid must not stay open,
+			// and neither must a computer that Kong opened.
+			if rec.FoundLocked || rec.Mode != "" && rec.Mode != kongproto.RemoteHostPrivacyOff {
+				lockScreen(ctx, cfg.Backend)
+			}
+			return RestoreFromRecord(ctx, rec, cfg.Backend, nil)
+		}
+	}
+	err := recoverStalePrivacyStateWithHook(ctx, filepath.Dir(cfg.RecordPath), cfg.Backend, restore)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "privacy-guard: recovery failed: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// lockScreen locks the computer through backend, or through one of its own.
+func lockScreen(ctx context.Context, backend kongproto.RemoteHostPrivacyBackend) {
+	host, ok := backend.(interface{ LockScreen(context.Context) error })
+	if !ok {
+		own, err := New()
+		if err != nil || own == nil {
+			return
+		}
+		defer func() { _ = own.Close() }()
+		if host, ok = own.(interface{ LockScreen(context.Context) error }); !ok {
+			return
+		}
+	}
+	if err := host.LockScreen(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "privacy-guard: lock failed: %v\n", err)
+	}
 }
 
 func isParentProcessAlive(pid int) bool {

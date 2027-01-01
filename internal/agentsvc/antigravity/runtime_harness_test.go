@@ -622,11 +622,11 @@ func itemKinds(items []agentproto.TurnItem) []string {
 	return out
 }
 
-func (m *agyMockSettledModule) ID() string { return "orchestrator" }
-func (m *agyMockSettledModule) Order() int { return agentsvc.OrderOrchestrator }
+func (m *agyMockSettledModule) ID() string { return "workflow" }
+func (m *agyMockSettledModule) Order() int { return agentsvc.OrderWorkflow }
 func (m *agyMockSettledModule) BeforeTurnStart(_ context.Context, _ *agentproto.Session, plan *agentsvc.TurnPlan) error {
 	prof := agentproto.ExecutionProfile{
-		ID:                 agentproto.ProfileSlotPlanner,
+		ID:                 agentproto.ProfileSlotInherit,
 		Driver:             agentproto.DriverACP,
 		ProviderInstanceID: "acp:antigravity",
 		Model:              "gemini-4-carbon",
@@ -694,7 +694,7 @@ func waitResourceCheck(ctx context.Context, d time.Duration) bool {
 // dedicated Antigravity ACP turns:
 //  1. Do NOT overwrite persisted UserSelection when ProfileOverride is active.
 //  2. Emit StepEvents via observeStep for completed tool calls and compactions.
-//  3. Invoke scheduleTurnSettled on finishAntigravityTurn so Orchestrator phase handoffs fire.
+//  3. Invoke scheduleTurnSettled on finishAntigravityTurn so a module can continue the session.
 
 func writeMockAntigravityToken(t *testing.T, stateDir string) {
 	t.Helper()

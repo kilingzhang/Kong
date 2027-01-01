@@ -406,7 +406,7 @@ func (ex *Controller) renderFilePreviewEditControls(c *ui.Context, p kit.Palette
 		kit.SaveIcon.View(c, 13, saveFg)
 		ui.Text(c, tx.FilePreviewSave()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(saveFg).SingleLine()
 		if dirty {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(saveFg)
+			kit.RenderStatusDot(c, 6, saveFg)
 		}
 	})
 	saveBtn.OnClick(func() {

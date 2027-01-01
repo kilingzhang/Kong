@@ -120,7 +120,7 @@ func TestCodexDriverResumeOverridesHotSwitchAndDescendantCleanup(t *testing.T) {
 		RuntimeMode:          "", // defaults to full-access -> danger-full-access + never
 		ResumeNativeThreadID: "thr-resumed",
 		Profile: agentproto.ExecutionProfile{
-			ID:     agentproto.ProfileSlotExecutor,
+			ID:     agentproto.ProfileSlotInherit,
 			Driver: agentproto.DriverCodex,
 			Model:  "gpt-5.4",
 			Effort: "high",

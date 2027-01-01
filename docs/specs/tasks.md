@@ -449,7 +449,7 @@ New task, a "+" on a band or column, and the chip of a chat without a task open 
 
 **Main column**, 700 pt wide:
 
-- **Title and description** are edited in place. The description has Save and Cancel; on a touch screen a tap opens it. Check boxes are ticked directly.
+- **Title and description** are edited in place. The description and the comments are formatted as they are written (`kit.MarkdownField`), here and in the window for a new task, and read on the lines they were written on. A press on a word of the description opens it with the caret there; a drag still selects text. It has Save and Cancel. Check boxes are ticked directly.
 - **What an agent proposes** for the title or the description, when its chat does not work on this task, stands under the description with Accept, Edit first, and Reject.
 - **Workflow**, under the description. A task nobody handed over has one line, **Hand over to a Workflow**, which opens a chat of the task beside the page as **New chat to work on it** does, with a Workflow on and the task's title in the message box; Return starts it. While a run is under way the part shows the Workflow's name with the round and the time, pause or resume, and a menu with Open the canvas and End; a small map of the drawing with the nodes named where there is room; and the nodes in order, one line each, with how it stands, its last note, who works, and the time. A node that asks has its answers on its line; an answer that sends the run back along a drawn way is asked on the canvas, where the way shows. A press on the map or on a node turns to the Workflow side with that run. A run that is over is one line with the end it reached; the last three show. A closed task and one whose home is out of reach show their runs and offer no new one. The run and the chats of its nodes are listed here only, not among the chats and the links; a run somebody linked from elsewhere is a link like any other.
 - **Chats**, with a count and "+". A line shows the chat's state, title, what it waits for, branch, agent or device, and time. A click opens the chat beside the task in the right panel, and that line stays marked, so the task is still in view. "+" offers New chat to work on this task first, then a search field and the recent chats to link. A chat started here is bound to the task (3.4).
@@ -496,7 +496,7 @@ New task, a "+" on a band or column, and the chip of a chat without a task open 
 ### 10.7 Phone and iPad
 
 - **Tasks tab**: the title, a switch for Open, All, and Closed, and the tasks in the same groups. A task is a card of two lines: mark, title, time; then number, where it stands, agents. The round "+" makes a task and asks which computer keeps it, with the last one used first (2.1).
-- **A task** is a screen of its own with a back arrow. Its properties are chips under the title. Description, check boxes, the Workflow part with a lower map, chats, links, and timeline follow in one column, with the comment box at the bottom. A tap on a chat opens the chat. A tap on the map opens the run as a screen of the Workflow page, which names the task at its top; going back from there leads to the task ([workflows.md](workflows.md) 18.3).
+- **A task** is a screen of its own with a back arrow. Its properties are chips under the title. Description, check boxes, the Workflow part with a lower map, chats, links, and timeline follow in one column, with the comment box at the bottom. A tap on a chat opens the chat. A tap on the map opens the run as a screen of the Workflow page, which names the task at its top; going back from there leads to the task ([workflows.md](workflows.md) 17.3).
 - **Filters** are the same. The filter button in the search field opens them as a sheet: one row for each property with what is set, Clear, and a button that says how many tasks will show.
 - **A new task** is a sheet: Cancel and Create at the top, the computer that will keep the task, the title, the description, the same small pickers, and Work it out in a chat and Hand over to a Workflow, which open the chat full screen with the task one step back.
 - The phone has the list only; the board is for desktop and iPad.
@@ -612,7 +612,7 @@ Made by the user on 2026-12-24:
 - A new task is worked out in a chat bound to it, and the agent keeps the task's title, description, and other properties up to date during the talk. This replaces a button that wrote the description once (section 5, 10.4).
 - A comment wakes no chat: the chats that work on the task see it on their next turn (10.5).
 
-Made by the user on 2026-12-25 and 2026-12-26 with the design of Workflow ([workflows.md](workflows.md) 15.1):
+Made by the user on 2026-12-25 and 2026-12-26 with the design of Workflow ([workflows.md](workflows.md) 14.1):
 
 - A task is handed to a Workflow only when the user presses or says so; Kong picks no work by itself (section 8).
 - A large task is not split by Kong: the session in charge decides whether to open a hive.
@@ -634,4 +634,4 @@ Not tried yet:
 - The keys that the macOS Edit menu has as well: Command and C, Command and Delete.
 - Pull to refresh and large text on a real phone.
 
-Added on 2026-12-27: a task is handed to a Workflow from its page, shows the run there, and takes its answers (section 8, 10.5). Automated tests cover the computer's side without a real agent, the page with a stand-in for the part, the part itself, and the whole app on desktop and at the size of a phone; the pages were looked at as real renders. On 2026-12-29 four tasks were done by Workflows with real Codex sessions ([workflows.md](workflows.md) 18.4). Not tried: between two computers, and on a real phone.
+Added on 2026-12-27: a task is handed to a Workflow from its page, shows the run there, and takes its answers (section 8, 10.5). Automated tests cover the computer's side without a real agent, the page with a stand-in for the part, the part itself, and the whole app on desktop and at the size of a phone; the pages were looked at as real renders. On 2026-12-29 four tasks were done by Workflows with real Codex sessions ([workflows.md](workflows.md) 17.4). Not tried: between two computers, and on a real phone.

@@ -86,6 +86,10 @@ func (ex *Controller) jumpToOutlineItem(fp *filePreviewPane, item mdOutlineItem)
 		fp.triggerJump()
 		return
 	}
+	if fp.writesFormatted() {
+		fp.mdView.writing.GoToLine(item.line - 1)
+		return
+	}
 	fp.mdView.mdAnchor = item.slug
 	fp.mdView.mdAnchorVer++
 	if !fp.mdView.mdVirtual.virtualize && fp.lineCount > 1 {

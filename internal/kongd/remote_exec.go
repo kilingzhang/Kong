@@ -10,12 +10,17 @@ import (
 	"os"
 	"strings"
 
+	"kong/internal/agentsvc/steplock"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 )
 
 const (
-	remoteExecMethod        = "remote.exec"
+	remoteExecMethod = "remote.exec"
+	// remoteLookMethod is remote.exec for a command that may only look. It is a
+	// method of its own, so a computer that does not know the lock refuses the
+	// command and does not run it without.
+	remoteLookMethod        = "remote.look"
 	remoteExecLogCommandMax = 300
 )
 
@@ -40,9 +45,26 @@ func normalizeRemoteExecHost(id string) string {
 
 func (s *Server) registerRemoteExecMethods() {
 	s.RegisterMethod(remoteExecMethod, s.handleRemoteExec)
+	s.RegisterMethod(remoteLookMethod, s.handleRemoteLook)
 }
 
 func (s *Server) handleRemoteExec(ctx context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	return s.remoteExecCall(ctx, principal, payload, nil)
+}
+
+// handleRemoteLook runs a command that changes nothing on this device.
+func (s *Server) handleRemoteLook(ctx context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	return s.remoteExecCall(ctx, principal, payload, onlyLook())
+}
+
+// onlyLook is a lock without a folder to write in.
+func onlyLook() *steplock.Lock {
+	home, _ := os.UserHomeDir()
+	lock := steplock.New(home)
+	return &lock
+}
+
+func (s *Server) remoteExecCall(ctx context.Context, principal kongproto.Principal, payload json.RawMessage, lock *steplock.Lock) (any, *kongproto.APIError) {
 	if apiErr := yourDeviceRequired(principal); apiErr != nil {
 		return nil, apiErr
 	}
@@ -54,7 +76,7 @@ func (s *Server) handleRemoteExec(ctx context.Context, principal kongproto.Princ
 	if err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	out, apiErr := s.runRemoteExecHere(ctx, newRemoteExecCaller(principal, ""), resolved)
+	out, apiErr := s.runRemoteExecHere(ctx, newRemoteExecCaller(principal, ""), resolved, lock)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -62,12 +84,13 @@ func (s *Server) handleRemoteExec(ctx context.Context, principal kongproto.Princ
 }
 
 // runRemoteExecHere executes an already authorized command on this device and
-// attaches the device identity and the audit log line.
-func (s *Server) runRemoteExecHere(ctx context.Context, caller remoteExecCaller, resolved kongproto.ResolvedRemoteExec) (kongproto.RemoteExecOutput, *kongproto.APIError) {
+// attaches the device identity and the audit log line. lock holds the command
+// to its folders, nil for one that may do what the user may.
+func (s *Server) runRemoteExecHere(ctx context.Context, caller remoteExecCaller, resolved kongproto.ResolvedRemoteExec, lock *steplock.Lock) (kongproto.RemoteExecOutput, *kongproto.APIError) {
 	if err := ctx.Err(); err != nil {
 		return kongproto.RemoteExecOutput{ExitCode: -1}, remoteExecCallError(ctx, err)
 	}
-	out, err := runRemoteExec(ctx, resolved, s.remoteExecBaseEnv(ctx))
+	out, err := runRemoteExec(ctx, resolved, s.remoteExecBaseEnv(ctx), lock)
 	if err != nil {
 		apiErr := remoteExecCallError(ctx, err)
 		s.recordRemoteExec(caller, resolved, out, remoteExecAuditError, apiErr.Message)

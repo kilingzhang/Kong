@@ -56,7 +56,7 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 			sv = a.State.EnsureSessionView(sess.ID)
 		}
 		a.ensurePaneComposerDraftRestored(blk, pv, "")
-		if sess.IsHiddenChild() {
+		if a.Host.IsCompanionBlock(blk) {
 			a.Host.Companion().RenderCompanionTabStrip(c, companionui.CompanionTabStripArgs{
 				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess,
 			})

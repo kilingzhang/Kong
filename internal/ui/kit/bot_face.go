@@ -71,7 +71,7 @@ func (f BotFace) character(c *ui.Context, size float32) pixelart.BotCharacter {
 		(f.Mood == pixelart.BotAtRest || !f.RestAt.IsZero()) && !c.WindowActive()
 	return pixelart.BotCharacter{
 		Shape: f.Shape, Color: f.Color, Picture: f.picture(), Size: size, Mood: f.Mood, Since: f.Since,
-		Seed: f.ID, Signal: Colors(t.Dark).Accent, Dark: t.Dark, Still: still, RestAt: f.RestAt,
+		Seed: f.ID, Signal: WaitingColor(t.Dark), Dark: t.Dark, Still: still, RestAt: f.RestAt,
 	}
 }
 

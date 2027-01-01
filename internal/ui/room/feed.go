@@ -407,7 +407,7 @@ func shownText(n names, rows []feedRow, i int) string {
 		return text
 	}
 	sep := " "
-	if startsBlock(text) {
+	if kit.StartsMarkdownBlock(text) {
 		sep = "\n\n"
 	}
 	return "**@" + to + "**" + sep + text

@@ -49,7 +49,7 @@ func (a *Controller) AgentStopConfirmOverlay(c *ui.Context, t *ui.Theme, p kit.P
 		}
 	}
 
-	ui.DialogBase(c.Key("agent-stop-confirm"), &st.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("agent-stop-confirm"), &st.Open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 		sheet, _ := a.Host.ConfigureAdaptiveDialog(c, backdrop, panel, 380)
 		panel.Column().

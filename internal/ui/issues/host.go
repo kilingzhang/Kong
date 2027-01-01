@@ -144,6 +144,8 @@ type MarkdownOpts struct {
 	// OnTask ticks the check box on a line of the text, from 1. Nil leaves the
 	// boxes as they are.
 	OnTask func(line int, on bool)
+	// Press notes a click on the text, for the field it is changed in.
+	Press *kit.MarkdownPress
 }
 
 // WorkflowOpts describe the Workflow part of a task.

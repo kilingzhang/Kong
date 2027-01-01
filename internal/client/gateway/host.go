@@ -194,7 +194,6 @@ type Host interface {
 
 	ApplyServerMeshProfileLive(mp kongproto.MeshProfile)
 	HandleRemoteDeviceSettingsEvent(sid string, ev kongrpc.SequencedEvent) bool
-	SetRemoteProfiles(sid string, profiles []agentproto.ExecutionProfile)
 	GetKongCLIState(serverID string) (KongCLIState, bool)
 	SetKongCLIState(serverID string, st KongCLIState)
 	ApplyCodexBinaryState(st agentproto.ProviderBinaryState)
@@ -243,6 +242,7 @@ type Manager struct {
 	journalOnce sync.Once
 	journal     *meshjournal.Journal
 	kept        keptFiles
+	waking      wakes
 }
 
 // NewManager constructs a gateway Manager from cfg.

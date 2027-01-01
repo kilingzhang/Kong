@@ -28,6 +28,11 @@ type Service interface {
 	VerifyPeerProcess(ctx context.Context, pid int, bundleID, teamID string) (bool, error)
 	SendInput(ctx context.Context, events []InputEvent) error
 	ReleaseInput() error
+	// InputCount tells how much input went to a window that takes none from
+	// Kong. Windows itself never says so.
+	InputCount(ctx context.Context) (InputCount, error)
+	// Reach tells about the helper for the windows that Windows keeps from Kong.
+	Reach(ctx context.Context) (ReachState, error)
 	GetClipboard(ctx context.Context, lastChangeCount int64) (ClipboardSnapshot, error)
 	SetClipboard(ctx context.Context, text string) error
 	SetClipboardImage(ctx context.Context, png []byte) error

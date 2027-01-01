@@ -33,6 +33,15 @@ type StatusProvider interface {
 	Configure(ctx context.Context, cfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error)
 }
 
+// StepHolder is optionally implemented by a ProviderDriver whose agent can be
+// held to the folders of a step of a bot's own work (Service.StepLock). whole
+// says that the agent runs in that lock with all it is, so that it may not get
+// through a step there. An agent of any other driver gets no copy to change
+// code in.
+type StepHolder interface {
+	HoldsSteps() (ok, whole bool)
+}
+
 // RuntimeRestarter is optionally implemented by a ProviderDriver that keeps long-lived
 // child processes and can restart them on demand so newly saved settings apply without
 // waiting for the next natural recycle. Without force, RestartRuntime only restarts when
@@ -915,7 +924,6 @@ func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in mana
 		Media:                in.cleanMedia,
 		Skills:               in.cleanSkills,
 		Mentions:             in.cleanMentions,
-		AllowedTools:         slices.Clone(in.plan.AllowedTools),
 		Profile:              in.effProfile.Clone(),
 		ProfileOverride:      profOverride,
 		IsSchedulerTurn:      in.opts.IsSchedulerTurn,

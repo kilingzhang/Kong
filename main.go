@@ -116,6 +116,7 @@ type app struct {
 	motionSeg           int
 	collapsed           bool
 	viewport            kit.ViewportProfile
+	heldKeys            ui.Modifiers // as the main window's frame began
 	sidebarWidth        float32
 	auxScrolls          appAuxScrollState
 	ws                  *workspace.Controller
@@ -644,6 +645,7 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 }
 
 func (a *app) view(c *ui.Context) {
+	a.heldKeys = c.Modifiers()
 	c.SetZoom(a.resolvedUIZoom())
 	a.shell().SyncMetalPerfMonitor(c)
 	a.shell().BeginLayoutGuides()
@@ -659,6 +661,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	desktopPlatform := a.wsCtrl().IsDesktopPlatform()
 	vp := a.wsCtrl().UpdateViewportProfile(c)
+	kit.SettleAfterResize(c)
 	if a.winLifecycle.fullScreen || !desktopPlatform || vp.SafeTop > 0 || vp.SafeRight > 0 || vp.HWBottom > 0 || vp.SafeLeft > 0 {
 		m.WindowRadius = 0
 	}

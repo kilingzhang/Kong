@@ -153,6 +153,10 @@ type RoomOpen struct {
 	Bot string `json:"bot,omitempty"`
 	// BotHost is the computer the bot lives on, empty for the room's own.
 	BotHost string `json:"bot_host,omitempty"`
+	// NamesFrom is what the names and characters of the members are picked
+	// from, empty for the room's own ID: the hives of a Workflow's node all
+	// have the team that the node shows.
+	NamesFrom string `json:"names_from,omitempty"`
 }
 
 // RoomMember is one agent session in a room. The record adds it; the room view
@@ -389,6 +393,7 @@ type Room struct {
 	Starters   []string `json:"starters,omitempty"`
 	Bot        string   `json:"bot,omitempty"`
 	BotHost    string   `json:"bot_host,omitempty"`
+	NamesFrom  string   `json:"names_from,omitempty"`
 	Opener     string   `json:"opener,omitempty"`
 	// Lead is the member that leads the room and hears the person's plain
 	// messages: the chat the room lives in, while it is in the room
@@ -421,6 +426,14 @@ type Room struct {
 	LastSeq    int64       `json:"last_seq"`
 	OpenedAtMs int64       `json:"opened_at_ms"`
 	ChangedMs  int64       `json:"changed_ms"`
+}
+
+// NameSeed is what the names and characters of the members are picked from.
+func (r *Room) NameSeed() string {
+	if r.NamesFrom != "" {
+		return r.NamesFrom
+	}
+	return r.ID
 }
 
 // BroughtAll says the person's checkout has all the work the room finished: no

@@ -12,7 +12,6 @@ import (
 	creationui "kong/internal/ui/creation"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
-	orchestratorui "kong/internal/ui/orchestrator"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	"kong/internal/ui/threaddetails"
@@ -31,16 +30,7 @@ func (h *chatHost) ClearRemoteAntigravityCallbackURL(serverID string) {
 		r.AgyForm.CallbackURL = ""
 	}
 }
-func (h *chatHost) SetRemoteExecutionProfiles(serverID string, profiles []agentproto.ExecutionProfile) {
-	if r := h.a.settingsCtrl().RemoteDeviceSettings(serverID); r != nil {
-		r.Profiles = profiles
-		r.ProfilesLoaded = true
-	}
-}
 func (h *chatHost) InvalidateArchiveCache() { h.a.settings.ArchiveCache.Valid = false }
-func (h *chatHost) ExecutionProfilesList() []agentproto.ExecutionProfile {
-	return h.a.settings.ExecutionProfilesList()
-}
 func (h *chatHost) UsageLimitSnapshot(serverID string) (kongproto.LimitsSnapshot, bool) {
 	snap, ok := h.a.usage.Limits[normalizeServerID(serverID)]
 	return snap, ok
@@ -105,6 +95,12 @@ func (h *chatHost) DefaultEffortForEngineModel(serverID, engine, modelID string)
 }
 func (h *chatHost) EffortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []kit.SelectOption {
 	return h.a.settingsCtrl().EffortSelectOptionsForEngine(tx, serverID, engine, modelID)
+}
+func (h *chatHost) ModelWords(tx locales.Messages, serverID, engine, modelID, effort string) string {
+	return h.a.settingsCtrl().ModelWords(tx, serverID, engine, modelID, effort)
+}
+func (h *chatHost) RenderAgentChoice(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
+	h.a.settingsCtrl().RenderAgentChoice(c, p, tx, o)
 }
 func (h *chatHost) ClaudeStatusForServer(serverID string) (agentproto.ClaudeStatus, bool) {
 	return h.a.settingsCtrl().ClaudeStatusForServer(serverID)
@@ -189,31 +185,11 @@ func (h *chatHost) RenderTDResidentOverlay(c *ui.Context, opts chat.TDResidentOv
 	})
 }
 
-// Orchestrator bridge
-func (h *chatHost) RenderOrchestratorTopStrip(c *ui.Context, opts chat.OrchestratorTopStripOpts) {
-	h.a.orchestrator().RenderTopStrip(c, orchestratorui.TopStripArgs{
-		Palette: opts.Palette, Tones: opts.Tones, Tx: opts.Tx, BlockID: opts.BlockID, SessionID: opts.SessionID,
-		ViewStatus: opts.ViewStatus, SessStatus: opts.SessStatus, HasItemsOrEvents: opts.HasItemsOrEvents,
-		MessageCount: opts.MessageCount, Orc: opts.Orc,
-	})
-}
-func (h *chatHost) ParseOrchestratorCommand(prompt string) (action, plannerSlot, executorSlot string, ok bool) {
-	return orchestratorui.ParseOrchestratorCommand(prompt)
-}
-func (h *chatHost) HandleOrchestratorCommand(blockID, sessionID, action, plannerSlot, executorSlot, orchID string) {
-	h.a.orchestrator().HandleOrchestratorCommand(blockID, sessionID, action, plannerSlot, executorSlot, orchID)
-}
-func (h *chatHost) ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, fallbackTitle, fallbackDetail string) (title, detail string) {
-	return orchestratorui.ResolveSchedulerEventCopy(tx, meta, fallbackTitle, fallbackDetail)
-}
-func (h *chatHost) EnsureOrchestratorSplitOpen(chatBlockID, sessionID string) string {
-	return h.a.ensureOrchestratorSplitOpen(chatBlockID, sessionID)
-}
-func (h *chatHost) MaybeAutoOpenOrchestratorSplit(sessionID string) {
-	h.a.maybeAutoOpenOrchestratorSplit(sessionID)
-}
-
 // Browser & Translation hooks
+func (h *chatHost) HeldKeys() ui.Modifiers { return h.a.heldKeys }
+func (h *chatHost) WebLinkWorksOutside(serverID, rawURL string) bool {
+	return h.a.subsystems.browser.WorksOutside(serverID, rawURL)
+}
 func (h *chatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	return h.a.openInternalBrowserURL(anchorBlockID, serverID, rawURL)
 }

@@ -80,7 +80,7 @@ func (v *view) waitsSection(c *ui.Context) {
 				}
 				kit.ApplyHoverColorTransition(c, row)
 				row.Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(p.Accent)
+					kit.RenderStatusDot(c, 6, kit.WaitingColor(c.Theme().Dark))
 					ui.Text(c, line.text).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Text).Grow(1).Shrink(1).MinWidth(0)
 					if line.open != nil {
 						kit.RenderDisclosureChevron(c, 9, 1, 0, p.Tertiary)
@@ -113,75 +113,31 @@ func (v *view) membersSection(c *ui.Context, where string) {
 
 // addLine, under the members, brings somebody new in.
 func (v *view) addLine(c *ui.Context, where string) {
-	p, label := v.p, v.tx.RoomAddMembers()
-	row := ui.ButtonBase(c.Key("room-invite-"+where+"-"+v.args.BlockID)).AlignSelf(ui.Stretch).MinHeight(40).Margin(0, -rowBleed).Padding(5, rowBleed).Radius(9).Gap(9).
-		AlignItems(ui.Center).Justify(ui.Start).Label(label)
-	tone := p.Muted
-	switch {
-	case row.Pressed():
-		row.Background(p.Pressed)
-		tone = p.Text
-	case kit.TouchHover(c, row):
-		row.Background(p.Hover)
-		tone = p.Text
-	}
-	kit.ApplyHoverColorTransition(c, row)
-	row.Children(func() {
-		ui.Box(c).Size(28, 28).Radius(kit.BotPictureRadius(28)).Center().Shrink(0).Background(p.Text.Alpha(.055)).Children(func() { kit.NewTabIcon.View(c, 12, tone) })
-		ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
-	})
-	row.OnClick(v.bring)
+	kit.WhoAdd{Key: "room-invite-" + where + "-" + v.args.BlockID, Label: v.tx.RoomAddMembers(), Palette: v.p, Bleed: rowBleed}.Render(c).OnClick(v.bring)
 }
 
+// memberLine is who a member is and what it does. It opens the member's page.
 func (v *view) memberLine(c *ui.Context, m agentproto.RoomMember) {
-	p, tx := v.p, v.tx
-	whole := ui.Row(c.Key("member-"+m.ID)).AlignSelf(ui.Stretch).Margin(0, -rowBleed).Radius(9).AlignItems(ui.Center)
-	if kit.TouchHover(c, whole) {
-		whole.Background(p.Hover)
+	tx := v.tx
+	face := v.faceOf(m)
+	line := kit.WhoLine{
+		Key: "member-" + m.ID, Palette: v.p, Look: kit.WhoLook{Face: &face}, Name: m.Name, Faded: m.Left, Bleed: rowBleed,
+		Press: func() { v.seeWork(m) },
 	}
-	kit.ApplyHoverColorTransition(c, whole)
-	if m.Left {
-		whole.Opacity(.55)
+	if m.ID == v.e.Lead {
+		line.Tag = leadWords(tx, v.inChat())
 	}
-	whole.Children(func() {
-		v.memberRow(c, m)
-		if v.canRemove(m) {
-			removeButton(c, p, "member-out", tx.RoomStartLeaveFmt(m.Name)).Margin(0, rowBleed, 0, 0).Disabled(v.st.busy["remove-"+m.ID]).
-				OnClick(func() { v.askRemove(m) })
-		}
-	})
-}
-
-// memberRow is who a member is and what it does. It opens the member's page.
-func (v *view) memberRow(c *ui.Context, m agentproto.RoomMember) {
-	p, tx, e := v.p, v.tx, v.e
-	row := ui.ButtonBase(c.Key("member-who")).Grow(1).Shrink(1).MinWidth(0).MinHeight(40).Padding(5, rowBleed).Radius(9).Gap(9).AlignItems(ui.Center).
-		Label(m.Name)
-	if row.Pressed() {
-		row.Background(p.Pressed)
+	does := tx.RoomMemberLeft()
+	if !m.Left {
+		does = v.activityOf(m).text
 	}
-	row.Children(func() {
-		v.face(c, m, 28)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, m.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				if m.ID == e.Lead {
-					leadTag(c, p, tx, v.inChat())
-				}
-			})
-			sub := []string{agentLabel(m)}
-			if m.ComputerName != "" {
-				sub = append(sub, m.ComputerName)
-			}
-			if m.Left {
-				sub = append(sub, tx.RoomMemberLeft())
-			} else {
-				sub = append(sub, v.activityOf(m).text)
-			}
-			ui.Text(c, strings.Join(sub, " · ")).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
-		})
-	})
-	row.OnClick(func() { v.seeWork(m) })
+	// Another computer comes first: it is what sets the member apart, and what
+	// would be cut off at the end.
+	line.Runs = kit.JoinWords(m.ComputerName, agentLabel(m), does)
+	if v.canRemove(m) {
+		line.Out = &kit.WhoOut{Label: tx.RoomStartLeaveFmt(m.Name), Busy: v.st.busy["remove-"+m.ID], Run: func() { v.askRemove(m) }}
+	}
+	line.Render(c)
 }
 
 // agentLabel names a member's agent and model.
@@ -334,7 +290,7 @@ func (v *view) timeline(c *ui.Context) {
 							line = ui.Transparent
 						}
 						ui.Box(c).Size(1, 11).Shrink(0).Background(line)
-						ui.Box(c).Size(7, 7).Radius(4).Shrink(0).Background(tone)
+						kit.RenderStatusDot(c, 7, tone)
 						if i < len(list)-1 {
 							ui.Box(c).Width(1).Grow(1).Background(p.Border)
 						}

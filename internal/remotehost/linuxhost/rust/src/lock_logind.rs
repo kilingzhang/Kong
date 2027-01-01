@@ -326,6 +326,8 @@ impl LogindController {
         SecurityState {
             screen_locked: tr.screen_locked,
             secure_input: false,
+            password_for: String::new(),
+            password_open: false,
         }
     }
 

@@ -18,7 +18,7 @@ func TestArchiveRestoreFamilyConfirmation(t *testing.T) {
 	host.projects = []agentproto.Project{{ID: "proj-1", Name: "Kong"}}
 	host.archived = []agentproto.Session{
 		{ID: "p1", ProjectID: "proj-1", Title: "Parent Task", Status: "idle"},
-		{ID: "c1", ProjectID: "proj-1", Title: "Lineage Child", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "p1"}},
+		{ID: "c1", ProjectID: "proj-1", Title: "Lineage Child", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "p1"}},
 		{ID: "c2", ProjectID: "proj-1", Title: "Manual Child", Status: "idle"},
 		{ID: "det", ProjectID: "proj-1", Title: "Detached Child", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "p1"}},
 	}

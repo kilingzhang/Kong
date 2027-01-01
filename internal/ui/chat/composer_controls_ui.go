@@ -51,8 +51,10 @@ type composerRenderCtx struct {
 	look              composerLook
 	hive              composerHive
 	flow              composerFlow
+	row               composerRow
 	composerMorph     float32
 	cardRadius        float32
+	sideRoom          float32 // beside the text, in the card
 	offeredSuggestion string
 	basePlaceholder   string
 	placeholderText   string
@@ -169,6 +171,10 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 		pv.CompFocus.ComposerHandle.Focus(c)
 		a.Host.InvalidateAllWindows()
 	}
+	var starters []composerStarter
+	if fc.row.startersAway {
+		starters = a.composerStarters(fc)
+	}
 	if kit.IsPhoneWorkspace(c) {
 		plusOpen := ui.Local(c.Root(), composerPlusOpenKey{blockID: blk.ID}, func() bool { return false })
 		kit.BindTouchClick(c, plusBtn, func() {
@@ -180,6 +186,7 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 			type plusSheetAction struct {
 				Key   string
 				badge string
+				icon  kit.IconRef // in place of the badge
 				Label string
 				run   func()
 			}
@@ -188,6 +195,14 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 				{Key: "task", badge: "#", Label: tx.AgentComposerMentionTask(), run: func() { insertTrigger("#") }},
 				{Key: "skill", badge: "$", Label: tx.AgentComposerUseSkill(), run: func() { insertTrigger("$") }},
 				{Key: "slash", badge: "/", Label: tx.AgentComposerSlashCommand(), run: func() { insertTrigger("/") }},
+			}
+			if fc.row.attachAway {
+				for _, it := range a.attachItems(blk.ID) {
+					acts = append(acts, plusSheetAction{Key: "attach-" + it.Label, icon: *it.Icon, Label: it.Label, run: it.Run})
+				}
+			}
+			for _, start := range starters {
+				acts = append(acts, plusSheetAction{Key: start.key, icon: start.icon, Label: start.label, run: start.run})
 			}
 			ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 8, 0).Children(func() {
 				for _, act := range acts {
@@ -204,6 +219,10 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 					row.Children(func() {
 						ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
 							Background(p.Accent.Alpha(0.12)).Children(func() {
+							if item.badge == "" {
+								item.icon.StandardView(c, p.Accent)
+								return
+							}
 							ui.Text(c, item.badge).Font(a.Host.MonoFontFamily()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 						})
 						ui.Text(c, item.Label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
@@ -244,95 +263,14 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 			if menu.Item("/  " + tx.AgentComposerSlashCommand()).Chosen() {
 				insertTrigger("/")
 			}
-		})
-	}
-}
-
-// renderComposerSuggestionAccept draws the button that takes the suggestion
-// into the field. It is hitHeight tall for a finger, and looks as tall as
-// chipHeight.
-func (a *Controller) renderComposerSuggestionAccept(c *ui.Context, fc *composerRenderCtx, chipHeight, hitHeight float32) {
-	p, tones, surf, tx, blk, pv := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.Blk, fc.Pv
-	touchSug := kit.UsesTouchControls(c)
-	pillPadX := float32(7)
-	pillRadius := float32(6)
-	pillFontSize := kit.FontCaption
-	pillBg := surf.SegmentTrackBg
-	pillBorder := tones.CardBorder
-	pillTextCol := tones.Secondary
-	if touchSug {
-		pillPadX = 10
-		pillRadius = chipHeight / 2
-		pillFontSize = kit.FontLabel
-		pillBg = p.Accent.Alpha(0.11)
-		pillBorder = p.Accent.Alpha(0.24)
-		pillTextCol = p.Accent
-	}
-	acceptBtn := ui.ButtonBase(c.Key("composer-accept-suggestion-" + blk.ID)).
-		Height(max(chipHeight, hitHeight)).Radius(pillRadius).Center().Shrink(0).
-		Label(tx.AgentPromptSuggestionAcceptAction())
-	if !touchSug {
-		acceptBtn.Tooltip(tx.AgentPromptSuggestionAcceptHint())
-	}
-	if acceptBtn.Pressed() {
-		pillBg = p.Pressed
-	} else if kit.TouchHover(c, acceptBtn) {
-		pillBg = surf.RowHover
-	}
-	kit.ApplyTouchPressScale(c, acceptBtn, 0.96, fc.DisableMotion)
-	acceptBtn.Children(func() {
-		chip := ui.Row(c.Key("chip")).Height(chipHeight).Padding(0, pillPadX).Radius(pillRadius).Center().Shrink(0).
-			Border(0.75, pillBorder).Background(pillBg)
-		kit.ApplyHoverColorTransition(c, chip)
-		chip.Children(func() {
-			pillLabel := tx.AgentPromptSuggestionTabPill()
-			if touchSug {
-				pillLabel = tx.AgentPromptSuggestionTouchPill()
+			if len(starters) > 0 {
+				menu.Separator()
 			}
-			ui.Text(c, pillLabel).FontSize(pillFontSize).FontWeight(kit.WeightMedium).TextColor(pillTextCol).SingleLine()
-		})
-	})
-	suggested := fc.offeredSuggestion
-	kit.BindTouchClick(c, acceptBtn, func() {
-		a.Host.TouchHapticSelection(c)
-		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: suggested}
-		pv.CompFocus.ComposerHandle.Focus(c)
-		a.Host.InvalidateAllWindows()
-	})
-}
-
-// composerSuggestionChipHeight is how tall the suggestion buttons look next to
-// buttons of actionHeight.
-func composerSuggestionChipHeight(c *ui.Context, actionHeight float32) float32 {
-	if kit.UsesTouchControls(c) {
-		return max(26, min(actionHeight-4, float32(30)))
-	}
-	return 22
-}
-
-func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRenderCtx, actionHeight float32) {
-	p, tones, surf, tx, blk, sv := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.Blk, fc.Sv
-	pillH := composerSuggestionChipHeight(c, actionHeight)
-	a.renderComposerSuggestionAccept(c, fc, pillH, pillH)
-	if kit.UsesTouchControls(c) && sv != nil && sv.PromptSuggestion != nil && blk != nil && blk.SessionID != "" {
-		sessID := blk.SessionID
-		turnID := sv.PromptSuggestion.TurnID
-		dismissBtn := ui.ButtonBase(c.Key("composer-dismiss-suggestion-"+blk.ID)).
-			Size(pillH, pillH).Radius(pillH/2).Center().Shrink(0).
-			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
-			Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
-		if dismissBtn.Pressed() {
-			dismissBtn.Background(p.Pressed)
-		} else if kit.TouchHover(c, dismissBtn) {
-			dismissBtn.Background(surf.RowHover)
-		}
-		kit.ApplyHoverColorTransition(c, dismissBtn)
-		kit.ApplyTouchPressScale(c, dismissBtn, 0.92, fc.DisableMotion)
-		dismissBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
-		kit.BindTouchClick(c, dismissBtn, func() {
-			a.Host.TouchHapticLight(c)
-			a.agentDismissPromptSuggestion(sessID, turnID)
-			a.Host.InvalidateAllWindows()
+			for _, start := range starters {
+				if menu.Item(start.label).Chosen() {
+					start.run()
+				}
+			}
 		})
 	}
 }
@@ -378,7 +316,7 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 	if fc.Running && !fc.takesOver() {
 		a.renderAgentRunningActionCluster(c, agentRunningClusterArgs{
 			P: p, Tx: tx, Blk: blk, Pv: pv, local: fc.local,
-			actionSize: actionHeight, hasContent: hasContent, DisableMotion: fc.DisableMotion,
+			actionSize: actionHeight, hasContent: hasContent, wordless: fc.row.wordless, DisableMotion: fc.DisableMotion,
 			fireWithMode: fc.fireWithMode,
 		})
 		return
@@ -514,17 +452,21 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 
 func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composerRenderCtx, inSlot, in ui.Element) {
 	pv := fc.Pv
+	high := func(least, most int) ui.Element {
+		pv.Format.lines = [2]int{least, most}
+		return in.Lines(least, most)
+	}
 	if fc.isDraft {
 		if fc.vpFlags.shortKB {
-			in.Lines(1, 3).MinHeight(26)
+			high(1, 3).MinHeight(26)
 		} else {
-			in.Lines(2, 7).MinHeight(kit.WorkspaceControlSize(c, 46))
+			high(2, 7).MinHeight(kit.WorkspaceControlSize(c, 46))
 		}
 		pv.Cosmos.ObserveDraft(c.Now(), len(pv.Draft), fc.DisableMotion || a.Host.Viewport().KeyboardOpen)
 		return
 	}
 	if fc.vpFlags.compactCapsuleInline {
-		in.Lines(1, 1).MinHeight(fc.compactBtnSize)
+		high(1, 1).MinHeight(fc.compactBtnSize)
 		return
 	}
 	if fc.look == composerLookPill {
@@ -537,20 +479,20 @@ func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composer
 			_, line := c.MeasureText(0, ui.Span{Text: "A", Size: a.Host.ContentFontSize()})
 			shown = max(1, min(lines, int(math.Round(float64(a.composerSuggestionHeight(c, fc, inSlot)/line)))))
 		}
-		in.Lines(shown, lines)
+		high(shown, lines)
 		return
 	}
 	if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() {
 		if pv.CompFocus.ComposerExpanded {
 			switch {
 			case fc.vpFlags.shortKB:
-				in.Lines(3, 5).MinHeight(52)
+				high(3, 5).MinHeight(52)
 			case a.Host.Viewport().KeyboardOpen && fc.availAboveKB < 370:
-				in.Lines(5, 7).MinHeight(96)
+				high(5, 7).MinHeight(96)
 			case a.Host.Viewport().KeyboardOpen:
-				in.Lines(6, 9).MinHeight(118)
+				high(6, 9).MinHeight(118)
 			default:
-				in.Lines(6, 12).MinHeight(120)
+				high(6, 12).MinHeight(120)
 			}
 		} else {
 			var baseMinH float32
@@ -577,11 +519,11 @@ func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composer
 				}
 				baseMinH = max(baseMinH, min(phH+8, maxPhH))
 			}
-			in.Lines(1, maxLines).MinHeight(baseMinH)
+			high(1, maxLines).MinHeight(baseMinH)
 		}
 		return
 	}
-	in.Lines(1, 8).MinHeight(kit.WorkspaceControlSize(c, 34))
+	high(1, 8).MinHeight(kit.WorkspaceControlSize(c, 34))
 }
 
 // composerSuggestionHeight is how tall the offered suggestion is in the field.
@@ -872,6 +814,7 @@ func (a *Controller) padComposerBody(c *ui.Context, fc *composerRenderCtx, body 
 		hive = body.AnimateTo("hive", hive, kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c)))
 	}
 	top += (min(top, 11) - top) * hive
+	fc.sideRoom = min(right, left)
 	body.Padding(top, right, bottom, left).Gap(gap)
 }
 

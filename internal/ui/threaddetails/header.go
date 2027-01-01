@@ -806,6 +806,7 @@ func (ctrl *Controller) RenderResidentOverlay(c *ui.Context, args ResidentOverla
 			Radius(16).Clip().
 			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 			Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.16))
+		kit.ApplyCardEnterExit(c, card, -6)
 		card.HandleInput(func(ev ui.InputEvent) bool {
 			return false
 		})

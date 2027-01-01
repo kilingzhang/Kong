@@ -10,7 +10,7 @@ import (
 )
 
 // One loop drives everything bots do on their own: schedules, Kong events,
-// watches, news, and check-ins. It sleeps until the next thing is
+// watches, news, check-ins, and the work they took up themselves. It sleeps until the next thing is
 // due, at most a minute, so a computer that slept catches up at once.
 
 const (
@@ -231,6 +231,7 @@ func (s *Service) tickBots(now time.Time) time.Time {
 	if observe {
 		events = append(s.observeBotSessions(now), s.observeBotDevices(now)...)
 		s.dispatchBotEvents(events)
+		s.wakeOwnWorkFor(events)
 	}
 	flowsNext := s.tendFlowSenses(now, events)
 	s.startDueBotSchedules(now)
@@ -238,6 +239,8 @@ func (s *Service) tickBots(now time.Time) time.Time {
 	s.lookAtNewsIfDue(now)
 	s.checkInIfDue(now)
 	s.tendMemories(now)
+	s.tendInterests(now)
+	s.tendOwnWork(now)
 	s.offerRewordings(now)
 	s.learnFromEchoIfDue()
 	s.lookForPictureTools(now)

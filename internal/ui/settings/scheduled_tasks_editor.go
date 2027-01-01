@@ -106,6 +106,10 @@ func (e *editorPen) saveLabel() string {
 
 func (e *editorPen) panel(c *ui.Context, room windowRoom, shut func()) {
 	wide := room.width >= 760
+	bottom := float32(14)
+	if wide {
+		bottom = 0 // the prompt ends there, and goes on under the line
+	}
 	ui.Row(c.Key("head")).FillWidth().Height(editorHead).Padding(0, 12, 0, 20).Gap(7).AlignItems(ui.Center).Shrink(0).Children(func() {
 		if e.computer(c, false) {
 			kit.WSChevronRightIcon.DrawView(c, 8, e.tertiary, sfsymbols.Bold, true).Shrink(0)
@@ -115,7 +119,7 @@ func (e *editorPen) panel(c *ui.Context, room windowRoom, shut func()) {
 	})
 	ui.Row(c.Key("body")).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Scroll(c.Key("sched-task-editor-scroll")).TrackScroll(&e.ed.EditorScroll).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			ui.Column(c).FillWidth().MinHeight(room.height-editorHead-editorFoot-1).Padding(6, 20, 14, 20).Gap(16).Children(func() {
+			ui.Column(c).FillWidth().MinHeight(room.height-editorHead-editorFoot-1).Padding(6, 20, bottom, 20).Gap(16).Children(func() {
 				e.name(c)
 				e.when(c)
 				e.prompt(c, !wide)
@@ -276,7 +280,7 @@ func (e *editorPen) name(c *ui.Context) {
 	box.OnTextKey(func(k ui.TextKey) bool {
 		// A name is one line; Return goes on to the prompt.
 		if k.Key == ui.KeyEnter && k.Mods == 0 {
-			e.ed.prompt.Focus(c)
+			e.ed.prompt.Focus()
 			return true
 		}
 		return false
@@ -291,8 +295,12 @@ func (e *editorPen) name(c *ui.Context) {
 	}
 }
 
-// prompt is what the agent is asked. It takes the room that is left, or as much
-// as its text needs.
+// promptLines is how many lines of the prompt show where it has no room of its
+// own.
+const promptLines = 14
+
+// prompt is what the agent is asked, formatted as it is written. It takes the
+// room that is left, or as much as its text needs.
 func (e *editorPen) prompt(c *ui.Context, grows bool) {
 	part := ui.Column(c.Key("prompt")).FillWidth().Gap(6)
 	if !grows {
@@ -303,25 +311,20 @@ func (e *editorPen) prompt(c *ui.Context, grows bool) {
 		if e.draft.ScheduleModeIdx == scheduleModeWebhook {
 			ui.Text(c, e.tx.SchedTaskWebhookPlaceholderHint()).FontSize(kit.FontLabel).LineHeight(1.5).TextColor(e.tertiary).Shrink(0)
 		}
-		hint, tone := e.tx.SchedTaskFieldPromptPlaceholder(), e.tertiary
+		o := kit.MarkdownFieldOpts{Theme: kit.MarkdownThemeOf(e.s.host, c, kit.MarkdownNotes, kit.FontReading), Label: e.tx.SchedTaskFieldPrompt(), Hint: e.tx.SchedTaskFieldPromptPlaceholder(), HintColor: e.tertiary, Disabled: e.off}
 		if e.bad.part == draftPrompt {
-			hint, tone = e.bad.text, e.p.Danger
+			o.Hint, o.HintColor = e.bad.text, e.p.Danger
 		}
-		box := ui.TextAreaBase(c.Key("sched-ed-prompt"), &e.draft.Prompt).Bind(&e.ed.prompt).FillWidth().FontSize(kit.FontReading).LineHeight(1.55).
-			TextColor(e.p.Text).Placeholder(hint).PlaceholderColor(tone).Label(e.tx.SchedTaskFieldPrompt()).Disabled(e.off)
 		if grows {
-			box.Lines(5, 14)
+			o.MinLines, o.MaxLines = 5, promptLines
 		} else {
-			box.Grow(1).Basis(0).MinHeight(0)
+			o.Fill = true
 		}
-		if !e.ed.begun {
-			e.ed.begun = true
-			box.SetTextSelection(0, 0) // a box shows where its caret is, which starts at the end
-		}
-		e.here(draftPrompt, box)
 		if e.ed.goTo == draftPrompt {
-			e.ed.prompt.Focus(c)
+			e.ed.prompt.Focus()
 		}
+		box, _ := e.ed.prompt.Render(c, &e.draft.Prompt, o)
+		e.here(draftPrompt, box)
 	})
 }
 

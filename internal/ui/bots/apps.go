@@ -450,7 +450,7 @@ func (ctl *Controller) renderInstalledRow(c *ui.Context, p kit.Palette, tx local
 
 func renderAppState(c *ui.Context, state string, tone ui.Color) {
 	ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(tone)
+		kit.RenderStatusDot(c, 6, tone)
 		ui.Text(c, state).FontSize(kit.FontLabel).TextColor(c.Theme().Text.Alpha(.68)).SingleLine()
 	})
 }

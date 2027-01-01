@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -228,6 +229,9 @@ func (s *Store) SetSessionPinned(sessionID string, pinned bool) (agentproto.Sess
 		}
 		next.PinnedAt = &nowMs
 		next.SettledAt = nil
+		if s.mayShowInListLocked(&next) == nil {
+			next.ShowInSessions = true // who pins a helper wants it in the list
+		}
 	} else {
 		if next.PinnedAt == nil && next.PinOrderKey == "" {
 			return agentproto.CloneSession(next), s.snapshotLocked(), nil
@@ -243,9 +247,24 @@ func (s *Store) SetSessionPinned(sessionID string, pinned bool) (agentproto.Sess
 	return agentproto.CloneSession(next), s.snapshotLocked(), nil
 }
 
-// SetSessionShowInSessions moves a bot's background work session into or back
-// out of the user's Sessions list. Only bot work sessions inside a user project
-// can be moved into Sessions.
+// mayShowInListLocked says why the user cannot take a chat into their list, if
+// they cannot: it is theirs already, it is part of another one, or it has no
+// project of theirs.
+func (s *Store) mayShowInListLocked(sess *agentproto.Session) error {
+	if !agentproto.MayShowInList(sess) {
+		return errors.New("only a chat that works for another chat, a schedule, a Workflow or a Bot can be taken into the list or out of it")
+	}
+	for i := range s.projects {
+		if s.projects[i].ID == sess.ProjectID && s.projects[i].IsBotWorkspace() {
+			return errors.New("sessions in the Bots workspace stay in the Bot's background")
+		}
+	}
+	return nil
+}
+
+// SetSessionShowInSessions takes a chat that something else owns into the user's
+// list, or back out of it (docs/specs/session-list.md 3). In the list it is open
+// again.
 func (s *Store) SetSessionShowInSessions(sessionID string, show bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -262,21 +281,16 @@ func (s *Store) SetSessionShowInSessions(sessionID string, show bool) (agentprot
 	}
 
 	next := agentproto.CloneSession(s.sessions[idx])
-	if !next.IsBotWork() {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, fmt.Errorf("only bot work sessions can change Sessions list visibility")
+	if err := s.mayShowInListLocked(&next); err != nil && (show || !agentproto.MayShowInList(&next)) {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	if show {
-		for i := range s.projects {
-			if s.projects[i].ID == next.ProjectID && s.projects[i].IsBotWorkspace() {
-				return agentproto.Session{}, agentproto.IndexSnapshot{}, fmt.Errorf("sessions in the Bots workspace stay in the Bot's background")
-			}
-		}
-	}
-	if next.ShowInSessions == show {
+	if next.ShowInSessions == show && !(show && next.SettledAt != nil) && !(!show && next.PinnedAt != nil) {
 		return agentproto.CloneSession(next), s.snapshotLocked(), nil
 	}
 	next.ShowInSessions = show
-	if !show {
+	if show {
+		next.SettledAt = nil
+	} else {
 		next.PinnedAt = nil
 		next.PinOrderKey = ""
 	}
@@ -408,7 +422,7 @@ func (s *Store) SetSessionsSettled(sessionIDs []string, settled bool) ([]agentpr
 		if settled {
 			hadRecovery := next.UsageLimitRecovery != nil
 			hadRestart := next.InterruptedByRestart || next.RestartRecovery != nil
-			alreadySettled := next.SettledAt != nil && next.PinnedAt == nil && !next.HasUnread && !hadRecovery &&
+			alreadySettled := next.SettledAt != nil && next.PinnedAt == nil && !next.HasUnread && !hadRecovery && (!next.ShowInSessions || next.BotID != "") &&
 				(!hadRestart || (next.RestartRecovery != nil && next.RestartRecovery.SettledOverride == "settled"))
 			if alreadySettled {
 				continue
@@ -419,6 +433,11 @@ func (s *Store) SetSessionsSettled(sessionIDs []string, settled bool) ([]agentpr
 			next.LastSettledAt = &lastSettledMs
 			next.PinnedAt = nil
 			next.PinOrderKey = ""
+			if next.BotID == "" {
+				// The user is done with a helper they had in their list. Work of
+				// a Bot stays moved until they move it back (docs/specs/bots.md 5).
+				next.ShowInSessions = false
+			}
 			next.UsageLimitRecovery = nil
 			if hadRestart {
 				if next.RestartRecovery == nil {
@@ -432,6 +451,9 @@ func (s *Store) SetSessionsSettled(sessionIDs []string, settled bool) ([]agentpr
 				continue
 			}
 			next.SettledAt = nil
+			if next.BotID == "" && settlesItself(&next) && s.mayShowInListLocked(&next) == nil {
+				next.ShowInSessions = true // else it would settle again
+			}
 			if next.RestartRecovery != nil && next.RestartRecovery.SettledOverride == "settled" {
 				next.RestartRecovery.SettledOverride = ""
 			}

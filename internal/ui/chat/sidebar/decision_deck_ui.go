@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -33,7 +34,7 @@ func (s *Controller) RenderDecisionDeckOverlay(c *ui.Context, t *ui.Theme, p kit
 	tones := kit.AgentChatTones(s.h.Material(), t, p)
 	surf := s.h.AgentSurfaces(t, p)
 
-	ui.DialogBase(c.Key("decision-deck"), &s.palette.DecisionDeck.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("decision-deck"), &s.palette.DecisionDeck.Open, func(backdrop, panel ui.Element) {
 		touch := s.h.UseTouchUI(c)
 		sheet, sheetMaxH := s.h.ConfigureAdaptiveDialog(c, backdrop, panel, 520)
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.38))
@@ -181,9 +182,7 @@ func (s *Controller) renderDecisionDeckHeader(c *ui.Context, dc decisionDeckRend
 func (s *Controller) renderDecisionDeckAllClear(c *ui.Context, dc decisionDeckRenderCtx) {
 	tx, p, tones := dc.tx, dc.p, dc.tones
 	ui.Column(c.Key("decision-deck-empty")).FillWidth().Padding(28, 20).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(36, 36).Radius(18).Center().Background(dc.statusColors.Completed.Alpha(0.14)).Children(func() {
-			kit.AgentSettleCheckIcon.DrawView(c, 18, dc.statusColors.Completed, 0, true)
-		})
+		kit.RenderRingMark(c, pixelart.RingDone, 35, dc.statusColors.Completed)
 		ui.Text(c, tx.DecisionDeckAllClear()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		ui.Text(c, tx.DecisionDeckAllClearHint()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 		decisionDeckActionBtn(c, p, deckActionBtnSpec{
@@ -263,12 +262,8 @@ func (s *Controller) renderDecisionDeckPendingSection(c *ui.Context, dc decision
 	inputFocused := false
 
 	pendingTitle := kit.FirstNonEmptyString(prev.StatusTitle, tx.SidebarPreviewPending())
-	pendingColor := statusColors.Pending
-	if !prev.CanQuickApprove {
-		pendingColor = statusColors.AwaitingInput
-	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, pendingTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(pendingColor).SingleLine()
+		ui.Text(c, pendingTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(statusColors.Pending).SingleLine()
 		if prev.RiskLevel != "" {
 			renderApprovalRiskPill(c, t, p, tx, prev.RiskLevel, prev.RiskReason)
 		}
@@ -528,7 +523,7 @@ func (s *Controller) renderDecisionDeckReviewSection(c *ui.Context, dc decisionD
 
 	statusTitle, statusColor := decisionDeckReviewStatus(tx, sess, prev, dc.statusColors)
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(statusColor).Shrink(0)
+		kit.RenderStatusDot(c, 6, statusColor)
 		ui.Text(c, statusTitle).
 			FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(statusColor).SingleLine()
 	})

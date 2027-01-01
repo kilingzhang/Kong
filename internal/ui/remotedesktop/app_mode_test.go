@@ -152,10 +152,10 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		}
 		saveRemoteHostSnapshot(t, tt, "rd-phone-snug-homebar")
 
-		tt.Click("Safari")
+		tt.Click(h.Msg().RemoteDesktopAppTabAll())
 		tt.Frame()
 		if !st.appLib.appModeHome {
-			t.Fatalf("tapping Home Bar should return to App Library")
+			t.Fatalf("the bar's All apps should open the App Library")
 		}
 		if !tt.HasText(h.Msg().RemoteDesktopAppSectionCurrent()) || !tt.HasText(h.Msg().RemoteDesktopAppSectionOther()) {
 			t.Fatalf("expected Current App and Other Apps sections; texts=%v", tt.Texts())
@@ -187,7 +187,14 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 
 		st.appLib.appSearch = "bwl"
 		tt.Frame()
-		if !tt.HasText("备忘录") || tt.HasText("Terminal") {
+		// The bar names Terminal too, once.
+		terminals := 0
+		for _, text := range tt.Texts() {
+			if text == "Terminal" {
+				terminals++
+			}
+		}
+		if !tt.HasText("备忘录") || terminals > 1 {
 			t.Fatalf("pinyin search 'bwl' should match 备忘录 and filter out Terminal; texts=%v", tt.Texts())
 		}
 		st.appLib.appSearch = ""
@@ -202,7 +209,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		}
 		saveRemoteHostSnapshot(t, tt, "rd-phone-snug-allapps")
 
-		tt.Click(h.Msg().RemoteDesktopViewModeDesktop())
+		tt.Click(h.Msg().RemoteDesktopPhoneComputer())
 		tt.Frame()
 		if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome {
 			t.Fatalf("expected manual switch to Desktop mode, got mode=%q home=%v", st.appLib.viewMode, st.appLib.appModeHome)
@@ -616,10 +623,13 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		if !st.appShot.appShotCropping || !tt.HasText(h.Msg().RemoteDesktopAppSnapshotCropDone()) {
 			t.Fatalf("expected full-screen CropView on thumbnail tap; cropping=%v texts=%v", st.appShot.appShotCropping, tt.Texts())
 		}
-		// Drag bottom-right corner handle inside shown rect (22..368, 181.5..700.5) to shrink selection.
-		tt.FingerDown(368, 700)
-		tt.FingerMove(268, 560)
-		tt.FingerUp(268, 560)
+		// Drag the bottom-right corner to shrink the selection. The picture's
+		// space begins under the strip beside the camera.
+		shown := st.appShot.appShotShownRect
+		cornerX, cornerY := float32(shown.X+shown.W)-1, rdPhoneStripH+float32(shown.Y+shown.H)-1
+		tt.FingerDown(cornerX, cornerY)
+		tt.FingerMove(cornerX-100, cornerY-140)
+		tt.FingerUp(cornerX-100, cornerY-140)
 		tt.Frame()
 		if st.appShot.appShotCropRect.W >= 0.85 || st.appShot.appShotCropRect.H >= 0.85 {
 			t.Fatalf("expected corner handle drag to shrink crop rect below 0.85x0.85, got %+v", st.appShot.appShotCropRect)
@@ -655,7 +665,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		}
 	})
 
-	t.Run("Desktop Mode WindowSpot classification, Bring/Put Back controls, and Home Bar swipe-up", func(t *testing.T) {
+	t.Run("Desktop Mode WindowSpot classification, Bring/Put Back controls, and All apps on the bar", func(t *testing.T) {
 		displays := []kongproto.RemoteHostDisplay{
 			{ID: 1, Name: "Built-in", X: 0, Y: 0, Width: 1440, Height: 900, IsMain: true},
 			{ID: 2, Name: "Studio Display", X: 1440, Y: 0, Width: 2560, Height: 1440},
@@ -716,12 +726,10 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 			r.remoteDesktopDialog(c, kit.Colors(true))
 		}, 390, 844)
 		ttMob.Frame()
-		ttMob.FingerDown(195, 824)
-		ttMob.FingerMove(195, 804)
-		ttMob.FingerUp(195, 804)
+		ttMob.Click(h.Msg().RemoteDesktopAppTabAll())
 		ttMob.Frame()
 		if !st.appLib.appModeHome {
-			t.Fatalf("expected swiping up on Home Bar to open App Library")
+			t.Fatalf("expected the bar's All apps to open the App Library")
 		}
 	})
 }
@@ -814,12 +822,12 @@ func TestRemoteDesktopModeSwitching(t *testing.T) {
 				st.appLib.miniMonitor.active, st.decoder.userViewOnly, st.appLib.viewMode)
 		}
 
-		// Re-enter PiP, then resume and switch to Desktop mode -> exits PiP, forces virtual display off, restores trackpad.
+		// Re-enter PiP, then resume and switch to Desktop mode -> exits PiP and forces virtual display off; touch stays direct.
 		r.enterRDFloatingPiP(st)
 		st.busy = true
 		r.ResumeHost(rec)
 		r.remoteDesktopSetViewMode(rdViewModeDesktop)
-		if st.appLib.miniMonitor.active || st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || !st.cursorClip.trackpadMode {
+		if st.appLib.miniMonitor.active || st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || st.cursorClip.trackpadMode {
 			t.Fatalf("Desktop mode after resuming mismatch: mini=%v mode=%q home=%v trackpad=%v",
 				st.appLib.miniMonitor.active, st.appLib.viewMode, st.appLib.appModeHome, st.cursorClip.trackpadMode)
 		}
@@ -843,7 +851,7 @@ func TestRemoteDesktopModeSwitching(t *testing.T) {
 			t.Fatal("expected App Library hidden when client is nil during connecting phase")
 		}
 
-		// Canceled touch on Home Bar must not open App Library.
+		// A cancelled press on the bar opens nothing.
 		st.phase = remoteDesktopStreaming
 		st.appLib.appModeHome = false
 		st.appLib.activeAppWindow = &win
@@ -852,11 +860,15 @@ func TestRemoteDesktopModeSwitching(t *testing.T) {
 			r.remoteDesktopDialog(c, kit.Colors(true))
 		}, 390, 844)
 		ttHome.Frame()
-		ttHome.Press(195, 824)
+		all, ok := ttHome.Access(ah.Msg().RemoteDesktopAppTabAll())
+		if !ok {
+			t.Fatalf("no All apps on the bar; texts=%v", ttHome.Texts())
+		}
+		ttHome.Press(all.Bounds.X+all.Bounds.W/2, all.Bounds.Y+all.Bounds.H/2)
 		ttHome.CancelPress()
 		ttHome.Frame()
 		if st.appLib.appModeHome {
-			t.Fatal("canceled press on Home Bar must not open App Library")
+			t.Fatal("a cancelled press on All apps must not open the App Library")
 		}
 	})
 }

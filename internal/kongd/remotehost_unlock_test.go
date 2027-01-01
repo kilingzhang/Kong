@@ -2,9 +2,6 @@ package kongd
 
 import (
 	"context"
-	"encoding/binary"
-	"io"
-	"net"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -13,97 +10,56 @@ import (
 	"kong/internal/kongproto"
 )
 
-// fakeScreenSharing speaks as much of macOS Screen Sharing as unlocking needs.
-// It accepts or rejects the sign-in, and calls onReturn when the typed password
-// is entered.
-func fakeScreenSharing(t *testing.T, reject bool, onReturn func()) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	serve := func(conn net.Conn) {
-		defer conn.Close()
-		read := func(n int) []byte {
-			b := make([]byte, n)
-			if _, err := io.ReadFull(conn, b); err != nil {
-				return nil
-			}
-			return b
-		}
-		_, _ = conn.Write([]byte("RFB 003.889\n"))
-		if read(12) == nil {
-			return // the listening probe
-		}
-		_, _ = conn.Write([]byte{1, rfbSecTypeAppleARD})
-		read(1)
-		dh := make([]byte, 4+256)
-		binary.BigEndian.PutUint16(dh[0:2], 2)
-		binary.BigEndian.PutUint16(dh[2:4], 128)
-		for i := 4; i < len(dh); i++ {
-			dh[i] = 0xff
-		}
-		_, _ = conn.Write(dh)
-		read(256)
-		if reject {
-			_, _ = conn.Write([]byte{0, 0, 0, 1, 0, 0, 0, 0})
-			return
-		}
-		_, _ = conn.Write([]byte{0, 0, 0, 0})
-		read(1)
-		_, _ = conn.Write(make([]byte, 24))
-		for {
-			kind := read(1)
-			if kind == nil {
-				return
-			}
-			if kind[0] == 5 { // pointer
-				read(5)
-				continue
-			}
-			key := read(7)
-			if key == nil {
-				return
-			}
-			if key[0] == 1 && binary.BigEndian.Uint32(key[3:]) == rfbKeySymReturn {
-				onReturn()
-			}
-		}
-	}
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go serve(conn)
-		}
-	}()
-	return ln.Addr().String()
-}
-
-type typingBackend struct {
+// fakeLockScreen is the lock screen of a Mac. Its password field has the
+// keyboard, and check is what it makes of a typed password.
+type fakeLockScreen struct {
 	*fakeRemoteHostBackend
-	typed atomic.Int32
+	locked atomic.Bool
+	asks   atomic.Bool
+	typed  atomic.Int32
+	early  atomic.Bool // something was typed before the field was there
+	wrong  bool        // macOS knows that it is not the person's password
+	check  func(s *fakeLockScreen)
 }
 
-func (b *typingBackend) UnlockWithPassword(context.Context, string) error {
-	b.typed.Add(1)
+func (s *fakeLockScreen) UnlockWithPassword(context.Context, string) error {
+	if s.wrong {
+		return kongproto.RemoteHostAPIError(kongproto.ErrCodePasswordWrong, "wrong")
+	}
+	if !s.asks.Load() {
+		s.early.Store(true)
+	}
+	s.typed.Add(1)
+	go s.check(s)
 	return nil
 }
 
-func newLockedHost(t *testing.T) (env *remoteHostTestEnv, backend *typingBackend, locked *atomic.Bool) {
+func (s *fakeLockScreen) after(d time.Duration, asks, locked bool) {
+	time.Sleep(d)
+	s.asks.Store(asks)
+	s.locked.Store(locked)
+}
+
+func newLockedMac(t *testing.T, check func(s *fakeLockScreen)) (*remoteHostTestEnv, *fakeLockScreen) {
 	t.Helper()
-	env = newRemoteHostTestEnv(t, true)
-	backend = &typingBackend{fakeRemoteHostBackend: env.backend}
-	locked = &atomic.Bool{}
-	locked.Store(true)
+	if runtime.GOOS != "darwin" {
+		t.Skip("the lock screen of a Mac")
+	}
+	env := newRemoteHostTestEnv(t, true)
+	screen := &fakeLockScreen{fakeRemoteHostBackend: env.backend, check: check}
+	screen.locked.Store(true)
+	screen.asks.Store(true)
 	env.mgr.mu.Lock()
-	env.mgr.env.Backend = backend
-	env.mgr.env.ScreenLocked = locked.Load
+	env.mgr.env.Backend = screen
+	env.mgr.env.ScreenLocked = screen.locked.Load
+	env.mgr.env.PasswordFor = func() (string, bool) {
+		if screen.asks.Load() {
+			return lockScreenProgram, true
+		}
+		return "", false
+	}
 	env.mgr.mu.Unlock()
-	return env, backend, locked
+	return env, screen
 }
 
 func tryUnlock(t *testing.T, ctx context.Context, env *remoteHostTestEnv) kongproto.RemoteHostUnlockResult {
@@ -115,57 +71,53 @@ func tryUnlock(t *testing.T, ctx context.Context, env *remoteHostTestEnv) kongpr
 	return res
 }
 
-func TestUnlockNeverTypesAgainWhileASlowMacOpens(t *testing.T) {
-	env, backend, locked := newLockedHost(t)
-	env.mgr.unlockState.unlockRFBAddr = fakeScreenSharing(t, false, func() {
-		time.AfterFunc(4*time.Second, func() { locked.Store(false) })
+// Every wrong try counts at the lock screen, up to a Mac that lets nobody in for
+// a while. So the password is typed once, whatever the field does then: macOS 26
+// takes the keyboard away from it while it checks, macOS 27 often does not.
+func TestAMacOpensWithThePasswordTypedOnce(t *testing.T) {
+	for name, check := range map[string]func(s *fakeLockScreen){
+		"at once": func(s *fakeLockScreen) { s.after(300*time.Millisecond, false, false) },
+		"slowly":  func(s *fakeLockScreen) { s.after(4*time.Second, false, false) },
+		"after the field was back for a moment": func(s *fakeLockScreen) {
+			s.after(100*time.Millisecond, false, true)
+			s.after(300*time.Millisecond, true, true)
+			s.after(300*time.Millisecond, false, false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env, screen := newLockedMac(t, check)
+			if res := tryUnlock(t, t.Context(), env); !res.Unlocked || screen.typed.Load() != 1 {
+				t.Errorf("result %+v, typed %d times", res, screen.typed.Load())
+			}
+		})
+	}
+	t.Run("a wrong one is not typed", func(t *testing.T) {
+		t.Parallel()
+		env, screen := newLockedMac(t, nil)
+		screen.wrong = true
+		if res := tryUnlock(t, t.Context(), env); res.Unlocked || res.Detail != kongproto.RemoteHostUnlockRejected || screen.typed.Load() != 0 {
+			t.Errorf("result %+v, typed %d times", res, screen.typed.Load())
+		}
 	})
-	res := tryUnlock(t, context.Background(), env)
-	if n := backend.typed.Load(); n != 0 {
-		t.Errorf("password typed %d more times", n)
-	}
-	if !res.Unlocked {
-		t.Errorf("result %+v, want unlocked", res)
-	}
+	t.Run("it stays locked", func(t *testing.T) {
+		t.Parallel()
+		env, screen := newLockedMac(t, func(*fakeLockScreen) {})
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		if res := tryUnlock(t, ctx, env); res.Detail != kongproto.RemoteHostUnlockStillLocked || screen.typed.Load() != 1 {
+			t.Errorf("result %+v, typed %d times", res, screen.typed.Load())
+		}
+	})
 }
 
-func TestUnlockSaysWhyTheHostStayedLocked(t *testing.T) {
-	t.Run("password sent", func(t *testing.T) {
-		env, backend, _ := newLockedHost(t)
-		env.mgr.unlockState.unlockRFBAddr = fakeScreenSharing(t, false, func() {})
-		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		defer cancel()
-		if res := tryUnlock(t, ctx, env); res.Detail != kongproto.RemoteHostUnlockStillLocked {
-			t.Errorf("detail %q", res.Detail)
-		}
-		if n := backend.typed.Load(); n != 0 {
-			t.Errorf("password typed %d more times", n)
-		}
-	})
-	t.Run("sign-in rejected", func(t *testing.T) {
-		env, backend, _ := newLockedHost(t)
-		env.mgr.unlockState.unlockRFBAddr = fakeScreenSharing(t, true, func() {})
-		if res := tryUnlock(t, context.Background(), env); res.Detail != kongproto.RemoteHostUnlockRejected {
-			t.Errorf("detail %q", res.Detail)
-		}
-		// Nothing was typed yet, so the second method still gets its turn.
-		if n := backend.typed.Load(); n != 1 {
-			t.Errorf("second method typed %d times, want 1", n)
-		}
-	})
-	t.Run("screen sharing off", func(t *testing.T) {
-		if runtime.GOOS != "darwin" {
-			t.Skip("macOS only")
-		}
-		env, _, _ := newLockedHost(t)
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		env.mgr.unlockState.unlockRFBAddr = ln.Addr().String()
-		_ = ln.Close()
-		if res := tryUnlock(t, context.Background(), env); res.Detail != kongproto.RemoteHostUnlockScreenSharingOff {
-			t.Errorf("detail %q", res.Detail)
-		}
-	})
+// A screen that just woke up shows its password field a moment later. What is
+// typed before is lost, and the rest counts as a wrong password.
+func TestThePasswordWaitsForItsField(t *testing.T) {
+	env, screen := newLockedMac(t, func(s *fakeLockScreen) { s.after(0, false, false) })
+	screen.asks.Store(false)
+	time.AfterFunc(400*time.Millisecond, func() { screen.asks.Store(true) })
+	if res := tryUnlock(t, t.Context(), env); !res.Unlocked || screen.early.Load() {
+		t.Errorf("result %+v, typed too early: %v", res, screen.early.Load())
+	}
 }

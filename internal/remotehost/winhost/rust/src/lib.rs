@@ -22,9 +22,13 @@ mod win_nvenc;
 #[cfg(target_os = "windows")]
 mod win_privacy;
 #[cfg(target_os = "windows")]
+mod win_reach;
+#[cfg(target_os = "windows")]
 mod win_service;
 #[cfg(target_os = "windows")]
 mod win_system;
+#[cfg(target_os = "windows")]
+mod win_unlock;
 #[cfg(target_os = "windows")]
 mod win_video_maker;
 #[cfg(target_os = "windows")]

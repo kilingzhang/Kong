@@ -46,24 +46,27 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 	}, 390, 844)
 	tt.Frame()
 
-	// 1. Default compact Return-to-PiP capsule renders while full-screen mobile stage covers window.
+	// 1. The way back stands beside the camera while the computer covers the window.
 	if !r.IsCoveringMainWindow() {
 		t.Fatal("expected active full-screen mobile stage to report IsCoveringMainWindow() == true")
 	}
-	if !tt.HasText(h.Msg().MobileRDReturnBackToPiP()) {
-		t.Fatalf("expected compact return pill %q; texts=%v", h.Msg().MobileRDReturnBackToPiP(), tt.Texts())
+	if !tt.HasText(h.Msg().RemoteDesktopPhoneBack()) || !h.clockHidden {
+		t.Fatalf("expected the way back %q in place of the clock; hidden=%v texts=%v", h.Msg().RemoteDesktopPhoneBack(), h.clockHidden, tt.Texts())
 	}
 
-	// 2. When active thread receives an Agent reply, return pill switches to emerald reply notice.
-	h.replyNoticeLabel = h.Msg().MobileRDReturnAgentReplied()
-	h.replyNoticeSessionID = "sess-active"
+	// 2. With a chat behind the computer the way back names it, and says when the agent replied.
+	h.chatBehind = true
 	tt.Frame()
-	if !tt.HasText(h.Msg().MobileRDReturnAgentReplied()) {
-		t.Fatalf("expected agent-replied return pill %q; texts=%v", h.Msg().MobileRDReturnAgentReplied(), tt.Texts())
+	if !tt.HasText(h.Msg().RemoteDesktopPhoneChat()) {
+		t.Fatalf("expected the way back to the chat; texts=%v", tt.Texts())
 	}
-	saveRemoteHostSnapshot(t, tt, "rd-mobile-return-pill-reply")
+	h.chatNews = true
+	tt.Frame()
+	if _, ok := tt.Access(h.Msg().MobileRDReturnAgentReplied()); !ok {
+		t.Fatalf("expected the way back to say that the agent replied; texts=%v", tt.Texts())
+	}
 
-	// 3. Tapping the return pill shrinks into in-thread PiP and uncovers the chat thread.
+	// 3. It shrinks the computer into the in-thread PiP and uncovers the chat.
 	if err := tt.Click(h.Msg().MobileRDReturnAgentReplied()); err != nil {
 		t.Fatalf("click agent-replied pill: %v", err)
 	}
@@ -76,6 +79,9 @@ func TestMobileReturnPillAndInThreadPiPContinuity(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("in-thread PiP missing %q; texts=%v", want, tt.Texts())
 		}
+	}
+	if h.clockHidden {
+		t.Fatal("the clock stayed hidden after the computer left the screen")
 	}
 	saveRemoteHostSnapshot(t, tt, "rd-mobile-inthread-pip")
 
@@ -276,7 +282,7 @@ func TestRemoteDesktopMobileWave2AndPiPRegressions(t *testing.T) {
 
 		tt := ui.NewTester(func(c *ui.Context) {
 			h.ViewportSize(c)
-			r.remoteDesktopMobileStage(c, kit.Colors(true), h.Tx(c), func() {})
+			r.remoteDesktopMobileStage(c, h.Tx(c), func() {})
 		}, 390, 844)
 		tt.Frame()
 
@@ -429,7 +435,12 @@ func TestRemoteDesktopMobileWave2AndPiPRegressions(t *testing.T) {
 				t.Fatalf("%s: expected ChromeBlocking=false after clear", label)
 			}
 		}
-		checkChrome("mobileToolbarExpanded", func(v bool) { st.menusA.mobileToolbarExpanded = v })
+		checkChrome("phonePanel", func(v bool) {
+			st.phone.panel = rdPhoneNoPanel
+			if v {
+				st.phone.panel = rdPhoneMore
+			}
+		})
 		checkChrome("appShotCropping", func(v bool) { st.appShot.appShotCropping = v })
 		checkChrome("pickerOpen", func(v bool) { st.pickerOpen = v })
 		checkChrome("privacyMenuOpen", func(v bool) {
@@ -438,35 +449,6 @@ func TestRemoteDesktopMobileWave2AndPiPRegressions(t *testing.T) {
 			ps.menuOpen = v
 			ps.mu.Unlock()
 		})
-	})
-
-	t.Run("pull_handle_horizontally_centered", func(t *testing.T) {
-		r, h := newTestController(t)
-		h.desktop = false
-		h.phone = true
-		st := r.remoteDesktopState()
-		st.open = true
-		st.phase = remoteDesktopStreaming
-		st.appLib.viewMode = rdViewModeDesktop
-		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
-		st.decoder.frameW, st.decoder.frameH = 390, 844
-		st.decoder.jpeg = ui.NewBitmap(makeSyntheticTestRGBA(390, 844, color.RGBA{R: 255, G: 255, B: 255, A: 255}))
-		st.zoom = 1.0 // full-bleed portrait frame forces rdDockOverlay collapsed pull handle over white pixels
-		st.menusA.mobileToolbarExpanded = false
-
-		tt := ui.NewTester(func(c *ui.Context) {
-			h.ViewportSize(c)
-			r.remoteDesktopDialog(c, kit.Colors(true))
-		}, 390, 844)
-		tt.Frame()
-
-		img := tt.Image()
-		// Inner 44x16 dark pill inside centered 88x44 button spans x=[173..217], y=[4..20].
-		outsideLeft := img.RGBAAt(165, 12)
-		insideRight := img.RGBAAt(205, 12)
-		if outsideLeft.R < 180 || insideRight.R > 100 {
-			t.Fatalf("expected pull handle dark pill centered at x=195 (outside=%+v, insideRight=%+v)", outsideLeft, insideRight)
-		}
 	})
 
 	t.Run("soft_keyboard_uses_mygo_input_focus_bind", func(t *testing.T) {
@@ -490,9 +472,8 @@ func TestRemoteDesktopMobileWave2AndPiPRegressions(t *testing.T) {
 			tx := h.Msg()
 			ui.Box(c).Fill().Children(func() {
 				if st.softKB.keyboardOpen {
-					ui.Box(c.Key("rd-mobile-kb-float")).Absolute().Left(0).Right(0).Bottom(0).Children(func() {
+					ui.Box(c.Key("rd-mobile-kb-float")).Absolute().Left(0).Right(0).Bottom(0).Height(rdPhoneKeysH).Children(func() {
 						r.renderRDMobileKBInput(c, ch, tx, st, true)
-						r.remoteDesktopMobileShortcutBar(c, ch, tx)
 					})
 				}
 			})

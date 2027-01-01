@@ -36,6 +36,7 @@ func (h *scheduleWindowsHost) GetScheduledTaskWebhookDeliveryAsync(_, _, id stri
 		if sum.ID == id {
 			done(agentproto.ScheduledTaskGetWebhookDeliveryResult{Delivery: agentproto.ScheduledTaskWebhookDelivery{
 				ScheduledTaskWebhookDeliverySummary: sum, Body: `{"of":"` + id + `"}`, Headers: map[string]string{"x-id": "header of " + id},
+				RenderedPrompt: "## Look at " + id + "\nThen **answer** it.\n\n![a picture](https://example.com/a.png)",
 			}}, nil)
 		}
 	}
@@ -199,6 +200,18 @@ func deliveriesWindow(t *testing.T, w int) (*scheduleWindowsHost, *Controller, *
 	return host, s, tt
 }
 
+// TestADeliveryShowsItsPromptFormatted opens a request, whose prompt reads as in
+// the editor.
+func TestADeliveryShowsItsPromptFormatted(t *testing.T) {
+	_, _, tt := deliveriesWindow(t, 1100)
+	shootBoth(tt, "settings-delivery-prompt")
+	for _, want := range []string{"Look at waits", "Then answer it."} {
+		if !tt.HasText(want) {
+			t.Errorf("the prompt lacks %q: %q", want, tt.Texts())
+		}
+	}
+}
+
 // TestDeliveriesShowARequestBesideTheList goes through the requests with the
 // keyboard, narrows the list, reads it again and deletes one: some request is
 // always open, the one that is next to what was there.
@@ -286,5 +299,49 @@ func TestDeliveriesOpenOverTheListWithoutRoom(t *testing.T) {
 	pressNamed(t, tt, ui.RoleButton, tx.SchedTaskDeliveryBack())
 	if dl.SelectedDeliveryID != "" || tt.HasText("header of failed") || !tt.HasText(tx.SchedTaskOutcomePendingWindow()) {
 		t.Errorf("back shows %q", tt.Texts())
+	}
+}
+
+// TestThePromptIsWrittenWhereItIsRead opens a task and types into its prompt,
+// with no mode to switch, and goes from the name to the prompt with Return.
+func TestThePromptIsWrittenWhereItIsRead(t *testing.T) {
+	host, tx := newScheduleWindowsHost(), locales.In("en")
+	s := New(host)
+	tt := schedulesPageTester(s, 1100)
+	task := agentproto.ScheduledTask{ID: "hours", Title: "Hours", Enabled: true, ProjectID: "project", Prompt: "Check\nthe **hours**",
+		Schedule: agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeInterval, EveryMs: time.Hour.Milliseconds()}}
+	s.OpenEditScheduledTaskEditor(kit.LocalServerID, task)
+	frames(tt)
+	ed := &s.SchedTasks.EditorUI
+	if ed.EditorScroll.MaxY != 0 {
+		t.Errorf("the window scrolls %v with nothing to scroll", ed.EditorScroll.MaxY)
+	}
+	for _, mode := range []string{tx.SchedTaskEditAction(), tx.FilePreviewModeRendered()} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, mode); ok {
+			t.Errorf("the prompt still has a button %q", mode)
+		}
+	}
+	box, ok := tt.AccessByRole(ui.RoleTextField, tx.SchedTaskFieldPrompt())
+	if !ok {
+		t.Fatalf("no box for the prompt among %q", tt.Texts())
+	}
+	tt.ClickAt(box.Bounds.X+9, box.Bounds.Y+10)
+	frames(tt)
+	tt.Type("Now: ")
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	if frames(tt); len(host.saved) != 1 || host.saved[0].Prompt != "Now: Check\nthe **hours**" {
+		t.Fatalf("saved %+v, the window says %q", host.saved, ed.EditorErr)
+	}
+
+	s.OpenNewScheduledTaskEditor(kit.LocalServerID)
+	frames(tt)
+	tt.Type("Bill")
+	tt.Key(0, ui.KeyEnter)
+	frames(tt)
+	tt.Type("- Send it")
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("Tell me")
+	if frames(tt); ed.Draft.Title != "Bill" || ed.Draft.Prompt != "- Send it\n- Tell me" {
+		t.Errorf("wrote %q and %q", ed.Draft.Title, ed.Draft.Prompt)
 	}
 }

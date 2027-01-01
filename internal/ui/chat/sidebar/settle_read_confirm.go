@@ -21,7 +21,7 @@ func (s *Controller) closeSettleReadConfirm() {
 
 // RenderSettleReadConfirmOverlay draws the batch settle-read confirmation dialog.
 func (s *Controller) RenderSettleReadConfirmOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
-	ui.DialogBase(c.Key("sidebar-settle-read-confirm"), &s.settleReadConfirm.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("sidebar-settle-read-confirm"), &s.settleReadConfirm.Open, func(backdrop, panel ui.Element) {
 		if !s.settleReadConfirm.Open {
 			kit.ClearPhoneModalUnderlayProgress(c, "dlg:sidebar-settle-read-confirm")
 			return

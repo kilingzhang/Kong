@@ -299,7 +299,6 @@ type createSessionTurnPlan struct {
 	ctxWindow         string
 	AlwaysThinking    *bool
 	Ultracode         bool
-	atomicInitialTurn bool
 	launchStrategy    *agentproto.WorkspaceStrategy
 	atts              []string
 	cleanMedia        []agentproto.MediaInput
@@ -432,11 +431,9 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		pv.Creating.CreatingSessionView = nil
 		return handed
 	}
-	pendingOrch := ""
 	var launchStrategy *agentproto.WorkspaceStrategy
 	// A run says itself where it works, and a chat about one changes no code.
 	if pv != nil && req.Workflow == nil && about.Talk.About == "" {
-		pendingOrch = pv.PendingOrchestrationID
 		pv.WtPicker.UseProject(projectID)
 		st := pv.WtPicker.EffectiveStrategy(a.Host.WorktreeUI().ResolvedSettingsForProject(projectID))
 		if st.Type != "" && st.Type != agentproto.WorkspaceStrategyLocal {
@@ -448,8 +445,8 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		req: req, sid: sid, projectSID: projectSID, gen: a.gwMgr.ServerGenFor(sid), effEngine: effEngine, initTitle: initTitle,
 		providerPrompt: citation.ExpandForProvider(a.CanonicalizeSessionReferences(prompt)),
 		ctxWindow:      ctxWindow, AlwaysThinking: alwaysThinking, Ultracode: ultracode, providerInstanceID: providerInstanceID,
-		atomicInitialTurn: pendingOrch != OrchestrationIDOrchestrator, launchStrategy: launchStrategy,
-		atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
+		launchStrategy: launchStrategy,
+		atts:           atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
 		clearCreatingPane: clearCreatingPane, restoreOnError: restoreOnError, about: about,
 	}
 	if pv != nil && blk != nil {
@@ -486,7 +483,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	var wireAtts []string
 	var wireMedia []agentproto.MediaInput
 	stageErr := a.pickCreateServer(&plan)
-	if stageErr == nil && plan.atomicInitialTurn {
+	if stageErr == nil {
 		wirePrompt, wireAtts, wireMedia, stageErr = a.gwMgr.StageRemoteTurnAttachments(context.Background(), plan.sid, plan.providerPrompt, plan.atts, plan.cleanMedia)
 	}
 	ctx := context.Background()
@@ -531,30 +528,28 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			params["auto_title"] = true
 		}
 		applyCreateTurnSelectionFields(params, req, plan.ctxWindow, plan.AlwaysThinking, plan.Ultracode)
-		if plan.atomicInitialTurn {
-			initialTurn := map[string]any{
-				"prompt":           wirePrompt,
-				"model":            req.Model,
-				"reasoning_effort": req.Effort,
-			}
-			applyCreateTurnSelectionFields(initialTurn, req, plan.ctxWindow, plan.AlwaysThinking, plan.Ultracode)
-			if len(wireAtts) > 0 {
-				initialTurn["attachments"] = wireAtts
-			}
-			if len(wireMedia) > 0 {
-				initialTurn["media"] = wireMedia
-			}
-			if len(plan.cleanSkills) > 0 {
-				initialTurn["skills"] = plan.cleanSkills
-			}
-			if len(plan.cleanMentions) > 0 {
-				initialTurn["mentions"] = plan.cleanMentions
-			}
-			if req.SkipTranslation {
-				initialTurn["skip_translation"] = true
-			}
-			params["initial_turn"] = initialTurn
+		initialTurn := map[string]any{
+			"prompt":           wirePrompt,
+			"model":            req.Model,
+			"reasoning_effort": req.Effort,
 		}
+		applyCreateTurnSelectionFields(initialTurn, req, plan.ctxWindow, plan.AlwaysThinking, plan.Ultracode)
+		if len(wireAtts) > 0 {
+			initialTurn["attachments"] = wireAtts
+		}
+		if len(wireMedia) > 0 {
+			initialTurn["media"] = wireMedia
+		}
+		if len(plan.cleanSkills) > 0 {
+			initialTurn["skills"] = plan.cleanSkills
+		}
+		if len(plan.cleanMentions) > 0 {
+			initialTurn["mentions"] = plan.cleanMentions
+		}
+		if req.SkipTranslation {
+			initialTurn["skip_translation"] = true
+		}
+		params["initial_turn"] = initialTurn
 		var sentGen uint64
 		connEpoch := a.gwMgr.IngressConnEpoch()
 		_, sentGen, err = a.gwMgr.CallAgentRPCWithGeneration(ctx, plan.sid, "agent.session.create", params, &out)
@@ -587,7 +582,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		if out.Session.WorktreePath != "" {
 			a.Host.WorktreeUI().RecordLastForProject(req.ProjectID, out.Session.WorktreePath, out.Session.Branch)
 		}
-		turnStarted := out.TurnStarted || (plan.atomicInitialTurn && plan.launchStrategy != nil && plan.launchStrategy.Type == agentproto.WorkspaceStrategyWorktree)
+		turnStarted := out.TurnStarted || (plan.launchStrategy != nil && plan.launchStrategy.Type == agentproto.WorkspaceStrategyWorktree)
 		bindReq := req
 		bindReq.Attachments = plan.atts
 		bindReq.Media = plan.cleanMedia

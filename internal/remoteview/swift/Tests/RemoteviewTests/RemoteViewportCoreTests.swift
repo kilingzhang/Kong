@@ -62,53 +62,29 @@ final class RemoteViewportCoreTests: XCTestCase {
         }
     }
 
-    func testPortraitZoomedSlackAnchorsToTopForTrackpadBand() {
+    /// The whole computer on an upright phone: small on top, and below it the
+    /// part one reads.
+    func testAnUprightPhoneShowsTheWholeAndThePart() throws {
+        let phone = CGRect(x: 0, y: 0, width: 390, height: 640)
+        let remoteSize = CGSize(width: 2880, height: 1620)
+        let places = try XCTUnwrap(RemoteViewportState.lookPlaces(in: phone, remoteSize: remoteSize, typingBottom: nil))
+        XCTAssertEqual(places.whole.height, 219.375, accuracy: 0.01)
+        XCTAssertGreaterThan(places.part.minY, places.whole.maxY)
+        XCTAssertEqual(places.part.maxY, phone.maxY, accuracy: 0.01)
+
+        let typing = try XCTUnwrap(RemoteViewportState.lookPlaces(in: phone, remoteSize: remoteSize, typingBottom: 300))
+        XCTAssertEqual(typing.part, CGRect(x: 0, y: 0, width: 390, height: 300))
+        XCTAssertNil(RemoteViewportState.lookPlaces(in: phone, remoteSize: CGSize(width: 1080, height: 1902), typingBottom: nil))
+
+        // The part keeps its size and its place in a view that starts lower.
         var state = RemoteViewportState()
-        state.zoom = 2.03
-        let view = CGRect(x: 0, y: 0, width: 402, height: 697)
-        let remoteSize = CGSize(width: 2448, height: 1376)
-
-        let centered = state.imageRect(
-            viewBounds: view,
-            remoteSize: remoteSize,
-            screenScale: 3,
-            isBottomUpY: false
-        )
-        XCTAssertGreaterThan(centered.minY, 100)
-        XCTAssertEqual(centered.minY, view.height - centered.maxY, accuracy: 0.5)
-
-        let anchored = state.imageRect(
-            viewBounds: view,
-            remoteSize: remoteSize,
-            screenScale: 3,
-            isBottomUpY: false,
-            anchorZoomedSlackAtTop: true
-        )
-        XCTAssertEqual(anchored.minY, 0, accuracy: 0.5)
-        XCTAssertGreaterThan(view.height - anchored.maxY, 200)
-
-        // Fit-to-window stays vertically centered even in the portrait trackpad mode.
-        state.zoom = 1
-        let fit = state.imageRect(
-            viewBounds: view,
-            remoteSize: remoteSize,
-            screenScale: 3,
-            isBottomUpY: false,
-            anchorZoomedSlackAtTop: true
-        )
-        XCTAssertEqual(fit.minY, (view.height - fit.height) * 0.5, accuracy: 0.5)
-
-        // Landscape keeps the centered zoom behavior.
-        state.zoom = 2.03
-        let landscape = CGRect(x: 0, y: 0, width: 697, height: 402)
-        let landscapeRect = state.imageRect(
-            viewBounds: landscape,
-            remoteSize: remoteSize,
-            screenScale: 3,
-            isBottomUpY: false,
-            anchorZoomedSlackAtTop: true
-        )
-        XCTAssertEqual(landscapeRect.minY, (landscape.height - landscapeRect.height) * 0.5, accuracy: 0.5)
+        state.lookAt(CGPoint(x: 0, y: 0), zoom: 3, viewSize: places.part.size, remoteSize: remoteSize)
+        let rect = state.imageRect(viewBounds: places.part, remoteSize: remoteSize, screenScale: 3, isBottomUpY: false)
+        XCTAssertEqual(rect.minX, places.part.minX, accuracy: 0.5)
+        XCTAssertEqual(rect.minY, places.part.minY, accuracy: 0.5)
+        let before = rect.width
+        state.keepScale(from: places.part.size, to: typing.part.size, remoteSize: remoteSize)
+        XCTAssertEqual(state.imageRect(viewBounds: typing.part, remoteSize: remoteSize, screenScale: 3, isBottomUpY: false).width, before, accuracy: 1)
     }
 
     func testPanSignsAndClampingRespectAxisOrientation() {

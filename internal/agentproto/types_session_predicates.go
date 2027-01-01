@@ -36,6 +36,12 @@ func (s Session) IsBotWork() bool {
 	return s.BotID != "" && !s.IsBotChat()
 }
 
+// IsOwnStep reports a session that takes a step of its bot's own work, which
+// nobody asked for (OwnWork).
+func (s Session) IsOwnStep() bool {
+	return s.BotID != "" && s.Helper != nil && s.Helper.WorkID != ""
+}
+
 // NeverTimesOut reports whether the session's work goes on however long it is
 // silent. Kong only warns about a Bot: nobody sits beside it to start it again.
 func (s Session) NeverTimesOut() bool {
@@ -106,19 +112,11 @@ func (s Session) IsHiddenChild() bool {
 	return s.IsSideChat() || s.IsSubagent()
 }
 
-// SidebarGroupParentID returns the parent/origin session ID used to group visible child
-// sessions (agent-spawned tasks, manual forks, promoted sidechats, and active wake children)
-// into a parent folder in the sidebar.
-func (s Session) SidebarGroupParentID() string {
-	for _, candidate := range []string{
-		s.Lineage.SpawnedBySessionID,
-		s.Lineage.ForkedFromID,
-		s.Lineage.WakeParentSessionID,
-	} {
-		id := strings.TrimSpace(candidate)
-		if id != "" && id != s.ID {
-			return id
-		}
+// FolderParentID returns the chat this one was copied from, whose folder in the
+// list it is in. A side chat made a chat of its own is a copy of its parent.
+func (s Session) FolderParentID() string {
+	if id := strings.TrimSpace(s.Lineage.ForkedFromID); id != s.ID {
+		return id
 	}
 	return ""
 }
@@ -137,9 +135,6 @@ func (s Session) IsProviderNativeSubagent() bool {
 // HasActiveSchedulers reports whether a built-in scheduler or Claude cron is active on s.
 func (s Session) HasActiveSchedulers() bool {
 	if s.Schedulers.Goal != nil && NormalizeThreadGoalStatus(s.Schedulers.Goal.Status) == "active" {
-		return true
-	}
-	if s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled {
 		return true
 	}
 	if s.Schedulers.ClaudeCron != nil && len(s.Schedulers.ClaudeCron.Jobs) > 0 {

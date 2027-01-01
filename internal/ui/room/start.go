@@ -32,9 +32,9 @@ type startKey struct{ block, session string }
 // to join one that runs.
 type starter struct {
 	at kit.HivePlace
-	// roomID is the id the hive gets, which its members' names and characters
-	// come from.
-	roomID string
+	// roomID is the id the hive gets, and seed what its members' names and
+	// characters come from.
+	roomID, seed string
 	// invite is the hive the people join; "" starts a new one.
 	invite string
 	team   []*memberDraft
@@ -124,7 +124,8 @@ func (ctrl *Controller) StartHive(at kit.HivePlace, draft string, keepGoing bool
 			}
 			s.since = now
 		} else {
-			s = &starter{at: at, roomID: ctrl.freshRoomID(now), filled: true, since: now}
+			id := ctrl.freshRoomID(now)
+			s = &starter{at: at, roomID: id, seed: id, filled: true, since: now}
 		}
 		if ctrl.starts == nil {
 			ctrl.starts = map[startKey]*starter{}
@@ -143,7 +144,7 @@ func (ctrl *Controller) freshRoomID(now time.Time) string {
 	used := map[string]bool{}
 	for _, e := range ctrl.host.Rooms().Shown() {
 		if e.State != agentproto.RoomStateEnded {
-			used[agentproto.RoomMemberNames(e.ID)[0]] = true
+			used[agentproto.RoomMemberNames(e.NameSeed())[0]] = true
 		}
 	}
 	id := ""
@@ -334,7 +335,7 @@ func (ctrl *Controller) join(s *starter, a kit.HiveAgent) *memberDraft {
 		taken = append(taken, d.name)
 	}
 	s.joined++
-	d := &memberDraft{HiveAgent: a, name: agentproto.NextRoomName(s.roomID, taken), id: s.joined, since: ctrl.now()}
+	d := &memberDraft{HiveAgent: a, name: agentproto.NextRoomName(s.seed, taken), id: s.joined, since: ctrl.now()}
 	s.team = append(s.team, d)
 	return d
 }
@@ -351,7 +352,7 @@ func (ctrl *Controller) looksOf(s *starter) []agentproto.BotAvatar {
 	for _, d := range s.team {
 		names = append(names, d.name)
 	}
-	return kit.HiveLooks(s.roomID, names)[there:]
+	return kit.HiveLooks(s.seed, names)[there:]
 }
 
 // settle keeps every member to an agent its computer has, as that becomes
@@ -619,5 +620,5 @@ func (ctrl *Controller) invite(tx locales.Messages, s *starter, done func()) {
 // bringIn is a team about to join e, with somebody in it already.
 func (ctrl *Controller) bringIn(e *agentchat.RoomEntry) *starter {
 	ctrl.host.LoadAgents(e.ServerID)
-	return &starter{at: kit.HivePlace{ProjectID: e.ProjectID}, roomID: e.ID, invite: e.Key, filled: true, since: ctrl.now()}
+	return &starter{at: kit.HivePlace{ProjectID: e.ProjectID}, roomID: e.ID, seed: e.NameSeed(), invite: e.Key, filled: true, since: ctrl.now()}
 }

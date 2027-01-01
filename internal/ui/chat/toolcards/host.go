@@ -59,7 +59,6 @@ type Host interface {
 	MediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string
 	ActionBlockedToast(title, detail string)
 
-	ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, title, detail string) (string, string)
 	ParseGoalCompletedDetail(raw string) (summary, evidence string, ok bool)
 }
 

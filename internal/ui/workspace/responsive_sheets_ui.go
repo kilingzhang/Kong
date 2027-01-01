@@ -263,7 +263,7 @@ func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThread
 	}
 	if popFrac > 0.005 {
 		w.renderPhoneBelow(c, tr).ZIndex(0).
-			Cache().Translate(-tr.windowW*0.30*(1-popFrac), 0).IgnoreInput(true)
+			Cache().Translate(-tr.windowW*kit.PageBelowShift*(1-popFrac), 0).IgnoreInput(true)
 		w.phoneScrim(c, tr, 1-popFrac)
 		threadHost.BorderWidth(0, 0, 0, 0.5).BorderColor(tr.p.Border.Alpha(0.75)).
 			Shadow(-12, 0, 28, 0, ui.RGBA(0, 0, 0, 0.26*(1-popFrac)))
@@ -297,7 +297,7 @@ type phoneRootTransitionArgs struct {
 func (w *Controller) renderPhoneRootTransition(c *ui.Context, tr phoneRootTransitionArgs) {
 	edgeSep := tr.p.Border.Alpha(0.75)
 	underlay := w.renderPhoneSessionListPage(c, tr.t, tr.p, tr.m, tr.h).ZIndex(0).
-		Cache().Translate(-tr.windowW*0.30*tr.rootPos, 0)
+		Cache().Translate(-tr.windowW*kit.PageBelowShift*tr.rootPos, 0)
 	if tr.pushing {
 		underlay.IgnoreInput(true)
 	}
@@ -409,7 +409,7 @@ func (w *Controller) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.E
 		if !imeOpen {
 			extraBottom = bottom
 		}
-		kit.ApplyAdaptiveDialogMotion(c, backdrop, panel, true, false)
+		kit.SheetLeaves(c, backdrop, winH)
 		return true, max(float32(140), maxH-128-extraBottom)
 	}
 	sidePad := float32(16)
@@ -430,7 +430,7 @@ func (w *Controller) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.E
 		// focus straight back into the first TextInput on the next frame.
 		panel.TabStop(false).FocusRing(false)
 	}
-	kit.ApplyAdaptiveDialogMotion(c, backdrop, panel, false, false)
+	kit.ApplyAdaptiveDialogMotion(c, backdrop, panel)
 	return false, max(float32(160), availH-136)
 }
 

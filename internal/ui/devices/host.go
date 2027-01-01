@@ -172,6 +172,7 @@ type Host interface {
 	RuntimeReady() bool
 	FormatAppError(err error) string
 	QueueErrorToast(err error)
+	QueueToast(kind, title, body string)
 	ActionBlockedToast(title, body string)
 	SetPendingOpenURL(raw string)
 	// NotifyDevicesQuestion tells the person a device asks to be added,
@@ -251,6 +252,13 @@ type Host interface {
 	ApplyHostsListOutput(out kongproto.HostsListOutput)
 	SyncRemoteHostsFromLocalServer()
 	RetryRemoteHostAsync(serverID string)
+	// ServerClient is the connection to a computer, or nil without one.
+	ServerClient(serverID string) *kongrpc.Client
+	// CanWake reports whether another of the user's computers can wake this
+	// one; WakeDevice does it, and WakeState tells how it goes.
+	CanWake(serverID string) bool
+	WakeDevice(serverID string)
+	WakeState(serverID string) gateway.WakeState
 	RemoveRemoteHostAsync(rec kongproto.HostRecord)
 	ToggleRemoteHostDisabled(rec kongproto.HostRecord, disable bool)
 	PingRemoteHost(serverID string)
@@ -501,6 +509,7 @@ type Controller struct {
 	host         Host
 	ConfirmModal ConfirmDialogState
 	AddDevice    AddDeviceState
+	SendFiles    SendFilesState
 	Ask          AskUIState
 	DevicePage   DevicePageState
 	P2PDiag      P2PDiagState

@@ -439,6 +439,7 @@ func evaluate(pkgs []*parsedPkg, pkgFilter map[string]bool) []Violation {
 			}
 			checkFileInvariants(pp, pf, &violations)
 			checkTypeScale(pf, &violations)
+			checkRoundDots(pf, &violations)
 		}
 		if !strings.HasPrefix(pp.relDir, "cmd/") && !strings.HasPrefix(pp.relDir, "script/") {
 			checkPkgDeadSymbols(pp, &violations)

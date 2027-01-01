@@ -46,7 +46,7 @@ func (a *Controller) renderAgentCitationCommentEditor(
 	bg.A = 255
 	if a.Host.Viewport().IsCompactOrShort() || a.Host.Viewport().KeyboardOpen {
 		dialogOpen := true
-		ui.DialogBase(c.Key("citation-comment-dialog-"+blk.ID), &dialogOpen, func(backdrop, panel ui.Element) {
+		kit.DialogBase(c.Key("citation-comment-dialog-"+blk.ID), &dialogOpen, func(backdrop, panel ui.Element) {
 			backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 			sheet, _ := a.Host.ConfigureAdaptiveDialog(c, backdrop, panel, 420)
 			card := panel.Column().

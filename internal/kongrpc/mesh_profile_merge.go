@@ -76,6 +76,7 @@ func NormalizeMeshProfile(p *kongproto.MeshProfile) {
 	normalizeMeshProfileInterfaceAndThemes(p)
 	normalizeMeshProfileTerminal(p)
 	normalizeMeshProfileUsageAndNetwork(p)
+	p.RemoteKeys = kongproto.CleanRemoteKeyRows(p.RemoteKeys)
 }
 
 func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
@@ -425,14 +426,14 @@ func meshSectionJSONEqual(a, b any) bool {
 	return errA == nil && errB == nil && string(ab) == string(bb)
 }
 
-func mergeChangedMapEntries[K comparable, V comparable](cur, base, next map[K]V) map[K]V {
+func mergeChangedMapEntries[K comparable, V any](cur, base, next map[K]V) map[K]V {
 	out := maps.Clone(cur)
 	for k, bVal := range base {
 		if nVal, ok := next[k]; !ok {
-			if curVal, exists := out[k]; exists && curVal == bVal {
+			if curVal, exists := out[k]; exists && meshSectionJSONEqual(curVal, bVal) {
 				delete(out, k)
 			}
-		} else if nVal != bVal {
+		} else if !meshSectionJSONEqual(nVal, bVal) {
 			if out == nil {
 				out = make(map[K]V)
 			}
@@ -501,34 +502,8 @@ func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.Me
 	if !meshSectionJSONEqual(b.Network, next.Network) {
 		out.Network = next.Network
 	}
-	if !meshSectionJSONEqual(b.Composer, next.Composer) {
-		mergedProj := maps.Clone(cur.Composer.Projects)
-		for pid, bSel := range b.Composer.Projects {
-			if nSel, ok := next.Composer.Projects[pid]; !ok {
-				if curSel, exists := mergedProj[pid]; exists && meshSectionJSONEqual(curSel, bSel) {
-					delete(mergedProj, pid)
-				}
-			} else if !meshSectionJSONEqual(bSel, nSel) {
-				if mergedProj == nil {
-					mergedProj = make(map[string]kongproto.MeshComposerProjectSelection)
-				}
-				mergedProj[pid] = nSel
-			}
-		}
-		for pid, nSel := range next.Composer.Projects {
-			if _, wasInBase := b.Composer.Projects[pid]; !wasInBase {
-				if mergedProj == nil {
-					mergedProj = make(map[string]kongproto.MeshComposerProjectSelection)
-				}
-				mergedProj[pid] = nSel
-			}
-		}
-		if len(mergedProj) == 0 {
-			out.Composer.Projects = nil
-		} else {
-			out.Composer.Projects = mergedProj
-		}
-	}
+	out.Composer.Projects = mergeChangedMapEntries(cur.Composer.Projects, b.Composer.Projects, next.Composer.Projects)
+	out.RemoteKeys = mergeChangedMapEntries(cur.RemoteKeys, b.RemoteKeys, next.RemoteKeys)
 	NormalizeMeshProfile(&out)
 	return out
 }

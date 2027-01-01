@@ -547,29 +547,26 @@ func (h *workspaceHost) SetSessionUnread(sessionID string, unread bool) {
 	h.a.chatCtrl().AgentSetSessionUnread(sessionID, unread)
 }
 
-func (h *remoteDesktopHost) ActiveSessionReplyNotice(tx locales.Messages) (string, string, bool) {
-	if h == nil || h.a == nil {
-		return "", "", false
+func (h *remoteDesktopHost) ChatBehind() (open, news bool) {
+	ws := h.a.wsCtrl()
+	if h.a.settings.Window.InWindowOpen || ws.UsesPhoneSessionRoot() && ws.NavA.PhoneOnSessionList {
+		return false, false
 	}
-	wl := h.a.wsCtrl().EnsureLayout()
-	win := wl.ActiveWindow()
+	win := ws.EnsureLayout().ActiveWindow()
 	if win == nil {
-		return "", "", false
+		return false, false
 	}
-	chatBlk := h.a.chatCtrl().PrimaryChatBlockInWindow(win)
-	if chatBlk == nil || chatBlk.SessionID == "" {
-		return "", "", false
+	block := h.a.chatCtrl().PrimaryChatBlockInWindow(win)
+	if block == nil || block.SessionID == "" {
+		return false, false
 	}
-	sess, ok := h.a.chatCtrl().AgentFindSession(chatBlk.SessionID)
+	sess, ok := h.a.chatCtrl().AgentFindSession(block.SessionID)
 	if !ok {
-		return "", "", false
+		return false, false
 	}
 	sv := h.a.chatCtrl().State.Sessions[sess.ID]
-	hasPending := sess.PendingCount > 0 || (sv != nil && len(sv.PendingRequests) > 0)
-	if !hasPending && !sess.HasUnread {
-		return "", sess.ID, false
-	}
-	return tx.MobileRDReturnAgentReplied(), sess.ID, true
+	waits := sess.PendingCount > 0 || sv != nil && len(sv.PendingRequests) > 0
+	return true, waits || sess.HasUnread
 }
 
 func (h *remoteDesktopHost) SendSnapshotToActiveSession(pngBytes []byte, windowTitle string) bool {

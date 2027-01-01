@@ -27,6 +27,8 @@ type field struct {
 	// seen. adds says it adds something: it is empty again once that is kept.
 	held, adds bool
 	seen       uint64
+	// prose is the box of a longer text.
+	prose kit.MarkdownField
 }
 
 // wrote reports whether the user wrote something that is not kept yet.
@@ -51,6 +53,33 @@ func (f *field) leave() {
 // the text the user writes; keep takes that text when the user leaves the
 // field, and when they press Return in a field of one line.
 func (d *pen) entry(key, shown string, keep func(string), build func(text *string) ui.Element) ui.Element {
+	f := d.fieldFor(key, shown, keep)
+	el := build(&f.text)
+	f.hold(el.Focused())
+	return el.OnSubmit(f.leave)
+}
+
+// prose is an entry for a text of more lines, formatted as it is written.
+func (d *pen) prose(c *ui.Context, key, shown, label, hint string, keep func(string)) {
+	f := d.fieldFor(key, shown, keep)
+	box := ui.Column(c.Key(key)).FillWidth().Padding(8, 10).Radius(9).Background(d.p.Text.Alpha(.045))
+	box.Children(func() {
+		f.prose.Render(c, &f.text, kit.MarkdownFieldOpts{
+			Theme: kit.MarkdownThemeOf(d.ctl.host, c, kit.MarkdownNotes, kit.FontBody), Label: label, Hint: hint, HintColor: d.tones.Tertiary,
+			MinLines: 2, MaxLines: 14, Key: func(k ui.InputEvent) bool {
+				if k.Key == ui.KeyEnter && k.Mods == ui.Cmd {
+					f.leave()
+					return true
+				}
+				return false
+			},
+		})
+	})
+	box.OnClick(f.prose.Focus)
+	f.hold(f.prose.Focused())
+}
+
+func (d *pen) fieldFor(key, shown string, keep func(string)) *field {
 	ctl := d.ctl
 	f := ctl.fields[key]
 	if f == nil {
@@ -58,17 +87,21 @@ func (d *pen) entry(key, shown string, keep func(string), build func(text *strin
 		ctl.fields[key] = f
 	}
 	f.seen, f.shown, f.keep = ctl.frame, shown, keep
-	el := build(&f.text)
+	return f
+}
+
+// hold keeps what the user wrote once the field lost the keyboard, and follows
+// the Workflow while it does not have it.
+func (f *field) hold(focused bool) {
 	switch {
-	case el.Focused():
+	case focused:
 		f.held = true
 	case f.held:
 		f.held = false
 		f.leave()
 	default:
-		f.text = shown
+		f.text = f.shown
 	}
-	return el.OnSubmit(f.leave)
 }
 
 // adder is a field that adds what is written into it, and is empty again.
@@ -133,11 +166,8 @@ func (d *pen) formTold(c *ui.Context, b *board, n *node) {
 			title, hint = d.tx.FlowPanelAsks(), d.tx.FlowFieldAsk()
 		}
 		d.part(c, "work", title, func() {
-			d.entry("work:"+id, say(d.tx, n.Work), func(text string) {
+			d.prose(c, "work:"+id, say(d.tx, n.Work), title, hint, func(text string) {
 				d.ctl.setNode(b, d.tx, id, changedWork, func(n *agentproto.FlowNode) { n.Work = text })
-			}, func(text *string) ui.Element {
-				return ui.TextAreaBase(c.Key("work:"+id), text).FillWidth().Lines(2, 14).Padding(8, 10).Radius(9).FontSize(kit.FontBody).LineHeight(1.5).
-					TextColor(d.p.Text).Background(d.p.Text.Alpha(.045)).Placeholder(hint).PlaceholderColor(d.tones.Tertiary).Label(title)
 			})
 		})
 	}
@@ -219,7 +249,7 @@ func (d *pen) formHolds(c *ui.Context, b *board, n *node) {
 						kit.TerminalIcon.DrawView(c, 12, d.tones.Tertiary, sfsymbols.Medium, true)
 						return
 					}
-					ui.Box(c.Key("dot")).Size(5, 5).Radius(2.5).Background(d.tones.Tertiary)
+					kit.RenderStatusDot(c.Key("dot"), 6, d.tones.Tertiary)
 				})
 				proof := func() {
 					d.entry(fmt.Sprintf("hold:%s:%d", id, i), cond.Command, func(text string) {

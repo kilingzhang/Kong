@@ -36,7 +36,7 @@ func (s *Controller) windowPen(c *ui.Context, p kit.Palette) *schedulePen {
 func (d *schedulePen) window(c *ui.Context, w scheduleWindow, body func(room windowRoom)) {
 	t, host := c.Theme(), d.s.host
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	ui.DialogBase(c.Key(w.key+"-dialog"), w.open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key(w.key+"-dialog"), w.open, func(backdrop, panel ui.Element) {
 		scrim, shadow, border := kit.AdaptiveDialogScrimAlpha(t.Dark), float32(.26), t.Text.Alpha(.12)
 		if t.Dark {
 			shadow, border = .54, t.Text.Alpha(.16)
@@ -53,8 +53,9 @@ func (d *schedulePen) window(c *ui.Context, w scheduleWindow, body func(room win
 		winW, winH := c.Size()
 		room := windowRoom{sheet: sheet, width: winW, height: middle}
 		if !sheet {
-			room.width, room.height = min(w.width, winW-32), max(240, min(w.height, winH-48))
-			panel.Height(room.height)
+			height := max(240, min(w.height, winH-48))
+			panel.Height(height)
+			room.width, room.height = min(w.width, winW-32), height-2 // inside its border
 		}
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, w.escape)

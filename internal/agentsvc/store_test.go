@@ -29,9 +29,6 @@ func TestStoreSessionUpdatePersistence(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetProfiles([]agentproto.ExecutionProfile{{ID: "writer"}, {ID: "reviewer"}}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := s.AddDismissedWarning("warning"); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +62,7 @@ func TestStoreSessionUpdatePersistence(t *testing.T) {
 	after := loadSessionStoreTestRows(t, s)
 	wantMeta := before.Meta
 	wantMeta.Revision = wantRev
-	if !reflect.DeepEqual(after.Meta, wantMeta) || !slices.Equal(after.Projects, before.Projects) || !slices.Equal(after.Profiles, before.Profiles) {
+	if !reflect.DeepEqual(after.Meta, wantMeta) || !slices.Equal(after.Projects, before.Projects) {
 		t.Fatalf("update changed unrelated data or wrote the wrong metadata: %+v", after)
 	}
 	if len(after.Sessions) != 2 || after.Sessions[0] != before.Sessions[0] {

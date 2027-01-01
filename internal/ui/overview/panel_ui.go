@@ -89,7 +89,7 @@ func (ctrl *Controller) renderPill(c *ui.Context, f *overviewFrame) {
 	text := func(t string, weight int, color ui.Color) {
 		ui.Text(c, t).MaxWidth(120).FontSize(kit.FontMicro).FontWeight(weight).FontFeatures("tnum").TextColor(color).SingleLine()
 	}
-	dot := func(color ui.Color) { ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(color) }
+	dot := func(color ui.Color) { kit.RenderStatusDot(c, 6, color) }
 	line := func() { ui.Box(c).Width(0.5).Height(wallPillH).Shrink(0).Background(s.p.BorderStrong) }
 	pill.Children(func() {
 		if f.missed > 0 {
@@ -97,9 +97,9 @@ func (ctrl *Controller) renderPill(c *ui.Context, f *overviewFrame) {
 				ctrl.Project = ""
 				ctrl.pick(args, ctrl.missedFilter(f))
 			})
-			need.Background(s.colors.AwaitingInput.Alpha(0.16)).Children(func() {
-				dot(s.colors.AwaitingInput)
-				text(fmt.Sprint(f.missed), kit.WeightStrong, s.colors.AwaitingInput)
+			need.Background(s.colors.Pending.Alpha(0.16)).Children(func() {
+				dot(s.colors.Pending)
+				text(fmt.Sprint(f.missed), kit.WeightStrong, s.colors.Pending)
 			})
 			line()
 		}
@@ -167,7 +167,7 @@ func (ctrl *Controller) renderPanel(c *ui.Context, f *overviewFrame) {
 		b.OnClick(act)
 		return b.Children(func() {
 			if dot != nil {
-				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(*dot)
+				kit.RenderStatusDot(c, 6, *dot)
 			}
 			ui.Text(c, label).Grow(1).Shrink(1).MinWidth(0).FontSize(kit.FontLabel).FontWeight(weight).TextColor(s.p.Text).SingleLine()
 			if detail != "" {

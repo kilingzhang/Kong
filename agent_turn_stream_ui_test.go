@@ -198,8 +198,8 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 		// Out-of-turn wakeup TurnID without a user item.
 		{ID: "cmd-2", TurnID: "turn-2", Kind: "command", Completed: true, Status: "completed", Command: "go test .", DurationMs: 30_000},
 		{ID: "ans-2", TurnID: "turn-2", Kind: "assistant", Completed: true, Status: "completed", Text: "Tests passed; checking signing environment."},
-		// Internal scheduler handoff turn with hidden prompt.
-		{ID: "u-handoff", TurnID: "turn-3", Kind: "user", Completed: true, Status: "completed", SentAtMs: base.Add(220 * time.Second).UnixMilli(), Text: "Execute the approved plan and verify your changes."},
+		// A turn Goal started, with a hidden prompt.
+		{ID: "u-handoff", TurnID: "turn-3", Kind: "user", Completed: true, Status: "completed", SentAtMs: base.Add(220 * time.Second).UnixMilli(), Text: "Continue working on the active goal (turn 2)."},
 		{ID: "th-3", TurnID: "turn-3", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "Final check", DurationMs: 2_000},
 		{ID: "ans-3", TurnID: "turn-3", Kind: "assistant", Completed: true, Status: "completed", Text: "All warnings are now filtered in the UI layer."},
 		// Next real user turn starts a separate visual turn.

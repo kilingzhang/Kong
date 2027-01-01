@@ -621,7 +621,7 @@ func (d *pen) requestPill(c *ui.Context, t *task) {
 			return
 		}
 		if col, ok := d.checksTone(l.Checks); ok {
-			ui.Box(c.Key("checks")).Size(6, 6).Radius(3).Background(col).Shrink(0)
+			kit.RenderStatusDot(c.Key("checks"), 6, col)
 		}
 	}).Tooltip(l.Title)
 }
@@ -699,9 +699,7 @@ func (d *pen) empty(c *ui.Context) {
 			kit.RenderPixelOrbitSpinner(c, 20, d.th.Dark, p, d.still)
 			return
 		}
-		ui.Box(c.Key("icon")).Size(44, 44).Radius(12).Center().Background(p.SurfaceRaised).Border(0.5, p.Border).Children(func() {
-			kit.TaskIcon.DrawView(c, 22, p.Muted, sfsymbols.Medium, true)
-		})
+		kit.RenderEmptyMark(c, p)
 		d.line(c, d.tx.IssuesEmptyTitle(), kit.FontTitle, kit.WeightStrong, p.Text).Margin(2, 0, 0, 0)
 		ui.Box(c.Key("text")).MaxWidth(380).Children(func() {
 			d.text(c, d.tx.IssuesEmptyText(), kit.FontBody, kit.WeightRegular, d.tones.Secondary).LineHeight(1.6).TextAlign(ui.Center)

@@ -221,6 +221,7 @@ func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesk
 		return
 	}
 	rec := r.remoteHostRecord(kit.FirstNonEmptyString(st.recordID, st.hostID))
+	r.wakeAway(st)
 	pref := st.applePreferredMode()
 	if (st.apple == nil || st.apple.preferredMode == "") && rec.RemoteDesktopMode != "" {
 		pref = kongproto.NormalizeRemoteDesktopMode(rec.RemoteDesktopMode)
@@ -311,7 +312,7 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 	hosts := r.enabledRemoteHosts()
 
-	ui.DialogBase(c.Key("remote-desktop-picker"), &st.pickerOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("remote-desktop-picker"), &st.pickerOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)
@@ -359,6 +360,9 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 							label = tx.DevicesUnnamed()
 						}
 						sub := kit.TransportBadgeText(tx, conn.LinkPath)
+						if away := hostAwayText(tx, conn); away != "" {
+							sub = away
+						}
 						if sub == "" {
 							for _, ep := range hostRec.Endpoints {
 								if strings.HasPrefix(strings.TrimSpace(ep), "ssh://") {
@@ -384,7 +388,7 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 								} else if conn.Connecting {
 									dotColor = p.Accent
 								}
-								ui.Box(c).Size(8, 8).Radius(4).Background(dotColor).Shrink(0)
+								kit.RenderStatusDot(c, 8, dotColor)
 								ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 									ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 									if sub != "" {

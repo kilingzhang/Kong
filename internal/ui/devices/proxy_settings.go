@@ -109,7 +109,7 @@ func (d *Controller) renderDeviceProxyRows(c *ui.Context, p kit.Palette, tx loca
 						statusFg = p.Accent
 					}
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(statusDotCol)
+						kit.RenderStatusDot(c, 6, statusDotCol)
 						ui.Text(c, statusTxt).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(statusFg).SingleLine()
 					})
 					ui.Spacer(c)

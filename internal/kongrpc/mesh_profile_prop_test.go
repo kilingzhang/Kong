@@ -42,8 +42,9 @@ func propMeshProfileGen() *rapid.Generator[kongproto.MeshProfile] {
 	})
 	selection := rapid.Custom(func(t *rapid.T) kongproto.MeshComposerProjectSelection {
 		return kongproto.MeshComposerProjectSelection{
-			Engine: rapid.SampledFrom([]string{"codex", "claude"}).Draw(t, "engine"),
-			Model:  rapid.SampledFrom([]string{"m1", "m2"}).Draw(t, "model"),
+			Engine:      rapid.SampledFrom([]string{"codex", "claude"}).Draw(t, "engine"),
+			Model:       rapid.SampledFrom([]string{"m1", "m2"}).Draw(t, "model"),
+			ServiceTier: rapid.SampledFrom([]string{"", "fast"}).Draw(t, "speed"),
 		}
 	})
 	return rapid.Custom(func(t *rapid.T) kongproto.MeshProfile {
@@ -61,7 +62,6 @@ func propMeshProfileGen() *rapid.Generator[kongproto.MeshProfile] {
 			StreamRevealUnit:         rapid.SampledFrom([]string{"", "auto", "letter", "word", "phrase", "bogus"}).Draw(t, "streamRevealUnit"),
 			FontSize:                 rapid.SampledFrom([]float64{0, 11, 14, 15.4, 30}).Draw(t, "fontSize"),
 			LineHeight:               rapid.SampledFrom([]float64{0, 1.5, 1.627, 9}).Draw(t, "lineHeight"),
-			FastMode:                 rapid.Bool().Draw(t, "fast"),
 			OnboardingCompleted:      rapid.Bool().Draw(t, "onboarded"),
 			DefaultGitAction:         rapid.SampledFrom([]string{"", "commit", " Create_PR ", "push"}).Draw(t, "gitAction"),
 			FollowUpBehavior:         rapid.SampledFrom([]string{"", "steer", "QUEUE"}).Draw(t, "followUp"),

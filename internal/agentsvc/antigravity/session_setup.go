@@ -410,7 +410,7 @@ func buildAntigravityRuntimeInstructions(modelSlug, modelName, reasoningEffort s
 
 // wrapAntigravityPromptWithInstructions mirrors T3 Code t3AcpPromptWithInstructions:
 // skips native `/` slash commands, deduplicates base mode/profile state unless compacted,
-// places per-turn scheduler/orchestration instructions inside `<kong_instructions>` (and any
+// places per-turn scheduler instructions inside `<kong_instructions>` (and any
 // cross-agent `<kong_handoff_bundle>` outside `<user_request>`), and keeps `<user_request>` clean.
 func wrapAntigravityPromptWithInstructions(
 	prompt string,

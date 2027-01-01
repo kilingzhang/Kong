@@ -150,7 +150,7 @@ func (w *Controller) renderPhoneSlide(c *ui.Context, shell ui.Element, tr phoneR
 		page.ZIndex(2).BorderWidth(0, 0, 0, 0.5).BorderColor(tr.p.Border.Alpha(0.75)).
 			Translate(tr.windowW*(1-pos), 0).Shadow(-12, 0, 28, 0, ui.RGBA(0, 0, 0, 0.26*pos))
 	}
-	under := func(page ui.Element) { page.ZIndex(0).Translate(-tr.windowW*0.30*pos, 0) }
+	under := func(page ui.Element) { page.ZIndex(0).Translate(-tr.windowW*kit.PageBelowShift*pos, 0) }
 	front, other := over, under
 	if !sl.pushing {
 		front, other = under, over

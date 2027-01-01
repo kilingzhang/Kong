@@ -94,7 +94,7 @@ func (s *Controller) renderSidebarResidentRDRow(
 		}
 		focusBtn.Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(statusCol).Shrink(0)
+				kit.RenderStatusDot(c, 6, statusCol)
 				ui.Text(c, label).Grow(1).MinWidth(0).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 					TextColor(p.Text).SingleLine().Ellipsis("…")
 				ui.Text(c, badgeText).FontSize(kit.FontMicro).TextColor(sideTones.Meta).SingleLine().Shrink(0)

@@ -6,7 +6,9 @@ import (
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 )
 
@@ -20,18 +22,19 @@ type pageState struct {
 	// text is the description being edited, and was the one it began from.
 	editing   bool
 	text, was string
-	editor    ui.Ref
-	focus     bool
+	write     kit.MarkdownField
+	press     kit.MarkdownPress
 	// proposal is the one whose text is being edited.
 	proposal string
 	// rest takes the keys once a field is done.
 	rest ui.Ref
 	// comment is the one being written, and change the one being edited.
 	comment  string
-	box      ui.Ref
+	box      kit.MarkdownField
 	boxH     float32
 	changing string
 	changed  string
+	change   kit.MarkdownField
 	// folds are the comments by their ID, and checks the first of each run of
 	// checks that is open.
 	folds  map[string]*kit.Fold
@@ -242,7 +245,7 @@ func (d *pen) pageMenu(t *task) []item {
 	out = append(out, name)
 	if whole, _ := t.Whole(); d.touch && whole != nil && reach {
 		// A press on the text does the same; nothing under a finger says so.
-		out = append(out, item{label: tx.IssueTextEdit(), do: func() { ctl.page("page", t.ID).write(whole.Description, whole.Description, "") }})
+		out = append(out, item{label: tx.IssueTextEdit(), do: func() { ctl.page("page", t.ID).edit(whole.Description, whole.Description, "") }})
 	}
 	return append(out,
 		item{label: tx.IssueMoveTo(), do: func() { ctl.askMove(t.ID) }}, item{line: true},
@@ -312,7 +315,7 @@ func (v *view) notices(c *ui.Context) {
 	}
 	v.finishedNotice(c)
 	if t.State == agentproto.IssueClosedState && v.workedOnSince() && !v.st.quiet["reopen"] {
-		v.banner(c, "reopen", v.st0().Pending, func() { ui.Image(c, ringOpen).Size(14, 14).TextColor(v.st0().Pending) }, tx.IssueWorkedOnSince(), func() {
+		v.banner(c, "reopen", v.st0().Pending, func() { mark{kind: pixelart.RingOpen}.draw(c, markSide, v.st0().Pending) }, tx.IssueWorkedOnSince(), func() {
 			v.word(c, "later", tx.IssueStaysClosed()).OnClick(put("reopen"))
 			v.solid(c, "open", tx.IssueReopen(), 26, kit.FontLabel, false).OnClick(func() { ctl.reopen(tx, []string{id}) })
 		})
@@ -428,7 +431,7 @@ func (v *view) description(c *ui.Context) {
 		v.descriptionField(c)
 		return
 	}
-	edit := func() { st.write(v.whole.Description, v.whole.Description, "") }
+	edit := func() { st.edit(v.whole.Description, v.whole.Description, "") }
 	if text == "" {
 		if v.fixed() {
 			return
@@ -446,7 +449,18 @@ func (v *view) description(c *ui.Context) {
 		if !v.fixed() {
 			tick = v.tick(text)
 		}
-		v.ctl.host.RenderMarkdown(c, MarkdownOpts{Key: v.a.Place + "/" + v.t.ID + "/text", Source: text, FontSize: kit.FontReading, Tone: p.Text, OnTask: tick})
+		o := MarkdownOpts{Key: v.a.Place + "/" + v.t.ID + "/text", Source: kit.KeepLines(text, nil), FontSize: kit.FontReading, Tone: p.Text, OnTask: tick}
+		if !v.fixed() {
+			o.Press = &st.press
+			if !st.scroll.Active() { // a tap that stops the page is no click
+				st.press.Watch(box)
+			}
+		}
+		if text := v.ctl.host.RenderMarkdown(c, o); o.Press != nil && st.press.Clicked(text) {
+			edit()
+			st.write.FocusPress(st.text, &st.press)
+			c.Invalidate()
+		}
 		if !v.fixed() && kit.TouchHover(c, box) {
 			ui.Row(c.Key("edit")).Absolute().Top(-4).Right(4).Children(func() {
 				b := v.iconButton(c, "b", editIcon, 26, 12, tx.IssueTextEdit(), v.tones.Secondary)
@@ -455,9 +469,6 @@ func (v *view) description(c *ui.Context) {
 			})
 		}
 	})
-	if !v.fixed() {
-		box.OnClick(edit)
-	}
 }
 
 // tick marks the box on a line of the description.
@@ -472,10 +483,12 @@ func (v *view) tick(text string) func(int, bool) {
 	}
 }
 
-// write opens the description's field with a text, the one of a proposal or the
+// edit opens the description's field with a text, the one of a proposal or the
 // task's own, which was is.
-func (st *pageState) write(text, was, proposal string) {
-	st.editing, st.text, st.was, st.proposal, st.focus = true, text, was, proposal, true
+func (st *pageState) edit(text, was, proposal string) {
+	st.editing, st.text, st.was, st.proposal = true, text, was, proposal
+	st.write.Reset()
+	st.write.FocusEnd(text)
 }
 
 func (v *view) descriptionField(c *ui.Context) {
@@ -495,27 +508,26 @@ func (v *view) descriptionField(c *ui.Context) {
 		}
 	}
 	ui.Column(c.Key("text-edit")).FillWidth().Radius(10).Border(1, p.Text.Alpha(.14)).Background(p.SurfaceRaised).Shrink(0).Children(func() {
-		area := ui.TextAreaBase(c.Key("field"), &st.text).Bind(&st.editor).FillWidth().Lines(4, 4000).Padding(9, 10, 6, 10).FontSize(kit.FontReading).LineHeight(1.6).
-			TextColor(p.Text).Placeholder(tx.IssueTextHint()).PlaceholderColor(v.tones.Tertiary).Label(tx.IssueText()).FocusRing(false)
-		if st.focus {
-			st.focus = false
-			st.editor.Focus(c)
-		}
-		area.OnTextKey(func(k ui.TextKey) bool {
-			switch {
-			case k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
-				keep()
-				return true
-			case k.Key == ui.KeyEscape && k.Mods == 0:
-				// Nothing typed is thrown away by a key.
-				if st.text == st.was {
-					st.editing = false
-					st.rest.Focus(c)
+		ui.Column(c.Key("field")).FillWidth().Padding(9, 9, 6, 9).Children(func() {
+			st.write.Render(c, &st.text, kit.MarkdownFieldOpts{Theme: v.markdown(c), Label: tx.IssueText(), Hint: tx.IssueTextHint(), HintColor: v.tones.Tertiary, MinLines: 4, Key: func(k ui.InputEvent) bool {
+				switch {
+				case k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
+					keep()
+					return true
+				case k.Key == ui.KeyEscape && k.Mods == 0:
+					// Nothing typed is thrown away by a key.
+					if st.text == st.was {
+						st.editing = false
+						st.rest.Focus(c)
+					}
+					return true
 				}
-				return true
-			}
-			return false
+				return false
+			}})
 		})
+		if d := st.write.Shift(); d != 0 {
+			st.scroll.Y += d
+		}
 		ui.Row(c.Key("foot")).FillWidth().Padding(0, 8, 8, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c.Key("note")).Grow(1).MinWidth(0).Children(func() {
 				if v.whole.Description != st.was {
@@ -526,6 +538,11 @@ func (v *view) descriptionField(c *ui.Context) {
 			v.solid(c, "save", tx.IssueSave(), 26, kit.FontLabel, false).OnClick(keep)
 		})
 	})
+}
+
+// markdown is how the text of a task looks, where it is read and written.
+func (d *pen) markdown(c *ui.Context) *markdown.Theme {
+	return kit.MarkdownThemeOf(d.ctl.host, c, kit.MarkdownAnswer, 0)
 }
 
 // proposals are the changes to the title or the description that agents
@@ -554,7 +571,7 @@ func (v *view) proposals(c *ui.Context) {
 				v.text(c, *pr.Title, kit.FontReading, kit.WeightStrong, p.Text).LineHeight(1.4)
 			}
 			if pr.Description != nil {
-				v.ctl.host.RenderMarkdown(c, MarkdownOpts{Key: v.a.Place + "/" + v.t.ID + "/" + id, Source: *pr.Description, FontSize: kit.FontBody, Tone: p.Text})
+				v.ctl.host.RenderMarkdown(c, MarkdownOpts{Key: v.a.Place + "/" + v.t.ID + "/" + id, Source: kit.KeepLines(*pr.Description, nil), FontSize: kit.FontBody, Tone: p.Text})
 			}
 			if pr.Why != "" {
 				v.text(c, pr.Why, kit.FontLabel, kit.WeightRegular, v.tones.Tertiary).LineHeight(1.5)
@@ -568,7 +585,7 @@ func (v *view) proposals(c *ui.Context) {
 			ui.Row(c.Key("answer")).FillWidth().Gap(6).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				v.word(c, "no", tx.IssueReject()).OnClick(func() { answer(agentproto.IssueProposal{Action: agentproto.ProposalReject}) })
 				if pr.Description != nil {
-					v.word(c, "edit", tx.IssueEditFirst()).OnClick(func() { st.write(*pr.Description, v.whole.Description, id) })
+					v.word(c, "edit", tx.IssueEditFirst()).OnClick(func() { st.edit(*pr.Description, v.whole.Description, id) })
 				}
 				v.solid(c, "yes", tx.IssueAccept(), 26, kit.FontLabel, false).OnClick(func() {
 					yes := agentproto.IssueProposal{Action: agentproto.ProposalAccept}
@@ -643,7 +660,7 @@ func (v *view) stateMark(c *ui.Context) {
 		return
 	}
 	ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() {
-		ui.Box(c.Key("dot")).Size(7, 7).Radius(3.5).Background(v.p.Success)
+		kit.RenderStatusDot(c.Key("dot"), 7, v.p.Success)
 	})
 }
 
@@ -777,7 +794,7 @@ func (v *view) chips(c *ui.Context) {
 				word(v.stateWord())
 				return
 			}
-			ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Background(v.tone(t.act)).Shrink(0)
+			kit.RenderStatusDot(c.Key("dot"), 6, v.tone(t.act))
 			word(activityLabel(tx, t.act))
 		})
 		if why := v.whyNow(); why != "" {
@@ -785,11 +802,7 @@ func (v *view) chips(c *ui.Context) {
 		}
 		v.statePicker(c, state)
 		v.picker(c, put("stage", tx.IssueStage(), v.opens("stage"), func() {
-			svg := ringNew
-			if t.Stage != "" {
-				svg = stageRing(t.Stage, v.ctl.stagesOf(t.Project))
-			}
-			ui.Image(c, svg).Size(13, 13).TextColor(v.tone(t.act))
+			stageMarkOf(t.Stage, v.ctl.stagesOf(t.Project)).draw(c, markSide, v.tone(t.act))
 			word(stageLabel(tx, t.Stage))
 		}), v.stagePicker(c, v.menuKey("stage"), ids))
 		v.picker(c, put("priority", tx.IssuePriority(), v.opens("priority"), func() {

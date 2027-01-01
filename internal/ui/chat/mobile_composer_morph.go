@@ -413,7 +413,7 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 					ui.Box(c).Size(1, 14).Background(p.Border).Shrink(0)
 				}
 				ui.Row(c.Key("mobile-float-subagents-" + blk.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Shrink(0)
+					kit.RenderStatusDot(c, 6, p.Accent)
 					ui.Text(c, strconv.Itoa(subagentCount)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 				})
 			}

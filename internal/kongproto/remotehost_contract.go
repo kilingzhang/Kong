@@ -97,10 +97,14 @@ type RemoteHostEnvironment struct {
 	Clock        func() time.Time
 	ScreenLocked func() bool
 	SecureInput  func() bool
-	Indicator    RemoteHostIndicator
-	Confirmer    RemoteHostConfirmer
-	Backend      RemoteHostBackend
-	Permissions  RemoteHostPermissionChecker
+	// PasswordFor names the program that takes a password typed now, by its
+	// path. open says that the one that took it last still shows its window,
+	// while it checks the password and has let go of the keyboard.
+	PasswordFor func() (program string, open bool)
+	Indicator   RemoteHostIndicator
+	Confirmer   RemoteHostConfirmer
+	Backend     RemoteHostBackend
+	Permissions RemoteHostPermissionChecker
 }
 
 // RemoteHostLocalUIVerifier decides whether a same-user Unix peer is the signed

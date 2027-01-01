@@ -682,10 +682,17 @@ func resolveExistingOpenPath(raw string) (string, bool) {
 		p = abs
 	}
 	p = filepath.Clean(p)
-	if _, err := os.Stat(p); err != nil {
-		return "", false
+	if _, err := os.Stat(p); err == nil {
+		return p, true
 	}
-	return p, true
+	// iOS names a file by its URL, and the engine hands its path over as it
+	// is written there: "My%20notes.pdf".
+	if decoded, err := url.PathUnescape(p); err == nil && decoded != p {
+		if _, err := os.Stat(decoded); err == nil {
+			return decoded, true
+		}
+	}
+	return "", false
 }
 
 func (a *app) handleOpenFile(rawPath string) {
@@ -711,6 +718,11 @@ func (a *app) handleOpenFile(rawPath string) {
 	}
 	if a.shell().Screensaver.Open {
 		a.shell().Screensaver.Open = false
+	}
+	if !a.wsCtrl().IsDesktopPlatform() {
+		// Another app of the phone shared it.
+		a.subsystems.devices.OfferFile(clean)
+		return
 	}
 	a.wsCtrl().OpenMainWindow()
 	a.explorer().OpenSystemPath(clean, info.IsDir())

@@ -220,6 +220,10 @@ func (s *Service) checkIn(b agentproto.Bot, at time.Time, events []botEvent, lis
 	if held := s.heldForCheckIn(b); len(held) > 0 {
 		body += "\n\nWhat you kept for this check-in:\n" + strings.Join(held, "\n")
 	}
+	old, branches := s.oldOwnBranches(s.bots.ctx, b, s.botNow())
+	if len(branches) > 0 {
+		body += "\n\n" + botpersona.OldBranches + "\n" + strings.Join(branches, "\n")
+	}
 	ref := ""
 	if asked {
 		ref = checkInAsked
@@ -250,6 +254,11 @@ func (s *Service) checkIn(b agentproto.Bot, at time.Time, events []botEvent, lis
 		s.saveBotsNoteLocked("check_in")
 	}
 	m.mu.Unlock()
+	if err == nil {
+		for _, id := range old {
+			s.changeOwnWork(id, func(w *agentproto.OwnWork) bool { w.Copy.Reminded = true; return true })
+		}
+	}
 	fields := map[string]any{"bot_id": b.ID, "events": len(events), "asked": asked}
 	if err != nil {
 		fields["error"] = err.Error()

@@ -2,6 +2,7 @@ package remotedesktop
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"kong/internal/kongproto"
@@ -62,6 +63,23 @@ func (r *Controller) startsInAppMode(st *remoteDesktopState) bool {
 	return mode == rdViewModeApp || mode == "" && r.remoteDesktopDefaultViewModeFor(nil, st) == rdViewModeApp
 }
 
+// showAppAgain shows what app mode showed before the road broke: the open app,
+// whose window comes back by itself, or else the list of all apps.
+func (r *Controller) showAppAgain(st *remoteDesktopState) {
+	if open := st.appLib.activeAppWindow; open != nil && !st.appLib.appModeHome && r.isActiveSession(st) {
+		r.remoteDesktopFocusAppWindow(*open)
+		return
+	}
+	r.remoteDesktopOpenAppLibrary(st)
+}
+
+// virtualDisplayGone reports whether the display that Kong made for st is no
+// longer among the computer's displays.
+func virtualDisplayGone(st *remoteDesktopState, displays []kongproto.RemoteHostDisplay) bool {
+	id := st.avDisplay.virtualDisplayID
+	return id != 0 && !slices.ContainsFunc(displays, func(d kongproto.RemoteHostDisplay) bool { return d.ID == id })
+}
+
 func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *kongrpc.Client, status kongproto.RemoteHostStatus, displays []kongproto.RemoteHostDisplay, windows []kongproto.RemoteHostWindow, defaultTarget kongproto.RemoteHostTarget, early *begunStream) {
 	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		st.client = client
@@ -76,22 +94,8 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 		}
 		st.phase = remoteDesktopReady
 		st.detail = ""
-		if st.avDisplay.virtualDisplayID != 0 {
-			foundVD := false
-			for _, d := range displays {
-				if d.ID == st.avDisplay.virtualDisplayID {
-					foundVD = true
-					break
-				}
-			}
-			if !foundVD {
-				st.avDisplay.virtualDisplayOn = false
-				st.avDisplay.virtualDisplayID = 0
-				st.avDisplay.virtualDisplayW = 0
-				st.avDisplay.virtualDisplayH = 0
-				st.avDisplay.virtualBaseW = 0
-				st.avDisplay.virtualBaseH = 0
-			}
+		if virtualDisplayGone(st, displays) {
+			forgetVirtualDisplay(st)
 		}
 		if st.target.Kind == "display" && st.target.DisplayID != 0 {
 			foundTarget := false
@@ -105,10 +109,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 				st.target = kongproto.RemoteHostTarget{}
 			}
 		}
-		if status.ScreenLocked && status.AutoUnlockEnabled && status.AutoUnlockPasswordSet && !st.unlockUI.autoUnlocking {
-			st.unlockUI.autoUnlocking = true
-			go r.remoteDesktopAutoUnlockAsync(gen, client)
-		}
+		r.unlockByItself(st)
 		if r.startsInAppMode(st) {
 			if st.appLib.viewMode == "" {
 				st.appLib.viewMode = rdViewModeApp
@@ -133,7 +134,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 					r.startSessionStream(st, st.target, false, early)
 				}
 			}
-			r.remoteDesktopOpenAppLibrary(st)
+			r.showAppAgain(st)
 			return
 		}
 		if hasKongVirtualDisplay(st.displays) {

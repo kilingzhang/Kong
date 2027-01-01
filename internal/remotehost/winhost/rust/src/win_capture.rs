@@ -8,7 +8,8 @@ use crate::win_d3d_vpp::{
 };
 use crate::win_displays::{find_monitor, MonitorRecord};
 use crate::win_encoder::{EncoderControl, EncoderParams, EncoderRegistry, VideoEncoder};
-use crate::win_system::check_not_own_server_window;
+use crate::win_reach;
+use crate::win_system::{check_not_own_server_window, desktop, Desktop};
 use crate::win_wic::encode_bgra_to_jpeg;
 use crate::win_workspace::capture_window_bgra;
 use std::ffi::c_void;
@@ -157,6 +158,11 @@ fn cursor_near_monitor(mon: &MonitorRecord, w: u32, h: u32) -> bool {
 fn capture_monitor_gdi(mon: &MonitorRecord, show_cursor: bool) -> Result<(Vec<u8>, u32, u32), Error> {
     let w = mon.phys_w.max(1) as u32;
     let h = mon.phys_h.max(1) as u32;
+    if desktop() == Desktop::Secure {
+        if let Ok(bgra) = win_reach::picture(mon.phys_x, mon.phys_y, w as i32, h as i32) {
+            return Ok((bgra, w, h));
+        }
+    }
     unsafe {
         let hdc_screen = GetDC(None);
         if hdc_screen.is_invalid() {
@@ -620,6 +626,7 @@ pub fn start_capture_stream(
         window_hwnd: None,
         duplicator: None,
         dupl_failed: false,
+        last_secure: None,
         encoder: None,
         last_gpu: None,
         last_bgra: Vec::new(),
@@ -675,6 +682,9 @@ fn run_snapshot(kind: &str, opts: &CaptureOptions) -> Result<Frame, Error> {
     })
 }
 
+/// Such a screen hardly moves, and its pictures are large.
+const SECURE_INTERVAL: Duration = Duration::from_millis(100);
+
 struct LiveCaptureIter {
     service_closed: Arc<AtomicBool>,
     stop_flag: Arc<AtomicBool>,
@@ -689,6 +699,8 @@ struct LiveCaptureIter {
     window_hwnd: Option<HWND>,
     duplicator: Option<DxgiDuplicator>,
     dupl_failed: bool,
+    /// When the helper last gave a picture of a screen that Kong cannot see.
+    last_secure: Option<Instant>,
     encoder: Option<VideoEncoder>,
     last_gpu: Option<GpuFrame>,
     last_bgra: Vec<u8>,
@@ -731,7 +743,7 @@ impl LiveCaptureIter {
                 let mon = find_monitor(self.opts.target.display_id)?;
                 self.duplicator = DxgiDuplicator::open(&mon, self.opts.hdr).ok();
                 if self.duplicator.is_none() {
-                    self.dupl_failed = true;
+                    self.dupl_failed = desktop() != Desktop::Secure;
                 }
                 self.monitor = Some(mon);
                 Ok(())
@@ -766,7 +778,15 @@ impl LiveCaptureIter {
             return Ok(true);
         }
 
-        if !self.dupl_failed && self.duplicator.is_none() {
+        // The lock screen and the question about rights come from the helper,
+        // which copies them pixel by pixel. The fast way is back after them.
+        let secure = self.duplicator.is_none() && desktop() == Desktop::Secure;
+        if secure && self.last_secure.is_some_and(|at| at.elapsed() < SECURE_INTERVAL) {
+            return Ok(false);
+        }
+        self.last_secure = secure.then(Instant::now);
+
+        if !secure && !self.dupl_failed && self.duplicator.is_none() {
             let refreshed = find_monitor(self.opts.target.display_id).ok();
             if let Some(m) = refreshed {
                 self.monitor = Some(m);

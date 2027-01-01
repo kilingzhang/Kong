@@ -29,7 +29,7 @@ func allLooks(e *agentchat.RoomEntry) []agentproto.BotAvatar {
 	for i, m := range e.Members {
 		names[i] = m.Name
 	}
-	return kit.HiveLooks(e.ID, names)
+	return kit.HiveLooks(e.NameSeed(), names)
 }
 
 // Looks are the characters of the members still in the room.
@@ -45,12 +45,19 @@ func Looks(e *agentchat.RoomEntry) []agentproto.BotAvatar {
 
 // face is a member's character. Only one at the end of the chat moves.
 func (v *view) face(c *ui.Context, m agentproto.RoomMember, size float32) {
-	v.actingFace(c, m, size, pixelart.BotAtRest, true)
+	kit.RenderHiveFace(c, v.faceOf(m), size)
+}
+
+// faceOf is a member's character at rest.
+func (v *view) faceOf(m agentproto.RoomMember) kit.BotFace {
+	return kit.BotFace{BotAvatar: lookOf(v.e, m.ID), ID: v.e.ID + m.ID, Still: true}
 }
 
 // actingFace is a member's character acting out what it does.
 func (v *view) actingFace(c *ui.Context, m agentproto.RoomMember, size float32, mood pixelart.BotMood, still bool) {
-	kit.RenderHiveFace(c, kit.BotFace{BotAvatar: lookOf(v.e, m.ID), Mood: mood, ID: v.e.ID + m.ID, Still: still}, size)
+	face := v.faceOf(m)
+	face.Mood, face.Still = mood, still
+	kit.RenderHiveFace(c, face, size)
 }
 
 // kongFace is Kong's sign, for what no member said.

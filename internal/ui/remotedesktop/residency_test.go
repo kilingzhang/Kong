@@ -49,7 +49,7 @@ func dialMockStreamSessionAnswering(
 	}
 	srv := httptest.NewServer(&testrpc.Server{
 		Features: []string{kongproto.FeatureRemoteHostV1},
-		Other: fakeHostStreams(nil, func(ws *kongrpc.WSConn, raw []byte) {
+		Other: testrpc.TakingUploads(fakeHostStreams(nil, func(ws *kongrpc.WSConn, raw []byte) {
 			var m map[string]any
 			if json.Unmarshal(raw, &m) != nil {
 				return
@@ -64,7 +64,7 @@ func dialMockStreamSessionAnswering(
 			case streamMsgs <- m:
 			default:
 			}
-		}),
+		})),
 		Handle: handle,
 	})
 	t.Cleanup(srv.Close)
@@ -696,8 +696,9 @@ func TestPrivacyEscapeLeavesTheViewerWatching(t *testing.T) {
 	if err := stream.Ping(time.Now().UnixMicro()); err != nil {
 		t.Fatal(err)
 	}
-	// One update for the message, one for the privacy status asked after it.
-	for range 2 {
+	// One update for the message, one for the status asked after it, and one for
+	// the privacy status.
+	for range 3 {
 		select {
 		case <-host.updateDone:
 		case <-time.After(5 * time.Second):

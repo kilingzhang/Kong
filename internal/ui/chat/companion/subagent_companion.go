@@ -90,8 +90,10 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 			label := strings.TrimSpace(citation.PromptDisplayText(tabSess.Title))
 			if tabSess.IsSubagent() {
 				label = FormatSubagentSessionTitle(tabSess)
-			} else if label == "" {
+			} else if label == "" && tabSess.IsSideChat() {
 				label = tx.AgentSideChatFleeting()
+			} else if label == "" {
+				label = tx.AgentUntitledSession()
 			}
 			labelPlain := cleanAgentLabel(label)
 			tabRow := ui.Row(c.Key("companion-tab-"+blk.ID+"-"+tabID)).Height(22).Padding(0, 4, 0, 7).
@@ -108,19 +110,14 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 					btn.Background(p.Hover)
 				}
 				btn.Children(func() {
-					if tabSess.IsSubagent() {
-						st := ""
-						if tabSess.ProviderSubagent != nil {
-							st = tabSess.ProviderSubagent.Status
-						}
-						subStatus := firstNonEmptyString(st, agentproto.SubagentStatusCompleted)
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(SubagentStatusTone(p, tones, subStatus)).Shrink(0)
+					if !tabSess.IsSideChat() {
+						renderHelperMark(c, p, tones, helperSeedOf(&tabSess), agentproto.HelperStatus(&tabSess), 18)
 					} else if need := ctrl.SideChatAttentionKind(tabSess); need != "" {
 						dotColor := p.Info
 						if need == "approval" {
 							dotColor = p.Warning
 						}
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(dotColor).Shrink(0)
+						kit.RenderStatusDot(c, 6, dotColor)
 					}
 					textCol := tones.Secondary
 					if selected {
@@ -154,14 +151,20 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 	})
 }
 
-// RenderSubagentHeader draws a subagent/workflow pane's badge, status dot, title, model, and actions.
-func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
+// RenderHelperHeader draws the header of what works for a chat, in the split
+// beside it: a badge, its character, the title, the model, and actions. That is
+// an engine's subagent, a workflow of an engine, or a helper with a chat.
+func (ctrl *Controller) RenderHelperHeader(c *ui.Context, args HeaderArgs) {
 	if ctrl == nil {
 		return
 	}
 	p, tones, tx, blockID, sess, leafW, headerActionTone, showUnzoom, showClose :=
 		args.Palette, args.Tones, args.Tx, args.BlockID, args.Session, args.LeafW, args.HeaderActionTone, args.ShowUnzoom, args.ShowClose
-	parent, hasParent := ctrl.host.FindSession(sess.Lineage.ParentSessionID)
+	parentID := sess.Lineage.ParentSessionID
+	if !sess.IsSubagent() {
+		parentID, _, _, _ = ctrl.host.BlockOwnerSlot(blockID)
+	}
+	parent, hasParent := ctrl.host.FindSession(parentID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
@@ -169,16 +172,11 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 			parentTitle = citation.PromptDisplayText(parent.Title)
 		}
 	}
-	rawSt := ""
-	if sess.ProviderSubagent != nil {
-		rawSt = sess.ProviderSubagent.Status
-	}
-	subStatus := firstNonEmptyString(rawSt, agentproto.SubagentStatusCompleted)
+	subStatus := agentproto.HelperStatus(&sess)
 	if sess.Status == "running" && !agentproto.IsSubagentSettledStatus(subStatus) && subStatus != agentproto.SubagentStatusWaiting {
 		subStatus = agentproto.SubagentStatusRunning
 	}
 	active := agentproto.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
-	title := FormatSubagentSessionTitle(sess)
 
 	narrow := leafW > 0 && leafW < 340
 	btnSize := float32(24)
@@ -192,21 +190,29 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 	modelText := strings.TrimSpace(sess.EffectiveUserSelection().Model)
 	showModel := modelText != "" && (leafW <= 0 || (!active && leafW >= 360) || (active && leafW >= 420))
 
+	title := FormatSubagentSessionTitle(sess)
 	badgeLabel := tx.AgentSubagentLabel()
 	stopHint := tx.AgentSubagentStopHint()
-	if IsWorkflowSession(sess) {
+	switch {
+	case IsWorkflowSession(sess):
 		badgeLabel = tx.AgentWorkflowLabel()
 		stopHint = tx.AgentWorkflowStopHint()
+	case !sess.IsSubagent():
+		title = firstNonEmptyString(citation.PromptDisplayText(sess.Title), tx.AgentUntitledSession())
+		badgeLabel = tx.HelperLabel()
+		stopHint = tx.HelperStopHint()
 	}
 
-	ui.Row(c.Key("subagent-hdr-title-" + blockID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
+	// It is as tall as the header, so that it cuts off a long title and not what
+	// a character has over its head.
+	ui.Row(c.Key("subagent-hdr-title-" + blockID)).FillHeight().Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
 		badge := ui.Box(c.Key("subagent-badge-"+blockID)).Padding(2, 7).Radius(99).
 			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
 		badge.Children(func() {
 			ui.Text(c, badgeLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 		})
 
-		ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, subStatus)).Shrink(0)
+		renderHelperMark(c, p, tones, helperSeedOf(&sess), subStatus, 18)
 
 		if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
@@ -240,6 +246,17 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 			})
 			stopBtn.OnClick(func() {
 				ctrl.host.InterruptTurn(sess.ID)
+				c.Services().Invalidate()
+			})
+		}
+
+		if args.OnList != nil {
+			label, icon := tx.HelperShowInList(), kit.AgentListPlusIcon
+			if args.InList {
+				label, icon = tx.HelperTakeOutOfList(), kit.AgentListMinusIcon
+			}
+			kit.LeafAction(c, p, headerActionTone, "helper-bar-list-"+blockID, icon, label, func() {
+				args.OnList()
 				c.Services().Invalidate()
 			})
 		}
@@ -362,10 +379,7 @@ func (ctrl *Controller) RenderProviderSubagentBar(
 
 	renderAvatarAndText := func(singleLine bool) {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			RenderSubagentAvatar(c, SubagentAvatarOpts{
-				Palette: p, Tones: tones, Model: sess.EffectiveUserSelection().Model,
-				Engine: sess.EffectiveEngine(), Status: subStatus, Size: 20, ShowDot: true,
-			})
+			kit.RenderHelperFace(c, kit.HelperSeed(&sess), subStatus, 26)
 			txt := ui.Text(c, tx.AgentSubagentRunsOnItsOwn()).FontSize(kit.FontLabel).TextColor(tones.Secondary).
 				Grow(1).Shrink(1).MinWidth(0)
 			if singleLine {

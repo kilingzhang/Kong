@@ -183,7 +183,7 @@ func (r *Controller) RenderMobileInThreadPiPOverlay(c *ui.Context, p kit.Palette
 			ui.Row(c.Key("rd-mobile-pip-header")).FillWidth().Height(rdMobilePiPHeaderH).Shrink(0).
 				Padding(0, 4, 0, 8).Gap(5).AlignItems(ui.Center).
 				Background(ch.barBg).BorderWidth(0, 0, 0.5, 0).BorderColor(ch.pillBorder).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(rdMobilePiPDotColor(ch, st)).Shrink(0)
+				kit.RenderStatusDot(c, 6, rdMobilePiPDotColor(ch, st))
 				ui.Text(c, hostLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).
 					SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
 				closeBtn := ui.ButtonBase(c.Key("rd-mobile-pip-close")).Size(24, 24).Shrink(0).Radius(12).

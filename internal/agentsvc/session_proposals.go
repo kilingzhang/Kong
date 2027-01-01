@@ -19,6 +19,8 @@ var (
 	ErrSessionProposalNotFound = errors.New("session proposal not found")
 	// ErrCapabilityDenied indicates a session capability call was refused by policy or user confirmation.
 	ErrCapabilityDenied = errors.New("capability_denied")
+
+	errCopyKeepsAgent = errors.New("a copy goes on with the agent of its chat, on the computer of that one")
 )
 
 type wakeQueueBinding struct {
@@ -279,13 +281,24 @@ func (s *Service) LookupSessionProposal(proposalID string) (agentproto.SessionPr
 	return m, ok
 }
 
-// StartSessionProposal launches a pending proposed session and updates its timeline card to started.
-func (s *Service) StartSessionProposal(ctx context.Context, proposalID string) (agentproto.SessionProposalMeta, agentproto.Session, error) {
-	return s.StartSessionProposalWithPrompt(ctx, proposalID, "")
+// StartSessionProposal launches a proposed session that the person pressed Start
+// on, and updates its timeline card to started. A choice is who they want it to
+// run with instead, nil where that is as proposed.
+func (s *Service) StartSessionProposal(ctx context.Context, proposalID string, choice *agentproto.SessionProposalChoice) (agentproto.SessionProposalMeta, agentproto.Session, error) {
+	return s.startSessionProposal(ctx, proposalID, proposalStart{byPerson: true, choice: choice})
 }
 
-// StartSessionProposalWithPrompt launches a pending proposal or accepted offer, optionally supplying a prompt override.
-func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID, promptOverride string) (agentproto.SessionProposalMeta, agentproto.Session, error) {
+// proposalStart is how a pending proposal or accepted offer is started.
+type proposalStart struct {
+	// prompt replaces the proposed one, where it says anything.
+	prompt string
+	// byPerson says that the person pressed Start, and not the agent that has
+	// their word for it.
+	byPerson bool
+	choice   *agentproto.SessionProposalChoice
+}
+
+func (s *Service) startSessionProposal(ctx context.Context, proposalID string, start proposalStart) (agentproto.SessionProposalMeta, agentproto.Session, error) {
 	id := strings.TrimSpace(proposalID)
 	if id == "" {
 		return agentproto.SessionProposalMeta{}, agentproto.Session{}, ErrSessionProposalNotFound
@@ -324,7 +337,13 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 		ps.mu.Unlock()
 	}()
 
-	effectivePrompt := strings.TrimSpace(promptOverride)
+	if start.choice != nil {
+		if meta.IsCopy() {
+			return agentproto.SessionProposalMeta{}, agentproto.Session{}, errCopyKeepsAgent
+		}
+		meta.Take(*start.choice)
+	}
+	effectivePrompt := strings.TrimSpace(start.prompt)
 	if effectivePrompt == "" {
 		effectivePrompt = strings.TrimSpace(meta.Prompt)
 	}
@@ -338,6 +357,13 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 		}
 	}
 
+	startedBy, agentBy := "", ""
+	if start.byPerson {
+		startedBy = startedByPerson
+	}
+	if start.choice != nil {
+		agentBy = startedByPerson
+	}
 	created, err := s.executeSessionStart(ctx, meta.CallerSessionID, sessionStartMCPInput{
 		Prompt:             effectivePrompt,
 		Title:              meta.Title,
@@ -348,6 +374,8 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 		Agent:              meta.Agent,
 		Model:              meta.Model,
 		ReasoningEffort:    meta.ReasoningEffort,
+		ServiceTier:        meta.ServiceTier,
+		AgentBy:            agentBy,
 		RuntimeMode:        meta.RuntimeMode,
 		UseWorktree:        meta.UseWorktree,
 		SourceBranch:       meta.SourceBranch,
@@ -355,13 +383,18 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 		ServerID:           meta.ServerID,
 		DeviceRequirements: meta.DeviceRequirements,
 		WakeWhenDone:       meta.WakeWhenDone,
+		StartedBy:          startedBy,
 	})
 	if err != nil {
 		return agentproto.SessionProposalMeta{}, agentproto.Session{}, err
 	}
 
+	if start.choice == nil {
+		// The card goes on saying what it ran with after the chat that
+		// proposed it changes its agent.
+		meta.Agent, meta.Model, meta.ReasoningEffort = agentproto.StartsWith(s.selectionOf(meta.CallerSessionID), meta.Agent, meta.Model, meta.ReasoningEffort)
+	}
 	ps.mu.Lock()
-	meta = ps.byID[id]
 	if strings.TrimSpace(meta.Prompt) == "" {
 		meta.Prompt = effectivePrompt
 	}
@@ -376,6 +409,16 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 
 	s.emitSessionProposalItem(meta, true)
 	return meta, created.Session, nil
+}
+
+// selectionOf is the agent a chat works with, nil where there is no such chat.
+func (s *Service) selectionOf(sessionID string) *agentproto.ExecutionProfile {
+	sess, _, ok := s.store.FindSessionAny(sessionID)
+	if !ok {
+		return nil
+	}
+	sel := sess.EffectiveUserSelection()
+	return &sel
 }
 
 // DismissSessionProposal marks a pending proposal dismissed and updates its timeline card.

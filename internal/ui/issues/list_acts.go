@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -294,7 +295,7 @@ func (d *pen) selectionBar(c *ui.Context) {
 			prio := btn("priority", d.tx.IssuePriority(), false, func() { d.bars(c, "bars", agentproto.IssuePriorityMedium) })
 			prio.OnClick(func() { ctl.openMenu("picked:" + menuPriority) })
 			d.picker(c, prio, d.priorityPicker(c, "picked:"+menuPriority, ids))
-			end := btn("close", d.tx.IssueClose(), false, func() { ui.Image(c, discDone).Size(14, 14).TextColor(p.Text.Alpha(.6)) })
+			end := btn("close", d.tx.IssueClose(), false, func() { mark{kind: pixelart.RingDone}.draw(c, markSide, p.Text.Alpha(.6)) })
 			end.OnClick(func() { ctl.openMenu("picked:close") })
 			d.picker(c, end, picker{key: "picked:close", title: d.tx.IssueClose(), width: 200, items: func(string) []item { return d.closeItems(c, ids, "") }})
 			btn("delete", d.tx.IssueDelete(), true, func() { trashIcon.DrawView(c, 13, p.Danger, sfsymbols.Medium, true) }).

@@ -69,6 +69,9 @@ func (h *devicesHost) RunServerMain(fn func())         { h.a.gwMgr().RunServerMa
 func (h *devicesHost) RuntimeReady() bool              { return h.a.winLifecycle.runtimeReady }
 func (h *devicesHost) FormatAppError(err error) string { return h.a.gwMgr().FormatAppError(err) }
 func (h *devicesHost) QueueErrorToast(err error)       { h.a.shell().QueueErrorToast(err) }
+func (h *devicesHost) QueueToast(kind, title, body string) {
+	h.a.shell().QueueToast(kind, title, body)
+}
 func (h *devicesHost) ActionBlockedToast(title, body string) {
 	h.a.shell().ActionBlockedToast(title, body)
 }
@@ -311,6 +314,15 @@ func (h *devicesHost) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 	h.a.gwMgr().ApplyHostsListOutput(out)
 }
 func (h *devicesHost) SyncRemoteHostsFromLocalServer() { h.a.gwMgr().SyncRemoteHostsFromLocalServer() }
+func (h *devicesHost) ServerClient(serverID string) *kongrpc.Client {
+	return h.a.gwMgr().ServerClientFor(serverID)
+}
+func (h *devicesHost) CanWake(serverID string) bool { return h.a.gwMgr().CanWake(serverID) }
+func (h *devicesHost) WakeDevice(serverID string)   { h.a.gwMgr().WakeDevice(serverID) }
+func (h *devicesHost) WakeState(serverID string) gateway.WakeState {
+	return h.a.gwMgr().WakeStateOf(serverID)
+}
+
 func (h *devicesHost) RetryRemoteHostAsync(serverID string) {
 	h.a.gwMgr().RetryRemoteHostAsync(serverID)
 }
@@ -477,12 +489,12 @@ func (h *devicesHost) OpenDeviceFiles(serverID string) {
 func (h *devicesHost) DeviceChats(serverID string, limit int) ([]devicesui.DeviceChat, int) {
 	sid := normalizeServerID(serverID)
 	var out []devicesui.DeviceChat
-	for _, sess := range h.a.chatCtrl().AgentVisibleSessions() {
-		if normalizeServerID(kit.AgentSessionServerID(sess)) != sid {
+	for sess := range h.a.chatCtrl().AgentRowSessions() {
+		if normalizeServerID(kit.AgentSessionServerID(*sess)) != sid {
 			continue
 		}
 		out = append(out, devicesui.DeviceChat{
-			ID: sess.ID, Title: sess.Title, Running: kit.SessionHasActiveWork(sess), UpdatedAtMs: sess.UpdatedAt,
+			ID: sess.ID, Title: sess.Title, Running: h.a.sidebarUI().RowWorks(*sess), UpdatedAtMs: sess.UpdatedAt,
 		})
 	}
 	devicesui.SortDeviceChats(out)
@@ -570,6 +582,7 @@ func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsW
 	a.subsystems.devices.RenderSSHPromptOverlay(c, p)
 	a.subsystems.devices.RenderRemoteHostEditorDialog(c, p)
 	a.renderPlatformQRScanner(c, p)
+	a.subsystems.devices.RenderSendFilesSheet(c, p)
 }
 
 func (a *app) handleOpenURL(rawURL string) {

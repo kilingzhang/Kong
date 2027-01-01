@@ -354,13 +354,37 @@ func (a *Controller) AgentUnarchiveSessionWithDone(sessionID string, done func()
 // codexUnarchiveSessionWithResult restores an archived session and always
 // reports whether the fresh index contains it, so batch callers can continue.
 func (a *Controller) agentUnarchiveSessionWithResult(sessionID string, done func(bool)) {
-	finish := func(ok bool) {
+	a.restoreSession(sessionID, func(ok bool, err error) {
+		if err != nil {
+			a.Host.QueueErrorToast(err)
+		}
 		if done != nil {
 			done(ok)
 		}
+	})
+}
+
+// AgentReachSession calls show with a chat, which the archive gives back first if
+// it has it, or gone when it is in neither place.
+func (a *Controller) AgentReachSession(sessionID string, show func(agentproto.Session), gone func()) {
+	if sess, ok := a.AgentFindSession(sessionID); ok {
+		show(sess)
+		return
 	}
+	a.restoreSession(sessionID, func(bool, error) {
+		if sess, ok := a.AgentFindSession(sessionID); ok {
+			show(sess)
+		} else {
+			gone()
+		}
+	})
+}
+
+// restoreSession takes a chat out of the archive and tells whether the list has
+// it now, or why its computer refused.
+func (a *Controller) restoreSession(sessionID string, done func(ok bool, err error)) {
 	if sessionID == "" {
-		finish(false)
+		done(false, nil)
 		return
 	}
 	sid, _ := kit.SplitServerEntityID(sessionID)
@@ -373,18 +397,13 @@ func (a *Controller) agentUnarchiveSessionWithResult(sessionID string, done func
 		}
 		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.unarchive", map[string]any{"session_id": sessionID}, &out)
 		a.AgentRunMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen {
-				finish(false)
-				return
-			}
-			if err != nil {
-				a.Host.QueueErrorToast(err)
-				finish(false)
+			if err != nil || a.gwMgr.ServerGenFor(sid) != gen {
+				done(false, err)
 				return
 			}
 			a.gwMgr.RecordMutationAgentIndex(sid, out.Index)
 			a.Host.InvalidateAllWindows()
-			finish(true)
+			done(true, nil)
 		})
 	})
 }

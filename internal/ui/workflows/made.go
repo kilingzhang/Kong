@@ -95,9 +95,7 @@ func (d *pen) madeFoot(c *ui.Context, b *board) {
 		}
 		if ref := out.Session; ref != nil {
 			button("session", d.openWord(nil), func() {
-				if !d.ctl.host.OpenChat(b.entry.ServerID, *ref) {
-					d.ctl.host.QueueToast("info", d.tx.FlowSessionGone(), "")
-				}
+				d.ctl.host.OpenChat(b.entry.ServerID, *ref)
 			})
 		}
 	})

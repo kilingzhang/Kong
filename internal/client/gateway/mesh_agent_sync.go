@@ -586,7 +586,7 @@ func (g *Manager) RecordMutationAgentIndex(serverID string, snap *agentproto.Ind
 	if snap == nil {
 		return
 	}
-	if snap.Revision == 0 && len(snap.Projects) == 0 && len(snap.Sessions) == 0 && len(snap.ArchivedSessions) == 0 && len(snap.Profiles) == 0 {
+	if snap.Revision == 0 && len(snap.Projects) == 0 && len(snap.Sessions) == 0 && len(snap.ArchivedSessions) == 0 {
 		return
 	}
 	sid := pathfmt.NormalizeServerID(serverID)

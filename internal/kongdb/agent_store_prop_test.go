@@ -15,11 +15,10 @@ import (
 )
 
 // agentModel is the in-memory picture of the agent store: ordered sessions,
-// ordered projects, profiles in insertion order, and the last committed meta.
+// ordered projects, and the last committed meta.
 type agentModel struct {
 	projects   []ProjectRow
 	sessions   []SessionRow
-	profiles   []ExecutionProfileRow
 	meta       AgentStoreMeta
 	metaAt     int64
 	metaStored bool
@@ -74,19 +73,11 @@ func genAgentState() *rapid.Generator[AgentStoreState] {
 			UpdatedAtMs: rapid.Int64Range(-2, 1<<41).Draw(t, "updated"),
 		}
 	})
-	genProfile := rapid.Custom(func(t *rapid.T) ExecutionProfileRow {
-		return ExecutionProfileRow{
-			ID:          genExactID().Draw(t, "id"),
-			DataJSON:    genEdgeText().Draw(t, "data"),
-			UpdatedAtMs: rapid.Int64Range(-2, 1<<41).Draw(t, "updated"),
-		}
-	})
 	return rapid.Custom(func(t *rapid.T) AgentStoreState {
 		return AgentStoreState{
 			Meta:        genAgentMeta().Draw(t, "meta"),
 			Projects:    rapid.SliceOfN(genProject, 0, 4).Draw(t, "projects"),
 			Sessions:    rapid.SliceOfN(genSession(), 0, 5).Draw(t, "sessions"),
-			Profiles:    rapid.SliceOfN(genProfile, 0, 3).Draw(t, "profiles"),
 			UpdatedAtMs: genStampMs().Draw(t, "now"),
 		}
 	})
@@ -99,8 +90,7 @@ func agentWholeSaveAction(db *DB, m *agentModel) func(*rapid.T) {
 		st := genAgentState().Draw(rt, "state")
 		err := db.SaveAgentStore(st)
 		if hasRepeat(st.Projects, func(r ProjectRow) string { return r.ID }) ||
-			hasRepeat(st.Sessions, func(r SessionRow) string { return r.ID }) ||
-			hasRepeat(st.Profiles, func(r ExecutionProfileRow) string { return r.ID }) {
+			hasRepeat(st.Sessions, func(r SessionRow) string { return r.ID }) {
 			expectError(rt, err, "SaveAgentStore with a repeated id")
 			return
 		}
@@ -115,7 +105,6 @@ func agentWholeSaveAction(db *DB, m *agentModel) func(*rapid.T) {
 			a, b := m.sessions[i], m.sessions[j]
 			return a.SortOrder < b.SortOrder || (a.SortOrder == b.SortOrder && a.ID < b.ID)
 		})
-		m.profiles = append([]ExecutionProfileRow(nil), st.Profiles...)
 		m.commitMeta(st.Meta, st.UpdatedAtMs)
 	}
 }
@@ -186,9 +175,6 @@ func checkAgentStore(rt *rapid.T, db *DB, m *agentModel) {
 	if !sameRows(got.Projects, m.projects) {
 		rt.Fatalf("projects = %+v\nwant %+v", got.Projects, m.projects)
 	}
-	if !sameRows(got.Profiles, m.profiles) {
-		rt.Fatalf("profiles = %+v\nwant %+v", got.Profiles, m.profiles)
-	}
 	if len(got.Sessions) != len(m.sessions) {
 		rt.Fatalf("loaded %d sessions, want %d: %+v", len(got.Sessions), len(m.sessions), got.Sessions)
 	}
@@ -230,8 +216,7 @@ func checkAgentStore(rt *rapid.T, db *DB, m *agentModel) {
 // plain in-memory model. That covers: a session insert appends to the end of
 // the persisted order; an update or background-flag change never moves a row;
 // a delete never reorders the rest; projects and sessions load in (sort_order,
-// id) order and profiles in insertion order; every successful write commits its
-// metadata in the same transaction; and a rejected write (repeated id, insert
+// id) order; every successful write commits its metadata in the same transaction; and a rejected write (repeated id, insert
 // of an existing id, update of a missing id) changes neither rows nor metadata.
 func TestProp_AgentStoreIncrementalWritesMatchWholeStoreModel(t *testing.T) {
 	db := openPropDB(t)

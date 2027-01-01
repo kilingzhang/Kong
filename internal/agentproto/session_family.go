@@ -7,6 +7,10 @@ import (
 	"kong/internal/kongproto"
 )
 
+// Folders are what the user put together: the copies of a chat, and chats they
+// dragged onto one another. What works for a chat is in the chat's own row
+// (RowsOf) and goes with it.
+
 // SessionFamily groups a visible parent session with its grouped visible child sessions.
 type SessionFamily struct {
 	Parent   Session
@@ -30,7 +34,7 @@ func stepSessionFamilyParentID(cur *Session, overrides map[string]string, rawToF
 		if pid := strings.TrimSpace(cur.Lineage.ParentSessionID); pid != "" && pid != cur.ID {
 			return pid
 		}
-		return cur.SidebarGroupParentID()
+		return cur.FolderParentID()
 	}
 	rawCur := rawSessionEntityID(cur.ID)
 	if ov, hasOv := overrides[rawCur]; hasOv {
@@ -47,7 +51,7 @@ func stepSessionFamilyParentID(cur *Session, overrides map[string]string, rawToF
 		}
 		return ""
 	}
-	return cur.SidebarGroupParentID()
+	return cur.FolderParentID()
 }
 
 func buildRawSessionIDMap(allByID map[string]*Session) map[string]string {
@@ -170,62 +174,56 @@ func sessionFamilyIndex(lists ...[]Session) map[string]*Session {
 	return byID
 }
 
-// ResolveSessionFamilySettleIDs returns sessionID followed by all active visible child
-// sessions grouped under it so settling a parent settles its grouped family together.
+// ResolveSessionFamilySettleIDs returns sessionID followed by the open chats of
+// its folder, and what works for them. A helper that is at work or asks the user
+// stays open, and settles by itself once it is done.
 func ResolveSessionFamilySettleIDs(allSessions []Session, overrides map[string]string, sessionID string) []string {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return nil
-	}
-	allByID := make(map[string]*Session, len(allSessions))
-	activePool := make([]*Session, 0, len(allSessions))
-	for i := range allSessions {
-		sess := &allSessions[i]
-		if sess.ArchivedAt != nil {
-			continue
-		}
-		allByID[sess.ID] = sess
-		if sess.IsHiddenChild() || sess.SettledAt != nil {
-			continue
-		}
-		activePool = append(activePool, sess)
-	}
-	return collectFamilyMemberIDs(BuildSessionFamilies(activePool, allByID, overrides, true), sessionID)
+	return familyIDs(allSessions, overrides, sessionID, false, func(s *Session) bool {
+		return s.SettledAt == nil && !s.HasActiveWork() && !needsUser(s)
+	})
 }
 
-// ResolveSessionFamilyArchiveIDs returns sessionID followed by visible child sessions
-// currently grouped with it in the same shelf pool (active or settled).
+// ResolveSessionFamilyArchiveIDs returns sessionID followed by the chats of its
+// folder in the same shelf (active or settled), and all that works for them.
 func ResolveSessionFamilyArchiveIDs(allSessions []Session, overrides map[string]string, sessionID string) []string {
+	return familyIDs(allSessions, overrides, sessionID, true, func(*Session) bool { return true })
+}
+
+// familyIDs is a chat, its folder in its shelf, and those in the rows of these
+// that takes picks. A chat without a row has no folder. Settled chats have one
+// only when settled is set.
+func familyIDs(allSessions []Session, overrides map[string]string, sessionID string, settled bool, takes func(*Session) bool) []string {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return nil
 	}
-	allByID := make(map[string]*Session, len(allSessions))
-	activePool := make([]*Session, 0, len(allSessions))
-	settledPool := make([]*Session, 0, 16)
-	for i := range allSessions {
-		sess := &allSessions[i]
-		if sess.ArchivedAt != nil {
-			continue
+	rows := RowsOf(allSessions)
+	target := rows.byID[sessionID]
+	if target == nil {
+		return []string{sessionID}
+	}
+	ids := []string{sessionID}
+	if rows.Has(target) && (target.SettledAt == nil || settled) {
+		pool := make([]*Session, 0, len(rows.order))
+		for _, id := range rows.order {
+			if s := rows.byID[id]; rows.Has(s) && (s.SettledAt == nil) == (target.SettledAt == nil) {
+				pool = append(pool, s)
+			}
 		}
-		allByID[sess.ID] = sess
-		if sess.IsHiddenChild() {
-			continue
-		}
-		if sess.SettledAt != nil {
-			settledPool = append(settledPool, sess)
-		} else {
-			activePool = append(activePool, sess)
+		ids = collectFamilyMemberIDs(BuildSessionFamilies(pool, rows.byID, overrides, target.SettledAt == nil), sessionID)
+	}
+	for _, id := range slices.Clone(ids) {
+		for _, s := range rows.InRow(id) {
+			if !s.IsSubagent() && takes(s) && !slices.Contains(ids, s.ID) {
+				ids = append(ids, s.ID)
+			}
 		}
 	}
-	if target, ok := allByID[sessionID]; ok && target.SettledAt != nil {
-		return collectFamilyMemberIDs(BuildSessionFamilies(settledPool, allByID, overrides, false), sessionID)
-	}
-	return collectFamilyMemberIDs(BuildSessionFamilies(activePool, allByID, overrides, true), sessionID)
+	return ids
 }
 
-// ResolveSessionFamilyUnreadIDs returns sessionID and any grouped child sessions in
-// its current shelf family that currently have HasUnread set.
+// ResolveSessionFamilyUnreadIDs returns those of sessionID, its folder and what is
+// in their rows that currently have HasUnread set.
 func ResolveSessionFamilyUnreadIDs(allSessions []Session, overrides map[string]string, sessionID string) []string {
 	memberIDs := ResolveSessionFamilyArchiveIDs(allSessions, overrides, sessionID)
 	if len(memberIDs) == 0 {
@@ -257,15 +255,16 @@ func ResolveArchivedSessionFamilyUnarchiveIDs(archivedSessions, activeSessions [
 	archivedPool := make([]*Session, 0, len(archivedSessions))
 	for i := range archivedSessions {
 		sess := &archivedSessions[i]
-		if sess.ID != "" && !sess.IsHiddenChild() {
+		if sess.ID != "" && InUserList(sess) {
 			archivedPool = append(archivedPool, sess)
 		}
 	}
 	return collectFamilyMemberIDs(BuildSessionFamilies(archivedPool, allByID, overrides, false), sessionID)
 }
 
-// ResolveSessionFamilyActiveChildIDs returns all non-archived visible child session IDs
-// whose non-detached ancestor chain reaches parentID (spanning settled/unsettled boundaries).
+// ResolveSessionFamilyActiveChildIDs returns the IDs of all chats that are not in
+// the archive and that are in the folder of parentID, settled or not, or work for
+// it.
 func ResolveSessionFamilyActiveChildIDs(allSessions []Session, overrides map[string]string, parentID string) []string {
 	parentID = strings.TrimSpace(parentID)
 	if parentID == "" {
@@ -284,9 +283,14 @@ func ResolveSessionFamilyActiveChildIDs(allSessions []Session, overrides map[str
 	parentPinned := parentSess.PinnedAt != nil
 	rawToFullID := buildRawSessionIDMap(allByID)
 	var children []string
+	for _, s := range RowsOf(allSessions).InRow(parentID) {
+		if !s.IsSubagent() {
+			children = append(children, s.ID)
+		}
+	}
 	for i := range allSessions {
 		sess := &allSessions[i]
-		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.ID == "" || sess.ID == parentID {
+		if sess.ArchivedAt != nil || !InUserList(sess) || sess.ID == "" || sess.ID == parentID {
 			continue
 		}
 		if !parentPinned && sess.PinnedAt != nil {

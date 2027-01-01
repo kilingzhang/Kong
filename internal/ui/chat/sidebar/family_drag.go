@@ -78,7 +78,7 @@ func effectiveParentRawStep(cur agentproto.Session, overrides map[string]string,
 		if pid := rawSessionID(cur.Lineage.ParentSessionID); pid != "" && pid != rawSessionID(cur.ID) {
 			return pid
 		}
-		return rawSessionID(cur.SidebarGroupParentID())
+		return rawSessionID(cur.FolderParentID())
 	}
 	rawCur := rawSessionID(cur.ID)
 	if ov, hasOv := overrides[rawCur]; hasOv {
@@ -95,7 +95,7 @@ func effectiveParentRawStep(cur agentproto.Session, overrides map[string]string,
 		}
 		return ""
 	}
-	return rawSessionID(cur.SidebarGroupParentID())
+	return rawSessionID(cur.FolderParentID())
 }
 
 // SidebarGroupCreatesCycle reports whether assigning rawChild under rawTarget would create a cycle.
@@ -144,7 +144,7 @@ func ResolveSidebarSessionGroupMutation(
 	if rawChild == "" {
 		return SidebarGroupMutation{}, false
 	}
-	autoParentRaw := rawSessionID(child.SidebarGroupParentID())
+	autoParentRaw := rawSessionID(child.FolderParentID())
 	if strings.TrimSpace(targetParentSessionID) == "" {
 		val := ""
 		if autoParentRaw != "" && autoParentRaw != rawChild {

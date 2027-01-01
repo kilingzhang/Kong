@@ -667,6 +667,7 @@ func (ex *Controller) renderFilePreviewMarkdownBody(c *ui.Context, args filePrev
 	maxColW := ex.host.FilePreviewMarkdownMaxWidth(paneW)
 	rawBody := fp.markdownPreviewText()
 	fp.mdView.mdVirtual.ensure(rawBody)
+	fp.settleMarkdownScroll(c)
 
 	scrollWrap := ui.Box(c.Key("fp-md-wrap-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).Bind(&fp.mdView.mdVirtual.viewportHandle)
 	if b := fp.mdView.mdVirtual.viewportHandle.Bounds(c); b.H > 0 {

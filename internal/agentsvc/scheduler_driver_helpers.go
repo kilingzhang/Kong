@@ -373,7 +373,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 		if opts.ResourceDiagnosticID != "" || errors.Is(startErr, agentproto.ErrResourceTurnStartUnconfirmed) || !s.resourceTurnAllowed(sessionID, "") {
 			return agentproto.Session{}, "", startErr
 		}
-		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, in.isScheduledOverride, startErr)
+		return s.handleSynchronousStartError(ctx, sessionID, effProfile, in.isScheduledOverride, startErr)
 	}
 
 	s.diagTurnStart(sessionID, turnID, in.times, in.translation)
@@ -454,7 +454,6 @@ func (s *Service) buildProviderTurnRequest(
 		Media:                cleanInput.media,
 		Skills:               cleanInput.skills,
 		Mentions:             cleanInput.mentions,
-		AllowedTools:         slices.Clone(plan.AllowedTools),
 		Profile:              effProfile.Clone(),
 		ProfileOverride:      profOverride,
 		IsSchedulerTurn:      opts.IsSchedulerTurn,

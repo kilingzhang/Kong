@@ -207,6 +207,10 @@ func (h *explorerHost) ShowOpenFileTab(blockID, projectRoot string, target kit.F
 	return ws.ShowOpenFileTab(ws.RightPanelOwningSubBlock(blockID), projectRoot, target)
 }
 
+func (h *explorerHost) HeldKeys() ui.Modifiers { return h.a.heldKeys }
+func (h *explorerHost) WebLinkWorksOutside(serverID, rawURL string) bool {
+	return h.a.subsystems.browser.WorksOutside(serverID, rawURL)
+}
 func (h *explorerHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u == nil || u.Host == "" ||

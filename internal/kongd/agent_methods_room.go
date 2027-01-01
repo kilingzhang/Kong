@@ -101,7 +101,11 @@ func (s *Server) dispatchAgentRoomMethod(ctx context.Context, method string, pay
 		for _, p := range in.Files {
 			say.Files = append(say.Files, agentproto.RoomFile{Name: filepath.Base(p), Path: p})
 		}
-		return roomResp(in.RoomID, rooms.PersonSay(ctx, in.RoomID, in.To, say))
+		err := rooms.PersonSay(ctx, in.RoomID, in.To, say)
+		if r, ok := rooms.Room(in.RoomID); ok && err == nil {
+			s.agent.HearUser(ctx, r.Home, in.Text)
+		}
+		return roomResp(in.RoomID, err)
 
 	case "agent.room.task":
 		var in struct {

@@ -283,7 +283,7 @@ func (c *Controller) renderMobileVoicePillCollapsed(ctx *ui.Context, spec floati
 	expandBtn.Children(func() {
 		switch {
 		case isError:
-			ui.Box(ctx).Size(8, 8).Radius(4).Background(p.Danger).Shrink(0)
+			kit.RenderStatusDot(ctx, 8, p.Danger)
 			ui.Text(ctx, tx.AgentRetryAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Danger).SingleLine().Shrink(0)
 		case isBusy:
 			RenderBusySpinner(ctx, 13, p.Accent, spec.disableMotion)
@@ -294,8 +294,7 @@ func (c *Controller) renderMobileVoicePillCollapsed(ctx *ui.Context, spec floati
 				phase := math.Mod(float64(ctx.Now().UnixMilli())/1000.0, 1.4) / 1.4
 				dotAlpha = float32(0.55 + 0.45*0.5*(1+math.Cos(phase*2*math.Pi)))
 			}
-			ui.Box(ctx.Key("mobile-global-voice-dot")).Size(8, 8).Radius(4).
-				Background(p.Danger.Alpha(dotAlpha)).Shrink(0)
+			kit.RenderStatusDot(ctx.Key("mobile-global-voice-dot"), 8, p.Danger.Alpha(dotAlpha))
 			ui.Text(ctx, spec.clockText).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 				FontFeatures("tnum").TextColor(spec.clockCol).SingleLine().Shrink(0)
 		}

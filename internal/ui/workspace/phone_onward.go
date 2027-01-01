@@ -72,7 +72,7 @@ func (w *Controller) renderPhoneOnward(c *ui.Context, nav *phoneWorkspacePageNav
 	}
 	shown := min(1, on.x/max(1, args.WindowW))
 	// The chat goes slower than the finger, as it does when the button opens it.
-	thread.Cache().Translate(-on.x*0.22, 0)
+	thread.Cache().Translate(-on.x*kit.PageBelowShift, 0)
 	ui.Box(c.Key("phone-ws-page-scrim")).Absolute().Fill().ZIndex(3).Background(ui.RGBA(0, 0, 0, 0.16*shown)).IgnoreInput(true)
 	wl := w.EnsureLayout()
 	panel := w.FindOwnedRightPanelBlock(wl.ActiveWindow(), wl.Blocks[on.chat])

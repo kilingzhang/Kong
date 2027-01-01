@@ -125,7 +125,6 @@ func (a *Controller) putFlowOn(blk *kit.UIBlock, pv *PaneView) {
 		a.Host.HiveStart().LeaveHiveStart(at)
 	}
 	pv.Flow.On = true
-	pv.PendingOrchestrationID = ""
 	pv.CompFocus.ComposerHandle.Focus()
 	a.Host.InvalidateAllWindows()
 }
@@ -282,7 +281,7 @@ func (a *Controller) renderComposerFlowToggle(c *ui.Context, fc *composerRenderC
 	}
 	p, tx, blk, pv := fc.P, fc.Tx, fc.Blk, fc.Pv
 	on := fc.flow.on
-	word := on || fc.isDraft
+	word := on || fc.isDraft && !fc.row.wordless
 	text, tip := tx.FlowTitle(), tx.FlowBoxHint()
 	key := "composer-flow-"
 	if on {
@@ -296,9 +295,9 @@ func (a *Controller) renderComposerFlowToggle(c *ui.Context, fc *composerRenderC
 		tile := ui.Row(c.Key("tile")).Height(side).MinWidth(side).Radius(side / 4).Gap(6).AlignItems(ui.Center).Justify(ui.Center)
 		size := kit.FontBody
 		switch {
-		case word && !on && !a.Host.IsDesktopPlatform():
+		case word && !on && !a.composerRoomy(c):
 			// The row of a phone is just wide enough for the word.
-			tile.Padding(0, 2).Gap(4)
+			tile.Padding(0, composerStarterPadX).Gap(composerStarterWordGap)
 			size = kit.FontLabel
 		case word:
 			tile.Padding(0, 10, 0, 8)

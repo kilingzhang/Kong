@@ -33,6 +33,7 @@ func persistedToAgentsvcDraft(d agentchat.PersistedDraft) agentproto.ComposerDra
 		EngineOverride:           d.EngineOverride,
 		ModelOverride:            d.ModelOverride,
 		EffortOverride:           d.EffortOverride,
+		ServiceTierOverride:      d.ServiceTierOverride,
 		SandboxOverride:          d.SandboxOverride,
 		ContextWindowOverride:    d.ContextWindowOverride,
 		AlwaysThinkingOverride:   prefs.CloneBoolPtr(d.AlwaysThinkingOverride),

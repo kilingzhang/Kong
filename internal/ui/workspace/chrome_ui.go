@@ -47,12 +47,12 @@ func (w *Controller) renderWorkspacePhoneNavTransition(
 	var overIgnore bool
 	if nav.dir > 0 {
 		underBlk, overBlk = leavingBlk, blk
-		underX, overX = -0.22*paneW*navT, (1-navT)*paneW
+		underX, overX = -kit.PageBelowShift*paneW*navT, (1-navT)*paneW
 		scrimAlpha = 0.16 * navT
 		shadowAlpha = 0.22 * (1 - 0.35*navT)
 	} else {
 		underBlk, overBlk = blk, leavingBlk
-		underX, overX = -0.22*paneW*(1-navT), navT*paneW
+		underX, overX = -kit.PageBelowShift*paneW*(1-navT), navT*paneW
 		scrimAlpha = 0.16 * (1 - navT)
 		shadowAlpha = 0.22 * (1 - navT)
 		overIgnore = true
@@ -88,6 +88,12 @@ func (w *Controller) renderWorkspaceTiledSinglePane(
 	nav := ui.Local(canvasEl, "phone-nav-stack-"+win.ID, func() phoneNavStackState {
 		return phoneNavStackState{}
 	})
+	layout := spec.layer.Layout
+	if win.ZoomedBlockID != "" && singleVisibleID == win.ZoomedBlockID && !w.NavA.PhoneWorkspace {
+		if leaf := leafOf(layout, singleVisibleID); leaf != nil {
+			layout, singleVisibleID = leaf, ""
+		}
+	}
 	if singleVisibleID == "" {
 		if w.NavA.PhoneWorkspace && len(tiledIDs) == 1 {
 			nav.lastVisibleID = tiledIDs[0]
@@ -97,7 +103,8 @@ func (w *Controller) renderWorkspaceTiledSinglePane(
 		nav.animating = false
 		nav.leavingID = ""
 		w.NavB.CompactPanePopOffset = ui.Point{}
-		w.renderSplitNode(c, spec, spec.layer.Layout)
+		spec.glide = w.paneGlide(c, canvasEl, layout, wl.Blocks)
+		w.renderSplitNode(c, spec, layout)
 		return
 	}
 
@@ -177,7 +184,7 @@ func (w *Controller) renderWorkspaceTiledSinglePane(
 		paneHost.Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.22*(1-frac)))
 		if primaryBlk := wl.Blocks[primaryID]; primaryBlk != nil {
 			ui.Box(c.Key("compact-pane-underlay-"+primaryID)).Absolute().Top(0).Left(0).Bottom(0).Width(paneW).
-				ZIndex(0).Cache().Translate(-0.22*max(float32(0), paneW-dragX), 0).IgnoreInput(true).Children(func() {
+				ZIndex(0).Cache().Translate(-kit.PageBelowShift*max(float32(0), paneW-dragX), 0).IgnoreInput(true).Children(func() {
 				w.RenderLeafBlock(c, singleSpec, primaryBlk)
 			})
 			ui.Box(c).Absolute().Fill().ZIndex(1).Background(ui.RGBA(0, 0, 0, 0.16*(1-frac))).IgnoreInput(true)
@@ -430,6 +437,26 @@ func (w *Controller) renderSplitNode(c *ui.Context, spec leafPaneRenderSpec, nod
 		return
 	}
 	wl := spec.wl
+	if g := spec.glide; g.leavesAt(node) {
+		// The panes around it have closed, and are on their way out.
+		var around func(i int, width float32)
+		around = func(i int, width float32) {
+			inner := spec
+			inner.availW = width
+			if i == len(g.splits) {
+				inner.glide = g.beside()
+				w.renderSplitNode(c, inner, node)
+				return
+			}
+			split := g.splits[i].SplitNode
+			next := func(width float32) {
+				ui.Box(c).Fill().Children(func() { around(i+1, width) })
+			}
+			w.renderWorkspaceSplit(c, inner, &split, next, next, split.Percent)
+		}
+		around(0, spec.availW)
+		return
+	}
 	isTopLeft, isTopRight, isTopRow := spec.isTopLeft, spec.isTopRight, spec.isTopRow
 	if node.BlockID != "" {
 		if blk := wl.Blocks[node.BlockID]; blk != nil {
@@ -637,9 +664,6 @@ func (w *Controller) BlockTitle(tx locales.Messages, blk *kit.UIBlock) string {
 	if blk != nil && blk.Kind == kit.BlockKindTerminal {
 		return w.host.TerminalBlockTitle(tx, blk)
 	}
-	if blk != nil && blk.Kind == kit.BlockKindOrchestrator {
-		return tx.SchedOrcPaneTitle()
-	}
 	if blk != nil && blk.Kind == kit.BlockKindWireInspector {
 		return tx.WireInspectorPaneTitle()
 	}
@@ -673,9 +697,6 @@ func (w *Controller) BlockIcon(blk *kit.UIBlock) kit.IconRef {
 	if blk != nil && blk.Kind == kit.BlockKindTerminal {
 		return kit.TerminalIcon
 	}
-	if blk != nil && blk.Kind == kit.BlockKindOrchestrator {
-		return kit.AgentPlanRunIcon
-	}
 	if blk != nil && blk.Kind == kit.BlockKindWireInspector {
 		return kit.WireInspectorIcon
 	}
@@ -699,15 +720,17 @@ func (w *Controller) BlockIcon(blk *kit.UIBlock) kit.IconRef {
 	return kit.WorkspaceIcon
 }
 
-// paneSurfaceStyle returns the surface of a tiled pane. the reference app keeps the active
-// pane lifted above the window base and steps an inactive split pane below it.
+// PaneSurface returns the surface of a tiled pane, which is as far as dim on its way
+// from that of the pane in use, lifted above the window's base, to a step below it.
 // In the Glass style both washes remain translucent with tightly matched
 // transmission, so desktop and split-view backdrops scale together cleanly.
-func (w *Controller) PaneSurfaceStyle(t *ui.Theme, p kit.Palette, isSingleInLayer, activePane bool) (bg ui.Color, fadeContent bool) {
-	fadeContent = !isSingleInLayer && !activePane
+func (w *Controller) PaneSurface(t *ui.Theme, p kit.Palette, dim float32) ui.Color {
 	_, active, inactive, _ := w.host.MainSurfaces(t, p)
-	if fadeContent {
-		return inactive, true
+	switch dim {
+	case 0:
+		return active
+	case 1:
+		return inactive
 	}
-	return active, false
+	return active.Mix(inactive, dim)
 }

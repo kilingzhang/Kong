@@ -33,7 +33,7 @@ func (a *Controller) armChatPanePinTop(blockID, sessionID, itemKey string) {
 	if sess, ok := a.AgentFindSession(sessionID); ok && sess.IsBotChat() {
 		// A messenger keeps the newest at the bottom.
 		pv.Creating.PinnedBottom = true
-		pv.Scroll.Y = math.MaxFloat32
+		pv.carryToNewest(sessionID)
 		return
 	}
 	pv.ScrollAnchor.PinnedTopSessionID = sessionID
@@ -44,7 +44,7 @@ func (a *Controller) armChatPanePinTop(blockID, sessionID, itemKey string) {
 	pv.ScrollAnchor.PinnedTopMsgHandle = ui.Handle{}
 	pv.ScrollAnchor.HoldScrollFrames = 0
 	pv.Creating.PinnedBottom = false
-	pv.Scroll.Y = math.MaxFloat32
+	pv.carryToNewest(sessionID)
 }
 
 func (a *Controller) armSessionPinTop(sessionID, itemKey string) {
@@ -174,7 +174,7 @@ func holdNewestMessage(pv *PaneView, sessionID, workingTurnID string, turn []Age
 	pv.ScrollAnchor.PinnedTopSessionID = sessionID
 	pv.ScrollAnchor.PinnedTopStageKey = newest
 	if follow {
-		followNewestTurn(pv)
+		goOnToNewestTurn(pv, sessionID)
 	}
 }
 
@@ -188,10 +188,10 @@ func isPinnableMessage(it *AgentRenderItem) bool {
 // still following the pin follows the bottom from then on; one the user
 // scrolled away from stays where it is.
 func releaseOldPinTop(pv *PaneView) {
-	follow := pv.ScrollAnchor.PinnedTopFollow
+	follow, sessionID := pv.ScrollAnchor.PinnedTopFollow, pv.ScrollAnchor.PinnedTopSessionID
 	clearChatPanePinTop(pv)
 	if follow {
-		followNewestTurn(pv)
+		goOnToNewestTurn(pv, sessionID)
 	}
 }
 
@@ -205,7 +205,15 @@ func openAtNewestTurn(pv *PaneView) {
 func followNewestTurn(pv *PaneView) {
 	pv.Creating.PinnedBottom = true
 	pv.ScrollAnchor.HoldScrollFrames = 0
+	pv.ScrollAnchor.carry = timelineCarry{}
 	pv.Scroll.Y = math.MaxFloat32
+}
+
+// goOnToNewestTurn takes a chat that is on screen to a turn that began in it.
+func goOnToNewestTurn(pv *PaneView, sessionID string) {
+	pv.Creating.PinnedBottom = true
+	pv.ScrollAnchor.HoldScrollFrames = 0
+	pv.carryToNewest(sessionID)
 }
 
 type latestTurnPinStageOpts struct {
@@ -310,7 +318,8 @@ func (a *Controller) applyChatPanePinTopAnchor(c *ui.Context, pv *PaneView, rc *
 		pv.ScrollAnchor.PinnedTopFollow = true
 		pv.Creating.PinnedBottom = false
 	}
-	if math.Abs(float64(pv.Scroll.Y-targetY)) > 0.5 {
+	targetY = pv.carried(c, targetY, r.H, a.Host.AgentMotionDisabled(c))
+	if math.Abs(float64(pv.Scroll.Y-targetY)) > 0.01 {
 		pv.Scroll.Y = targetY
 		pv.ScrollAnchor.LastMaxY = pv.Scroll.MaxY
 		c.Invalidate()

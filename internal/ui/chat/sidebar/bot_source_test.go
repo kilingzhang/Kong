@@ -62,7 +62,7 @@ func TestSidebarMovedBotWorkShowsBadgeAndMoveBackMenu(t *testing.T) {
 		t.Fatalf("expected Bot source badge text in sidebar row, texts=%v", tt.Texts())
 	}
 
-	// Context menu for moved bot session offers Move back to Bot; normal session does not.
+	// The menu of moved work of a Bot offers to take it out of the list; that of a normal session does not.
 	var botMenu, normalMenu func() []kit.ActionSheetItem
 	for k, fn := range h.menuBuilders {
 		switch {
@@ -76,19 +76,19 @@ func TestSidebarMovedBotWorkShowsBadgeAndMoveBackMenu(t *testing.T) {
 		t.Fatalf("missing session context menus, keys=%d", len(h.menuBuilders))
 	}
 	for _, it := range normalMenu() {
-		if it.Label == tx.BotsWorkMoveToBot() {
-			t.Fatal("normal session must not show Move back to Bot")
+		if it.Label == tx.HelperTakeOutOfList() {
+			t.Fatal("a session of the user cannot leave the list")
 		}
 	}
 	foundBack := false
 	for _, it := range botMenu() {
-		if it.Label == tx.BotsWorkMoveToBot() {
+		if it.Label == tx.HelperTakeOutOfList() {
 			it.Run()
 			foundBack = true
 		}
 	}
 	if !foundBack {
-		t.Fatal("moved bot session menu missing Move back to Bot")
+		t.Fatal("the menu of moved Bot work cannot take it out of the list")
 	}
 	if len(h.showInSess) != 1 || h.showInSess[0].id != "sess-bot-work" || h.showInSess[0].show {
 		t.Fatalf("showInSess = %+v, want [{sess-bot-work false}]", h.showInSess)

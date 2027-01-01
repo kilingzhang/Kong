@@ -843,7 +843,7 @@ func (d *pen) stepRows(c *ui.Context, b *board, steps []agentproto.FlowStep) {
 					case s.Ended:
 						doneIcon.DrawView(c, 10, d.p.Success, sfsymbols.Bold, true)
 					default:
-						ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Background(d.st.Running)
+						kit.RenderStatusDot(c.Key("dot"), 6, d.st.Running)
 					}
 				})
 				tone := d.p.Text
@@ -857,9 +857,7 @@ func (d *pen) stepRows(c *ui.Context, b *board, steps []agentproto.FlowStep) {
 				case s.Session != nil:
 					ref := *s.Session
 					d.iconButton(c, "open", chatIcon, 20, 11, d.tx.FlowOpenSession(), d.tones.Secondary).OnClick(func() {
-						if !d.ctl.host.OpenChat(b.entry.ServerID, ref) {
-							d.ctl.host.QueueToast("info", d.tx.FlowSessionGone(), "")
-						}
+						d.ctl.host.OpenChat(b.entry.ServerID, ref)
 					})
 				}
 			})

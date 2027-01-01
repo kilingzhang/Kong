@@ -396,7 +396,7 @@ func (ctrl *Controller) RenderSelectionPopupWith(c *ui.Context, host ui.Element,
 
 	if ctrl.host.UseAdaptiveSheetViewport() {
 		dialogOpen := true
-		ui.DialogBase(c.Key("sel-tr-dialog-"+opts.KeyID), &dialogOpen, func(backdrop, panel ui.Element) {
+		kit.DialogBase(c.Key("sel-tr-dialog-"+opts.KeyID), &dialogOpen, func(backdrop, panel ui.Element) {
 			backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 			sheet, _ := ctrl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 420)
 			card := panel.Column().Role(ui.RolePopup).Label(opts.Tx.ExtTransName()).

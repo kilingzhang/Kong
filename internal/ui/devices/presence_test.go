@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -118,6 +119,40 @@ func TestOfflineStripOfTheComputerWithTheFiles(t *testing.T) {
 	tt.Frame()
 	if got, ok := tt.Find(text); !ok || got.H < 1.5*oneLine.H {
 		t.Fatalf("the text is %v high on a phone and %v on a desktop, want more lines", got.H, oneLine.H)
+	}
+}
+
+// The strip wakes a computer that can be woken, in place of its page.
+func TestOfflineStripWakesTheComputer(t *testing.T) {
+	h := newFakeHost()
+	h.desktop = false
+	h.remoteConns = map[string]RemoteConnInfo{"pc": {}}
+	h.wakeable = map[string]bool{"pc": true}
+	d := New(h)
+	tx := locales.In("en")
+	tt := ui.NewTester(func(c *ui.Context) {
+		d.RenderChatHostOfflineStrip(c, OfflineStripOpts{Palette: kit.Colors(false), Tx: tx, BlockID: "b1", ServerID: "pc", SidePad: 14, ColMaxW: 362})
+	}, 390, 160)
+	tt.Frame()
+	if err := tt.Click(tx.DevicesWake()); err != nil || !slices.Equal(h.woken, []string{"pc"}) {
+		t.Fatalf("Wake woke %v (%v), want pc", h.woken, err)
+	}
+
+	// Each knock on its door looks like a connection that begins. The strip
+	// stays meanwhile.
+	h.wakeState = gateway.WakeTrying
+	for _, connecting := range []bool{false, true} {
+		h.remoteConns["pc"] = RemoteConnInfo{Connecting: connecting}
+		tt.Frame()
+		if want := tx.ChatHostWakingBannerFmt(h.ServerLabel("pc")); !tt.HasText(want) || tt.HasText(tx.DevicesWake()) {
+			t.Fatalf("connecting %v: strip = %v, want %q and no Wake", connecting, tt.Texts(), want)
+		}
+	}
+
+	h.remoteConns["pc"], h.wakeState = RemoteConnInfo{}, gateway.WakeFailed
+	tt.Frame()
+	if want := tx.ChatHostWakeFailedBannerFmt(h.ServerLabel("pc")); !tt.HasText(want) || !tt.HasText(tx.DevicesWake()) {
+		t.Fatalf("strip = %v, want %q and Wake", tt.Texts(), want)
 	}
 }
 

@@ -104,6 +104,7 @@ type BotSenses struct {
 	PaceOff    bool `json:"pace_off,omitempty"`    // how steadily they type and click
 	OutsideOff bool `json:"outside_off,omitempty"` // the app in front outside Kong
 	ActsOff    bool `json:"acts_off,omitempty"`    // what they read, wrote, answered, and put away
+	WordsOff   bool `json:"words_off,omitempty"`   // what they write, to learn what they care about
 }
 
 // BotAttentionView is the agent.bots.attention.get answer: what the bots know

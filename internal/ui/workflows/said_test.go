@@ -113,6 +113,70 @@ func TestANodeChangesAsItIsSaid(t *testing.T) {
 	s.hasNot("Build writes the tests first.")
 }
 
+// A sentence is formatted while it is written, at a node and under a question,
+// and goes as it was typed.
+func TestASentenceIsFormattedAsItIsWritten(t *testing.T) {
+	const words = "Write the **tests** first, then `go vet`:\n- one for each case\n- [ ] ask Sam"
+	list := func(s *screen, name string, mods ui.Modifiers) {
+		t.Helper()
+		s.write(name, "- one")
+		s.Key(mods, ui.KeyEnter)
+		s.settle()
+		if got := s.field(name); got != "- one\n- " {
+			t.Fatalf("the list goes on as %q", got)
+		}
+		s.Key(0, ui.KeyBackspace)
+		s.settle()
+		if got := s.field(name); got != "- one\n" {
+			t.Fatalf("Backspace leaves %q", got)
+		}
+		s.write(name, words)
+		tick, ok := s.AccessByRole(ui.RoleCheckBox, "ask Sam")
+		if !ok {
+			t.Fatal("no box to tick")
+		}
+		s.ClickAt(tick.Bounds.X+tick.Bounds.W/2, tick.Bounds.Y+tick.Bounds.H/2)
+		s.settle()
+		if got := s.field(name); got != strings.Replace(words, "[ ]", "[x]", 1) {
+			t.Fatalf("a tick leaves %q", got)
+		}
+		s.write(name, words)
+	}
+
+	a := newModelApp()
+	a.answers(t, "Which command runs your tests?")
+	s := showOwn(t, a, flow.BuiltInDevelopment, 1280, 900)
+	s.pressNode("build")
+	list(s, tx.FlowSayNode(), ui.Shift)
+	s.shot("said-formatted")
+	s.Key(0, ui.KeyEnter)
+	s.settle()
+	if in := s.drew(); in.Words != words {
+		t.Fatalf("it went as %q", in.Words)
+	}
+
+	a = newFakeApp()
+	a.development("run-1", wanted, play().asking("accept", "merge"))
+	s = showPage(t, a, 1280, 800)
+	s.press(tx.FlowSayResult())
+	list(s, tx.FlowSayResult(), ui.Shift)
+	s.shot("said-formatted-question")
+	s.Key(0, ui.KeyEnter)
+	s.settle()
+	if got := s.sent(); !strings.Contains(got, `"text":"Write the **tests** first, then `+"`go vet`"+`:\n- one for each case\n- [ ] ask Sam"`) {
+		t.Fatalf("the answer went as %s", got)
+	}
+
+	// A finger's Return goes on with the list.
+	a = newFakeApp()
+	a.development("run-1", wanted, play().asking("accept", "merge"))
+	s = showPhone(t, a)
+	s.press(wanted)
+	s.press(tx.FlowRunAsksAt(tx.FlowWordYouAccept()))
+	list(s, tx.FlowSayResult(), 0)
+	s.shot("said-formatted-phone")
+}
+
 // What the model has to know first it asks, where the sentence was written, and
 // the answer goes to it with its question. A sentence that nothing came of
 // stands in the field again.

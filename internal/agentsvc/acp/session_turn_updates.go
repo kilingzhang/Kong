@@ -3,6 +3,7 @@
 package acp
 
 import (
+	"encoding/json"
 	"kong/internal/agentproto"
 	"strings"
 	"time"
@@ -108,6 +109,7 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 		Kind:          meta.ItemKind,
 		ToolName:      meta.ToolName,
 		Command:       meta.Command,
+		Query:         meta.Query,
 		Cwd:           meta.Cwd,
 		Output:        output,
 		ExitCode:      exitCode,
@@ -315,6 +317,9 @@ func applyACPToolUpdateMetadata(meta *inFlightACPTool, tc protocol.ToolCallUpdat
 	}
 	if title := strings.TrimSpace(tc.Title); title != "" {
 		meta.ToolName = title
+	}
+	if _, own := agentsvc.BuiltInControlToolBaseName(meta.ToolName); own && len(tc.RawInput) > 0 && json.Valid(tc.RawInput) {
+		meta.Query = string(tc.RawInput)
 	}
 	if deltaCmd != "" {
 		meta.Command = deltaCmd

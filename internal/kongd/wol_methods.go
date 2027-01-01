@@ -132,7 +132,7 @@ func (s *Server) meshWOLWake(ctx context.Context, p kongproto.Principal, payload
 	sendFn, localFn := wm.senders()
 	localTargets := localFn()
 
-	matched := matchingSameSubnetWOLTargets(localTargets, targets)
+	matched := kongproto.SharedWakeTargets(localTargets, targets)
 	if len(matched) > 0 {
 		res, apiErr := broadcastWOLTargets(ctx, sendFn, targetID, targetLabel, matched)
 		if apiErr != nil {
@@ -287,47 +287,6 @@ func mergeWOLTargets(primary, secondary []kongproto.WOLTarget) []kongproto.WOLTa
 	return out
 }
 
-func directedBroadcastSet(targets []kongproto.WOLTarget) map[string]struct{} {
-	set := make(map[string]struct{})
-	for _, t := range targets {
-		bcast := normalizeDirectedBroadcastIPv4(t.Broadcast)
-		if bcast != "" {
-			set[bcast] = struct{}{}
-		}
-	}
-	return set
-}
-
-func normalizeDirectedBroadcastIPv4(raw string) string {
-	ip := net.ParseIP(strings.TrimSpace(raw)).To4()
-	if ip == nil || ip.Equal(net.IPv4bcast) || ip.IsUnspecified() || ip.IsLoopback() {
-		return ""
-	}
-	return ip.String()
-}
-
-func matchingSameSubnetWOLTargets(localTargets, targetTargets []kongproto.WOLTarget) []kongproto.WOLTarget {
-	localBcasts := directedBroadcastSet(localTargets)
-	if len(localBcasts) == 0 {
-		return nil
-	}
-	var matched []kongproto.WOLTarget
-	for _, t := range targetTargets {
-		bcast := normalizeDirectedBroadcastIPv4(t.Broadcast)
-		if bcast == "" {
-			continue
-		}
-		if _, ok := localBcasts[bcast]; ok {
-			matched = append(matched, kongproto.WOLTarget{
-				MAC:       strings.ToLower(strings.TrimSpace(t.MAC)),
-				Broadcast: bcast,
-				Interface: strings.TrimSpace(t.Interface),
-			})
-		}
-	}
-	return matched
-}
-
 func broadcastWOLTargets(
 	ctx context.Context,
 	sendFn wolSendPacketFunc,
@@ -414,8 +373,7 @@ func (s *Server) relayWOLWakeViaPeerHub(
 	if s.transports.peerHub == nil {
 		return meshWOLWakeResult{}, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, fmt.Sprintf("no online mesh peer shares an IPv4 subnet with %q", targetLabel))
 	}
-	targetBcasts := directedBroadcastSet(targets)
-	if len(targetBcasts) == 0 {
+	if len(kongproto.SharedWakeTargets(targets, targets)) == 0 {
 		return meshWOLWakeResult{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteHostUnsupported, fmt.Sprintf("mesh node %q has no subnet broadcast wake targets", targetLabel))
 	}
 
@@ -448,7 +406,7 @@ func (s *Server) relayWOLWakeViaPeerHub(
 		if isSameWOLTargetNode(resolved, recID, hostID) {
 			continue
 		}
-		if len(matchingSameSubnetWOLTargets(peerTargets, targets)) == 0 {
+		if len(kongproto.SharedWakeTargets(peerTargets, targets)) == 0 {
 			continue
 		}
 		helpers = append(helpers, helperPeer{

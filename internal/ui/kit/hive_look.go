@@ -19,12 +19,12 @@ var hiveColors = []string{"green", "violet", "amber", "slate", "pink", "red", "o
 // order they came: the same ones on every device, and no two alike in a hive
 // of up to ten. A character goes with its name, so it stays the same when
 // somebody else is taken out before the hive starts.
-func HiveLooks(roomID string, names []string) []agentproto.BotAvatar {
+func HiveLooks(seed string, names []string) []agentproto.BotAvatar {
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(roomID))
+	_, _ = h.Write([]byte(seed))
 	shapes := agentproto.BotAvatarShapes
 	first := int(h.Sum32() % uint32(len(shapes)))
-	given := agentproto.RoomMemberNames(roomID)
+	given := agentproto.RoomMemberNames(seed)
 	taken := make(map[int]bool, len(names))
 	out := make([]agentproto.BotAvatar, 0, len(names))
 	for _, name := range names {

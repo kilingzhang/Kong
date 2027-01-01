@@ -34,7 +34,7 @@ func (d *Controller) RenderConnectionsMonitorDialog(c *ui.Context, p kit.Palette
 	_, cardColor, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	dismiss := func() { d.CloseConnectionsMonitor() }
-	ui.DialogBase(c.Key("connections-monitor-dialog"), &d.ConnMonitor.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("connections-monitor-dialog"), &d.ConnMonitor.Open, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)
@@ -182,7 +182,7 @@ func (d *Controller) renderConnMonitorBody(c *ui.Context, p kit.Palette, tx loca
 
 func (d *Controller) renderConnMonitorEmptyState(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color) {
 	ui.Column(c).FillWidth().Padding(24, 18).Radius(10).Background(cardColor).Border(1, p.Border).AlignItems(ui.Center).Gap(8).Children(func() {
-		kit.NetworkLinksIcon.View(c, 22, p.Muted)
+		kit.RenderEmptyMark(c, p)
 		ui.Text(c, tx.ConnMonitorEmptyTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		ui.Text(c, tx.ConnMonitorEmptyDetail()).FontSize(kit.FontLabel).TextColor(p.Muted)
 	})
@@ -207,7 +207,7 @@ func (d *Controller) renderConnIngressCard(c *ui.Context, p kit.Palette, tx loca
 			if _, isRelay := connLinkBadge(tx, ing); isRelay {
 				dotColor = p.Warning
 			}
-			ui.Box(c).Size(7, 7).Radius(4).Background(dotColor).Shrink(0)
+			kit.RenderStatusDot(c, 7, dotColor)
 			ui.Text(c, tx.ConnMonitorIngressTitle()+": "+label).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if ing.RTTMs > 0 {
 				renderConnMetaPill(c, p, fmt.Sprintf("%d ms", ing.RTTMs), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)
@@ -249,7 +249,7 @@ func (d *Controller) renderConnPeerCard(c *ui.Context, p kit.Palette, tx locales
 	ui.Column(c.Key("conn-peer-card-"+peer.ID)).FillWidth().Padding(11, 13).Radius(10).
 		Background(cardColor).Border(1, borderColor).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(4).Background(dotColor).Shrink(0)
+			kit.RenderStatusDot(c, 7, dotColor)
 			name := d.connMonitorPeerDisplayName(peer)
 			ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if link.Connected && link.RTTMs > 0 {
@@ -333,7 +333,7 @@ func (d *Controller) renderConnOrphanMediaCard(c *ui.Context, p kit.Palette, tx 
 	ui.Column(c.Key("conn-media-card-"+ml.Key)).FillWidth().Padding(11, 13).Radius(10).
 		Background(cardColor).Border(1, p.Border).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(4).Background(dotColor).Shrink(0)
+			kit.RenderStatusDot(c, 7, dotColor)
 			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if ml.RTTMs > 0 {
 				renderConnMetaPill(c, p, fmt.Sprintf("%d ms", ml.RTTMs), p.Text.Alpha(.06), p.Text.Alpha(.09), p.Muted)

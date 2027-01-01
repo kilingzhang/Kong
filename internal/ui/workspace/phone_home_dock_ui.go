@@ -73,19 +73,6 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 		kit.RenderPhoneLiquidBackdrop(c, "phone-home-liquid-backdrop", t.Dark, p, w.host.Material() == 0)
 		kit.ResetPhoneModalUnderlayProgress(c)
 		body := ui.Column(c.Key("phone-home-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).ZIndex(1)
-		if !kit.MotionDisabled(w.host.Motion(), c) && !c.Instant() {
-			prevTab := ui.Local(c.Root(), "phone-home-prev-tab", func() kit.PhoneRootTab {
-				return w.PhoneShell.Tab
-			})
-			if *prevTab != w.PhoneShell.Tab {
-				*prevTab = w.PhoneShell.Tab
-				body.Jump("phone-tab-fade", 0)
-			}
-			tp := body.AnimateTo("phone-tab-fade", 1, kit.MotionMicroAnim(kit.MotionContextMode(c)))
-			if tp < 0.995 {
-				body.Opacity(0.25+0.75*tp).Translate(0, (1-tp)*5)
-			}
-		}
 		body.Children(func() {
 			switch w.PhoneShell.Tab {
 			case kit.PhoneTabUsage:

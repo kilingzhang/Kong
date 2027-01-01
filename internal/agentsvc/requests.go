@@ -217,14 +217,14 @@ func (s *Service) enrichIndexSessions(sessions []agentproto.Session) {
 	}
 	counts, topPending := s.pendingCountsBySession()
 	bgStates := s.backgroundTaskStatesBySession()
-	flows, doing := s.flowsWaiting(), s.nodesDoing()
+	flows, doing := s.flowsUnderWay(sessions), s.nodesDoing()
 	runningSubagents := s.store.runningSubagentCountsByParent()
 	for i := range sessions {
 		sess := &sessions[i]
 		count := counts[sess.ID]
 		sess.PendingCount = count.total
 		sess.PendingApprovalCount = count.approvals
-		sess.FlowsWaiting = flows[sess.ID]
+		sess.FlowsWaiting, sess.FlowSteps = flows[sess.ID].waiting, flows[sess.ID].steps
 		sess.Doing = doing[sess.ID]
 		sess.TopPending = agentproto.ClonePendingRequestSummary(topPending[sess.ID])
 		s.applySessionBackgroundState(sess, bgStates[sess.ID])
@@ -289,11 +289,12 @@ func (s *Service) waitPendingRequest(
 	if s.isBotSession(ctx, req.SessionID) {
 		return s.answerForBot(ctx, req, defaultResp, resolve)
 	}
-	if autoResp, autoOK := s.tryAutoApproveByProjectRule(req, resolve); autoOK {
-		return autoResp, nil
+	if !req.OnlyUser {
+		if autoResp, autoOK := s.tryAutoApproveByProjectRule(req, resolve); autoOK {
+			return autoResp, nil
+		}
+		defer s.tellLead(&req)()
 	}
-
-	defer s.tellLead(&req)()
 	entry := &pendingRequestEntry{
 		req:      clonePendingRequest(req),
 		replyCh:  make(chan requestReply, 1),
@@ -399,6 +400,10 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	if !ok || (sessID != "" && entry.req.SessionID != sessID) {
 		s.reqs.reqMu.Unlock()
 		return agentproto.ErrRequestNotFound
+	}
+	if entry.req.OnlyUser && isAgentCall(ctx) {
+		s.reqs.reqMu.Unlock()
+		return errOnlyUserAnswers
 	}
 	if entry.byMessage {
 		delete(s.reqs.pendingReqs, reqID)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"os"
@@ -128,7 +129,7 @@ func TestSessionCapabilitiesLifecycleAndGuards(t *testing.T) {
 	if err := json.Unmarshal(raw, &propRes); err != nil || propRes.ProposalID == "" {
 		t.Fatalf("unexpected proposal 2 result: %s", string(raw))
 	}
-	startedMeta, createdSess, err := svc.StartSessionProposal(context.Background(), propRes.ProposalID)
+	startedMeta, createdSess, err := svc.StartSessionProposal(context.Background(), propRes.ProposalID, nil)
 	if err != nil || startedMeta.Status != agentproto.SessionProposalStarted || createdSess.ID == "" || startedMeta.CreatedSessionID != createdSess.ID {
 		t.Fatalf("StartSessionProposal failed: meta=%+v sess=%+v err=%v", startedMeta, createdSess, err)
 	}
@@ -360,49 +361,50 @@ func TestSessionCapabilitiesAlignedFeatures(t *testing.T) {
 		t.Fatalf("linked_to should include root+fork+spawned and exclude unrelated session: %s", string(raw))
 	}
 
-	rawChildren, err := svc.HandleSessionListMCP(context.Background(), rootSess.ID, json.RawMessage(`{"lineage":"children","limit":50}`))
-	if err != nil {
-		t.Fatalf("session_list lineage=children: %v", err)
+	// The chat that works for this one is an agent's, and the fork the user's.
+	list := func(args string) map[string]sessionListEntry {
+		t.Helper()
+		raw, err := svc.HandleSessionListMCP(context.Background(), rootSess.ID, json.RawMessage(args))
+		if err != nil {
+			t.Fatalf("session_list %s: %v", args, err)
+		}
+		var out struct {
+			Sessions []sessionListEntry `json:"sessions"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("session_list %s: %v", args, err)
+		}
+		byID := make(map[string]sessionListEntry, len(out.Sessions))
+		for _, entry := range out.Sessions {
+			byID[entry.SessionID] = entry
+		}
+		return byID
 	}
-	var childrenList struct {
-		Sessions []sessionListEntry `json:"sessions"`
+	has := func(got map[string]sessionListEntry, want ...string) bool {
+		return !slices.ContainsFunc(want, func(id string) bool { return got[id].SessionID == "" })
 	}
-	if err := json.Unmarshal(rawChildren, &childrenList); err != nil {
-		t.Fatalf("unmarshal lineage=children: %v", err)
+	mine := list(`{"opened_by":"user","limit":50}`)
+	if !has(mine, rootSess.ID, forked.ID, unrelated.ID) || has(mine, gpuStarted.SessionID) || mine[forked.ID].ForkedFromID != rootSess.ID || mine[forked.ID].Owner != nil || !mine[forked.ID].InUserList {
+		t.Fatalf("the user's own chats: %+v", mine)
 	}
-	byChildID := make(map[string]sessionListEntry, len(childrenList.Sessions))
-	for _, entry := range childrenList.Sessions {
-		byChildID[entry.SessionID] = entry
+	for _, args := range []string{`{"opened_by":"agents","limit":50}`, `{"owner":"self","limit":50}`} {
+		theirs := list(args)
+		if gpu := theirs[gpuStarted.SessionID]; len(theirs) != 1 || gpu.Owner == nil || *gpu.Owner != (sessionOwnerEntry{Kind: agentproto.OwnerSession, ID: rootSess.ID}) || gpu.InUserList {
+			t.Fatalf("session_list %s: %+v", args, theirs)
+		}
 	}
-	if gotFork, ok := byChildID[forked.ID]; !ok || gotFork.ForkedFromID != rootSess.ID {
-		t.Fatalf("expected forked child %q with forked_from_id=%q in lineage=children, got %+v", forked.ID, rootSess.ID, byChildID)
+	// An agent can give it a row of its own, and take it back.
+	for _, show := range []bool{true, false} {
+		raw, err := svc.HandleSessionUpdateMCP(context.Background(), rootSess.ID, json.RawMessage(fmt.Sprintf(`{"session_id":%q,"in_user_list":%t}`, gpuStarted.SessionID, show)))
+		if err != nil || !strings.Contains(string(raw), fmt.Sprintf(`"in_user_list":%t`, show)) {
+			t.Fatalf("session_update in_user_list=%t: %s, %v", show, raw, err)
+		}
+		if got := list(`{"opened_by":"user","limit":50}`)[gpuStarted.SessionID]; (got.SessionID != "") != show || show && got.Owner == nil {
+			t.Fatalf("after in_user_list=%t: %+v", show, got)
+		}
 	}
-	if gotGPU, ok := byChildID[gpuStarted.SessionID]; !ok || gotGPU.SpawnedBySessionID != rootSess.ID {
-		t.Fatalf("expected spawned child %q with spawned_by_session_id=%q in lineage=children, got %+v", gpuStarted.SessionID, rootSess.ID, byChildID)
-	}
-	if _, ok := byChildID[rootSess.ID]; ok {
-		t.Fatalf("did not expect root session %q in lineage=children", rootSess.ID)
-	}
-	if _, ok := byChildID[unrelated.ID]; ok {
-		t.Fatalf("did not expect unrelated root %q in lineage=children", unrelated.ID)
-	}
-
-	rawRoots, err := svc.HandleSessionListMCP(context.Background(), rootSess.ID, json.RawMessage(`{"lineage":"root","limit":50}`))
-	if err != nil {
-		t.Fatalf("session_list lineage=root: %v", err)
-	}
-	var rootsList struct {
-		Sessions []sessionListEntry `json:"sessions"`
-	}
-	if err := json.Unmarshal(rawRoots, &rootsList); err != nil {
-		t.Fatalf("unmarshal lineage=root: %v", err)
-	}
-	rootIDs := make(map[string]bool, len(rootsList.Sessions))
-	for _, entry := range rootsList.Sessions {
-		rootIDs[entry.SessionID] = true
-	}
-	if !rootIDs[rootSess.ID] || !rootIDs[unrelated.ID] || rootIDs[forked.ID] || rootIDs[gpuStarted.SessionID] {
-		t.Fatalf("unexpected lineage=root sessions: %+v", rootIDs)
+	if _, err := svc.HandleSessionUpdateMCP(context.Background(), rootSess.ID, json.RawMessage(fmt.Sprintf(`{"session_id":%q,"in_user_list":false}`, unrelated.ID))); err == nil {
+		t.Fatal("a chat of the user's own was taken out of their list")
 	}
 
 	// 6. session_update(clear_context=true) resets active provider thread bindings while keeping session shell
@@ -627,7 +629,7 @@ func TestSessionCapabilitiesReadOnlyAndPersistence(t *testing.T) {
 	defer func() { _ = svc2.Close() }()
 
 	// Proposal rehydrates across restart and offer uses Title + TLDR fallback prompt.
-	meta, created, err := svc2.StartSessionProposal(context.Background(), offerRes.ProposalID)
+	meta, created, err := svc2.StartSessionProposal(context.Background(), offerRes.ProposalID, nil)
 	if err != nil || meta.Status != agentproto.SessionProposalStarted || created.ID == "" {
 		t.Fatalf("StartSessionProposal after restart failed: meta=%+v err=%v", meta, err)
 	}

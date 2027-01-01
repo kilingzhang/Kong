@@ -72,10 +72,9 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentproto.Session, step
 	return nil
 }
 
-// OnTurnSettled implements P3 Goal Guard [32]:
+// OnTurnSettled implements Goal Guard [32]:
 //   - Runs ONLY on root sessions with Goal.Status == "active" and !outcome.GoalCompleted.
 //   - Defers cleanly (SettledDeferredToPeers) while its room has pending work, so the session sleeps at zero token cost.
-//   - Routes into Orchestrator plan_review (planner profile) when Orchestrator is active.
 //   - Emits a concise continuation turn with monotonic (goal, stateSeq) watermark so identical turn states never loop endlessly.
 func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	_ = ctx
@@ -126,7 +125,7 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
 	}
 
-	// Pause cleanly if a turn failed without P1 failover recovery, except for non-rate-limit
+	// Pause cleanly if a turn failed, except for non-rate-limit
 	// transient faults (such as inactivity timeout cancellation) which keep the Goal active
 	// and automatically continue up to MaxConsecutiveTransientFailures times in a row.
 	transientFailureReason := ""
@@ -139,7 +138,6 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 			ev := m.pauseForReason(s, StatusUsageLimited, "Goal paused: usage limit reached", reason, now)
 			return agentsvc.SettledAction{
 				Kind:          agentsvc.SettledLetRest,
-				Tier:          agentsvc.TierStopGuard,
 				GuardPriority: agentsvc.GuardPriorityGoal,
 				TimelineEvent: &ev,
 			}, nil
@@ -153,7 +151,6 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 				ev := m.pauseForReason(s, StatusPaused, "Goal paused: turn failed", detail, now)
 				return agentsvc.SettledAction{
 					Kind:          agentsvc.SettledLetRest,
-					Tier:          agentsvc.TierStopGuard,
 					GuardPriority: agentsvc.GuardPriorityGoal,
 					TimelineEvent: &ev,
 				}, nil
@@ -162,7 +159,6 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 			ev := m.pauseForReason(s, StatusPaused, "Goal paused: turn failed", reason, now)
 			return agentsvc.SettledAction{
 				Kind:          agentsvc.SettledLetRest,
-				Tier:          agentsvc.TierStopGuard,
 				GuardPriority: agentsvc.GuardPriorityGoal,
 				TimelineEvent: &ev,
 			}, nil
@@ -176,7 +172,6 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 		ev := m.pauseForReason(s, StatusBudgetLimited, "Goal paused: budget exceeded", reason, now)
 		return agentsvc.SettledAction{
 			Kind:          agentsvc.SettledLetRest,
-			Tier:          agentsvc.TierStopGuard,
 			GuardPriority: agentsvc.GuardPriorityGoal,
 			TimelineEvent: &ev,
 		}, nil
@@ -199,7 +194,6 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 		}
 		return agentsvc.SettledAction{
 			Kind:          agentsvc.SettledDeferredToPeers,
-			Tier:          agentsvc.TierStopGuard,
 			GuardPriority: agentsvc.GuardPriorityGoal,
 		}, nil
 	}
@@ -216,21 +210,12 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
 	}
 
-	// When Orchestrator is active, route into plan_review (planner profile)
-	// so Planner audits diffs/tests and calls goal_complete or starts the next plan wave.
-	// Skip routing an incomplete transient failure into plan_review so the current phase retries cleanly.
-	orcActive := s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled
-	if orcActive && transientFailureReason == "" {
-		return m.routeToOrchestratorReview(s, outcome, stateSeq, now)
-	}
-
 	nextPrompt := buildGoalContinuePrompt(s.Schedulers.Goal, now)
 	if transientFailureReason != "" {
 		nextPrompt = buildGoalTransientRetryPrompt(s.Schedulers.Goal, transientFailureReason, now)
 	}
 	return agentsvc.SettledAction{
 		Kind:          agentsvc.SettledContinueTurn,
-		Tier:          agentsvc.TierStopGuard,
 		GuardPriority: agentsvc.GuardPriorityGoal,
 		GuardKey:      GuardKeyGoal,
 		StateSeq:      stateSeq,
@@ -275,10 +260,6 @@ func (m *Module) HandleGoalComplete(ctx context.Context, callerSessionID string,
 		}
 		if s.Schedulers.Goal == nil || s.Schedulers.Goal.Status != StatusActive {
 			deniedErr = fmt.Errorf("%w: session does not have an active goal", ErrCapabilityDenied)
-			return
-		}
-		if isOrchestratorExecuting(s) {
-			deniedErr = fmt.Errorf("%w: goal_complete cannot be called during orchestrator execute phase; hand back to planner via plan_enter", ErrCapabilityDenied)
 			return
 		}
 		s.Schedulers.Goal.Status = StatusCompleted
@@ -448,100 +429,6 @@ func (m *Module) resetTransientFailures(sessionID string) {
 	}
 }
 
-func (m *Module) routeToOrchestratorReview(s *agentproto.Session, outcome agentsvc.TurnOutcome, stateSeq int64, now time.Time) (agentsvc.SettledAction, error) {
-	orc := s.Schedulers.Orchestrator
-	fromPhase := orc.Phase
-	plannerSlot := strings.TrimSpace(orc.PlannerSlot)
-	if plannerSlot == "" {
-		plannerSlot = agentproto.ProfileSlotPlanner
-	}
-
-	phaseChanged := !strings.EqualFold(strings.TrimSpace(fromPhase), orchestratorPhasePlanReview)
-	orc.Phase = orchestratorPhasePlanReview
-	orc.InvocationsSinceHandoff = 0
-	orc.ConsecutiveCmdFailures = 0
-	if m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
-			if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled {
-				cur.Schedulers.Orchestrator.Phase = orchestratorPhasePlanReview
-				cur.Schedulers.Orchestrator.InvocationsSinceHandoff = 0
-				cur.Schedulers.Orchestrator.ConsecutiveCmdFailures = 0
-			}
-		})
-	}
-	if phaseChanged {
-		if gw := m.gateway(); gw != nil {
-			gw.ClearToolGate(s.ID)
-			gw.NotifyToolsChanged(s.ID)
-		}
-	}
-
-	var profileOverride *agentproto.ExecutionProfile
-	if m.host != nil {
-		resolved, err := m.host.ResolveProfile(plannerSlot, *s)
-		if err != nil {
-			return agentsvc.SettledAction{}, err
-		}
-		cp := resolved.Clone()
-		profileOverride = &cp
-	}
-
-	unifiedDiff := outcome.UnifiedDiff
-	recentCmds := outcome.RecentCommands
-	touchedFiles := outcome.TouchedFiles
-	if m.host != nil && (unifiedDiff == "" || len(recentCmds) == 0 || len(touchedFiles) == 0) {
-		hostDiff, hostCmds, hostTouched := m.host.SessionDiffAndCommands(s.ID)
-		if unifiedDiff == "" {
-			unifiedDiff = hostDiff
-		}
-		if len(recentCmds) == 0 {
-			recentCmds = hostCmds
-		}
-		if len(touchedFiles) == 0 {
-			touchedFiles = hostTouched
-		}
-	}
-	handoff := agentsvc.BuildHandoffBundle(
-		"exec_to_review",
-		fmt.Sprintf("Review current diffs and verification results against the active goal (%s). Call goal_complete if verified, or start the next plan wave via plan_exit.", s.Schedulers.Goal.Objective),
-		unifiedDiff,
-		recentCmds,
-		touchedFiles,
-		nil,
-	)
-
-	title := "Goal guard routed to planner review"
-	if !phaseChanged {
-		title = "Goal guard planner review continuation"
-	}
-	ev := agentproto.SchedulerEventMeta{
-		Module:       ModuleID,
-		EventKind:    EventKindPhaseHandoff,
-		FromPhase:    fromPhase,
-		ToPhase:      orchestratorPhasePlanReview,
-		ToSlot:       plannerSlot,
-		Title:        title,
-		Detail:       "Review diffs and verification results against the goal objective, then call goal_complete or start the next plan wave.",
-		TargetTurnID: outcome.TurnID,
-		CreatedAtMs:  now.UnixMilli(),
-	}
-	if m.host != nil {
-		m.host.EmitSchedulerEvent(s.ID, ev)
-	}
-
-	return agentsvc.SettledAction{
-		Kind:            agentsvc.SettledContinueTurn,
-		Tier:            agentsvc.TierStopGuard,
-		GuardPriority:   agentsvc.GuardPriorityGoal,
-		GuardKey:        GuardKeyGoal,
-		StateSeq:        stateSeq,
-		NextPrompt:      buildGoalPlanReviewPrompt(s.Schedulers.Goal, now),
-		ProfileOverride: profileOverride,
-		Handoff:         &handoff,
-		TimelineEvent:   &ev,
-	}, nil
-}
-
 func isRootSession(s *agentproto.Session) bool {
 	if s == nil {
 		return false
@@ -556,13 +443,6 @@ func isRootSession(s *agentproto.Session) bool {
 		return false
 	}
 	return true
-}
-
-func isOrchestratorExecuting(s *agentproto.Session) bool {
-	if s == nil || s.Schedulers.Orchestrator == nil || !s.Schedulers.Orchestrator.Enabled {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSpace(s.Schedulers.Orchestrator.Phase), orchestratorPhaseExecute)
 }
 
 func budgetExceededReason(g *agentproto.GoalState, now time.Time) string {
@@ -585,7 +465,7 @@ func goalHasBudgetLimit(g *agentproto.GoalState) bool {
 	return g != nil && (g.MaxTurns > 0 || g.MaxTokens > 0 || g.DeadlineUnix > 0)
 }
 
-func formatGoalContract(s *agentproto.Session, g *agentproto.GoalState, now time.Time) string {
+func formatGoalContract(g *agentproto.GoalState, now time.Time) string {
 	var b strings.Builder
 	b.WriteString("<goal_contract>\n")
 	fmt.Fprintf(&b, "objective: %s\n", g.Objective)
@@ -594,11 +474,7 @@ func formatGoalContract(s *agentproto.Session, g *agentproto.GoalState, now time
 	} else {
 		fmt.Fprintf(&b, "turn: %d\n", g.UsedTurns)
 	}
-	if isOrchestratorExecuting(s) {
-		b.WriteString("completion: Hand verified work back to planner via plan_enter; only planner may call goal_complete.\n")
-	} else {
-		b.WriteString("completion: Call goal_complete({summary, evidence}) only once the objective is fully satisfied and verified with concrete evidence.\n")
-	}
+	b.WriteString("completion: Call goal_complete({summary, evidence}) only once the objective is fully satisfied and verified with concrete evidence.\n")
 	b.WriteString("</goal_contract>")
 	return b.String()
 }
@@ -665,20 +541,6 @@ func buildGoalTransientRetryPrompt(g *agentproto.GoalState, reason string, now t
 	return fmt.Sprintf(
 		"The previous turn ended due to a transient interruption (%s). Continue working on the active goal (%s) from where it left off — check existing progress or files first and avoid redoing completed work. Do not stop until the objective is verified, then call goal_complete({summary, evidence}).",
 		reason,
-		g.Objective,
-	)
-}
-
-func buildGoalPlanReviewPrompt(g *agentproto.GoalState, now time.Time) string {
-	if goalHasBudgetLimit(g) {
-		return fmt.Sprintf(
-			"Goal review required (%s). Remaining budget: %s. Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call plan_exit({plan}) for the next execution wave.",
-			g.Objective,
-			formatRemainingBudget(g, now),
-		)
-	}
-	return fmt.Sprintf(
-		"Goal review required (%s). Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call plan_exit({plan}) for the next execution wave.",
 		g.Objective,
 	)
 }

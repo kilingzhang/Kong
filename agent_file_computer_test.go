@@ -204,6 +204,7 @@ func TestAFileOfTheAgentsComputerGoesIntoTheMessage(t *testing.T) {
 	d := newComputersWithFiles(t, map[string]map[string]string{deviceTestNodeID: {besideAgent: "notes"}})
 	d.open(bothComputersChat)
 	d.a.explorer().OpenFilePreviewFromBlock(d.blk.ID, siteRoot, kit.FilePreviewTarget{Path: besideAgent, ServerID: deviceTestNodeID})
+	panesSettle(d.tt)
 	d.frames()
 	click(t, d.tt, d.a.msg().FilePreviewAddFileToChat())
 	d.frames()

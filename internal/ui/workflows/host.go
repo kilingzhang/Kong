@@ -67,8 +67,9 @@ type Actions interface {
 	// ShowSide turns the app to the Workflow side, as when something
 	// elsewhere in the app leads to a run.
 	ShowSide()
-	// OpenChat shows the session that does a node, and reports whether it can.
-	OpenChat(serverID string, ref agentproto.SessionRef) bool
+	// OpenChat shows the session that does a node, out of the archive if it is
+	// there, or says that it is gone.
+	OpenChat(serverID string, ref agentproto.SessionRef)
 	// OpenOwner shows what a run of serverID belongs to: a task, a chat, or a
 	// schedule. HasOwner reports whether that is still there.
 	OpenOwner(serverID string, owner agentproto.FlowOwner)
@@ -87,6 +88,9 @@ type Actions interface {
 	// Agents are the agents that are installed on a computer.
 	Agents(serverID string) []string
 	RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts)
+	// ModelWords are the model and the effort of an agent on a computer, as
+	// the user knows them.
+	ModelWords(serverID string, a agentproto.FlowAgent) string
 	// AttachMenu opens a menu under a button, and AttachContextMenu one for a
 	// press with the other button, or a long one with a finger.
 	AttachMenu(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem)

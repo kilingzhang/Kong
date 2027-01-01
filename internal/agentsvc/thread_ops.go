@@ -170,6 +170,7 @@ func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string
 	s.deleteRollbackRecord(sessionID)
 	s.cleanupSessionMediaDir(sessionID)
 	mcpapp.RemoveSessionSnapshots(s.stateDir, sessionID)
+	s.forgetUserWords(sessionID)
 	s.DeleteSessionServices(ctx, sessionID)
 
 	_, snap, err := s.store.DeleteSession(sessionID)
@@ -274,6 +275,9 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	priorSess, _, _ := s.store.FindSession(sessionID)
+	if upd.NextTurn {
+		s.keepTurnSelection(sessionID, true)
+	}
 	var rejectErr error
 	sameEngine := true
 	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
@@ -383,7 +387,6 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 		s.shareBotMode(sess)
 		s.toolsFollowMode(priorSess, sess)
 		s.syncSelectionMutation(sessionID, priorSess, sess)
-		s.resetSelectionFailover(sessionID, priorSess, sess)
 		if sameEngine && agentproto.EngineForProfile(sess.EffectiveUserSelection()) == sess.EffectiveEngine() {
 			if livePS := s.activeProviderSession(sessionID); livePS != nil && livePS.Alive() {
 				if q, ok := livePS.(pendingSelectionQueueSession); ok && s.isSessionBusyForQueue(sessionID, sess) {

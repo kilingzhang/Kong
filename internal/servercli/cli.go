@@ -427,6 +427,7 @@ func runServerCommand(args []string) int {
 				_, secure := remotehostsvc.Security()
 				return secure
 			},
+			PasswordFor: remotehostsvc.PasswordFor,
 		}
 	}
 

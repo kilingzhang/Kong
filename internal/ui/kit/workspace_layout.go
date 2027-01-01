@@ -12,7 +12,6 @@ const (
 	BlockKindFilePreview   = "file-preview"
 	BlockKindTerminal      = "terminal"
 	BlockKindExplorer      = "explorer"
-	BlockKindOrchestrator  = "orchestrator"
 	BlockKindWireInspector = "wire-inspector"
 	BlockKindGitChanges    = "git-changes"
 	BlockKindRightPanel    = "right-panel"

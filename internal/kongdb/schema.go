@@ -72,12 +72,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_project_active
     ON sessions(project_id, archived, updated_at_ms DESC);
 
-CREATE TABLE IF NOT EXISTS execution_profiles (
-    id            TEXT PRIMARY KEY,
-    data_json     TEXT NOT NULL,
-    updated_at_ms INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS drafts (
     key           TEXT PRIMARY KEY,
     session_id    TEXT NOT NULL DEFAULT '',
@@ -530,5 +524,35 @@ CREATE TABLE IF NOT EXISTS flows_followed (
     flow_id   TEXT PRIMARY KEY,
     body_json TEXT NOT NULL,
     at_ms     INTEGER NOT NULL
+) WITHOUT ROWID;
+`
+
+// schemaV21InterestsDDL adds what the user cares about and what they wrote,
+// from which it is learned (docs/specs/bot-initiative.md 3). An interest is
+// the same on every computer of the user; words stay where they were written.
+const schemaV21InterestsDDL = `
+CREATE TABLE IF NOT EXISTS user_words (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    at_ms      INTEGER NOT NULL,
+    session_id TEXT NOT NULL,
+    bot_id     TEXT NOT NULL DEFAULT '',
+    text       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_words_session ON user_words(session_id, at_ms);
+CREATE TABLE IF NOT EXISTS interests (
+    id         TEXT PRIMARY KEY,
+    changed_ms INTEGER NOT NULL,
+    data_json  TEXT NOT NULL
+) WITHOUT ROWID;
+`
+
+// schemaV22OwnWorkDDL adds the work bots carry on of their own accord
+// (docs/specs/bot-initiative.md 4).
+const schemaV22OwnWorkDDL = `
+CREATE TABLE IF NOT EXISTS bot_own_work (
+    id        TEXT PRIMARY KEY,
+    bot_id    TEXT NOT NULL,
+    made_ms   INTEGER NOT NULL,
+    data_json TEXT NOT NULL
 ) WITHOUT ROWID;
 `

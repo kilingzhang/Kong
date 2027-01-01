@@ -4,6 +4,7 @@ import Foundation
 import IOKit
 import IOKit.hidsystem
 import IOKit.pwr_mgt
+import OpenDirectory
 import Security
 
 private let unlockKeychainService = "app.kong.server.auto-unlock"
@@ -141,11 +142,32 @@ private func clearCapsLockIfNeeded() {
     }
 }
 
-/// Wakes the display and injects the password + Return via HID CGEventPost.
-/// Effective in LoginWindow / privileged helper contexts and screensaver wake;
-/// paired with the local Screen Sharing (RFB/ARD) channel on locked Aqua sessions.
+private func screenIsLocked() -> Bool {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return session?["CGSSessionScreenIsLocked"] as? Bool == true
+}
+
+/// Whether macOS knows that this is not the person's password. The lock screen
+/// gives no sign of that which every version of macOS shares.
+private func isWrongPassword(_ password: String) -> Bool {
+    do {
+        let node = try ODNode(session: .default(), type: ODNodeType(kODNodeTypeAuthentication))
+        let person = try node.record(withRecordType: kODRecordTypeUsers, name: NSUserName(), attributes: nil)
+        try person.verifyPassword(password)
+        return false
+    } catch let error as NSError {
+        return error.domain == ODFrameworkErrorDomain && error.code == Int(kODErrorCredentialsInvalid.rawValue)
+    }
+}
+
+/// Wakes the display and types the password and Return at the lock screen, with
+/// the permission remote control needs anyway. It first removes what is in the
+/// field. As soon as the screen is open it stops, so that nothing reaches the
+/// app behind it. A wrong password is not typed.
 func performNativeUnlock(password: String) async throws {
     guard !password.isEmpty else { return }
+    let wasLocked = screenIsLocked()
+    if wasLocked && isWrongPassword(password) { throw RemotehostError.passwordWrong }
     wakeDisplayIfNeeded()
     clearCapsLockIfNeeded()
     let source = CGEventSource(stateID: .hidSystemState)
@@ -160,27 +182,27 @@ func performNativeUnlock(password: String) async throws {
     }
     try await Task.sleep(nanoseconds: 250_000_000)
 
-    for scalar in password.unicodeScalars {
+    func press(_ key: Int, _ text: String = "") async throws -> Bool {
         try Task.checkCancellation()
-        let units = Array(String(scalar).utf16)
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else {
-            continue
+        if wasLocked && !screenIsLocked() { return false }
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: down) else { continue }
+            let units = Array(text.utf16)
+            if !units.isEmpty {
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            }
+            event.post(tap: .cghidEventTap)
         }
-        units.withUnsafeBufferPointer { buf in
-            down.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)
-            up.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)
-        }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
         try await Task.sleep(nanoseconds: 15_000_000)
+        return true
     }
-
-    if let retDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Return), keyDown: true),
-       let retUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Return), keyDown: false) {
-        retDown.post(tap: .cghidEventTap)
-        retUp.post(tap: .cghidEventTap)
+    for _ in 0 ..< password.count {
+        guard try await press(kVK_Delete) else { return }
     }
+    for scalar in password.unicodeScalars {
+        guard try await press(0, String(scalar)) else { return }
+    }
+    _ = try await press(kVK_Return)
 }
 
 /// Immediately locks the Mac screen via macOS login.framework's

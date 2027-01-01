@@ -98,13 +98,7 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 		_, who, text := kit.RoomWakeWords(tx, it.Cwd)
 		return tx.RoomWakeLabelFmt(who, text), "", ""
 	case agentproto.TurnItemSourceSchedulerRelay:
-		switch strings.ToLower(detail) {
-		case "orchestrator":
-			if title != "" {
-				return tx.SysNotifSchedulerPlan() + " · " + title, "", ""
-			}
-			return tx.SysNotifSchedulerPlan(), "", ""
-		case "goal":
+		if strings.EqualFold(detail, "goal") {
 			return tx.SysNotifSchedulerGoal(), "", title
 		}
 	}
@@ -212,7 +206,7 @@ func (ctrl *Controller) renderSystemNotificationEntry(
 			header = header.AlignItems(ui.Center)
 		}
 		header.Children(func() {
-			dot := ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, status)).Shrink(0)
+			dot := kit.RenderStatusDot(c, 6, SubagentStatusTone(p, tones, status))
 			maxLines := 1
 			if wrapsLabel {
 				maxLines = 3
@@ -367,13 +361,13 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 
 	activeRow := hovered || pressed
 	metaCol := ctrl.host.TraceMetaColor(t.Dark, p, activeRow)
-	engine := SubagentEffectiveEngine(meta, sess)
+	seed := firstNonEmptyString(kit.SubagentSeed(meta), it.ItemKey)
+	if sess != nil {
+		seed = kit.HelperSeed(sess)
+	}
 
 	row.Children(func() {
-		RenderSubagentAvatar(c, SubagentAvatarOpts{
-			Palette: p, Tones: tones, Model: model, Engine: engine,
-			Status: status, Size: 22, ShowDot: true,
-		})
+		kit.RenderHelperFace(c, seed, status, 26)
 
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {

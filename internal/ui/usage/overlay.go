@@ -245,11 +245,12 @@ func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 		bg.A = 255
 	}
 
-	ui.DialogBase(c.Key("usage-modal"), &u.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("usage-modal"), &u.Open, func(backdrop, panel ui.Element) {
 		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		if phone {
 			backdrop.Background(ui.RGBA(0, 0, 0, 0)).Padding(0)
 			panel.Fill().MaxHeight(vp.WindowH).Radius(0).Clip().Background(bg)
+			kit.PageOver(c, backdrop, panel, scrimAlpha)
 			swipe := kit.BackSwipe{Offset: u.host.DismissOffset(), Width: availW}
 			if swipe.FollowOver(c, backdrop, panel, scrimAlpha) {
 				u.host.TouchHapticLight(c)
@@ -263,7 +264,7 @@ func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 			backdrop.Background(ui.RGBA(0, 0, 0, scrimAlpha)).Padding(vp.SafeTop, vp.SafeRight, vp.SafeBottom, vp.SafeLeft)
 			panel.Width(panelW).Height(panelH).MaxHeight(max(240, vp.WindowH-vp.SafeTop-vp.SafeBottom-32)).Radius(16).Clip().Background(bg).
 				Border(1, p.BorderStrong).Shadow(0, 22, 56, 0, ui.RGBA(0, 0, 0, 0.36))
-			kit.ApplyAdaptiveDialogMotion(c, backdrop, panel, false, false)
+			kit.ApplyAdaptiveDialogMotion(c, backdrop, panel)
 		}
 		panel.Children(func() {
 			// Escape leaves an opened day before it leaves the page.

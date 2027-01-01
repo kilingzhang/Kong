@@ -58,6 +58,15 @@ type steerOwnTurnChecker interface {
 	SteerNeedsOwnTurn(ctx context.Context, req ProviderTurnRequest) bool
 }
 
+// turnSelection is the agent and model that go with a turn.
+type turnSelection struct {
+	// latest is the user's newest pick, for a retry and what comes after the turn.
+	latest agentproto.ExecutionProfile
+	// kept says that the pick waits for the next turn: this one stays with what
+	// it runs on.
+	kept bool
+}
+
 type activeTurnTracking struct {
 	turnID               string
 	prompt               string
@@ -67,7 +76,7 @@ type activeTurnTracking struct {
 	mentions             []agentproto.MentionInput
 	startedAtMs          int64
 	steeredUsers         []agentproto.TurnItem
-	activeProfile        agentproto.ExecutionProfile
+	selection            turnSelection
 	isSchedulerTurn      bool
 	isScheduledOverride  bool
 	isSubagentWake       bool
@@ -185,7 +194,7 @@ func (tr *activeTurnTracking) dropAssistantItemText(itemID string) {
 	tr.assistantSpans = slices.Delete(tr.assistantSpans, dropAt, dropAt+1)
 }
 
-// RegisterSlashCommandHandler installs an all-engine slash command router (/goal, /orchestrator, /orc).
+// RegisterSlashCommandHandler installs an all-engine slash command router (/goal).
 func (s *Service) RegisterSlashCommandHandler(fn SlashCommandHandler) {
 	if fn == nil {
 		return
@@ -195,35 +204,8 @@ func (s *Service) RegisterSlashCommandHandler(fn SlashCommandHandler) {
 	s.hooks.hookMu.Unlock()
 }
 
-// RegisterUserInterjectionHandler installs a callback invoked when a user sends a follow-up message
-// while a session is actively executing (e.g. Orchestrator execute phase soft-gate handback).
-func (s *Service) RegisterUserInterjectionHandler(fn UserInterjectionHandler) {
-	if fn == nil {
-		return
-	}
-	s.hooks.hookMu.Lock()
-	s.hooks.interjectionHandlers = append(s.hooks.interjectionHandlers, fn)
-	s.hooks.hookMu.Unlock()
-}
-
-// NotifyUserInterjection notifies registered interjection handlers that the user sent text mid-run.
-func (s *Service) NotifyUserInterjection(sessionID, text string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || turnOriginForPrompt(text, false) != TurnOriginUser { // a notice is not the user speaking
-		return
-	}
-	s.hooks.hookMu.RLock()
-	handlers := slices.Clone(s.hooks.interjectionHandlers)
-	s.hooks.hookMu.RUnlock()
-	for _, fn := range handlers {
-		if fn != nil {
-			fn(sid, text)
-		}
-	}
-}
-
-// RecordControlSignal records an internal control tool invocation (goal_complete, plan_exit,
-// plan_enter) onto the active turn outcome tracker so OnTurnSettled receives it.
+// RecordControlSignal records an internal control tool invocation (goal_complete, bot_say)
+// onto the active turn outcome tracker so OnTurnSettled receives it.
 func (s *Service) RecordControlSignal(sessionID, toolName string, args json.RawMessage) {
 	sid := strings.TrimSpace(sessionID)
 	name := strings.TrimSpace(toolName)
@@ -244,11 +226,6 @@ func (s *Service) RecordControlSignal(sessionID, toolName string, args json.RawM
 		tr.goalCompleted = true
 	}
 	s.sched.schedMu.Unlock()
-}
-
-// ActiveProfileRegistry returns the active ExecutionProfile registry (alias for ProfileRegistry).
-func (s *Service) ActiveProfileRegistry() *ProfileRegistry {
-	return s.ProfileRegistry()
 }
 
 // SendTurn starts a turn on sessionID with explicit TurnOptions (SchedulerHost convenience wrapper).
@@ -337,6 +314,11 @@ func (s *Service) resolveSessionCwd(sess agentproto.Session, proj agentproto.Pro
 		// something else here.
 		return sess.MountRoot()
 	}
+	if sess.IsOwnStep() {
+		if dir := s.ownStepFolder(sess); dir != "" {
+			return dir
+		}
+	}
 	if leaseID := strings.TrimSpace(sess.WorktreeLeaseID); leaseID != "" {
 		if wt := s.Worktrees(); wt != nil {
 			if lease, ok := wt.Get(leaseID); ok && strings.TrimSpace(lease.Path) != "" {
@@ -358,7 +340,7 @@ func (s *Service) hasRegisteredSlashHandlers() bool {
 }
 
 func (s *Service) dispatchSlashCommand(ctx context.Context, sessionID, prompt string, hasNonText bool) (SlashCommandResult, error) {
-	// Goal and Orchestrator never run in a bot's chat: the bot
+	// A Goal never runs in a bot's chat: the bot
 	// schedules its own work through routines and bot work.
 	// The text reaches the bot as an ordinary message.
 	if sess, _, ok := s.store.FindSession(sessionID); ok && sess.IsBotChat() {
@@ -670,7 +652,7 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 			if cfg.turnID != "" {
 				turnKey = "turn:" + cfg.turnID
 			}
-			if holdRunning || cfg.suppressUnread || st.IsHiddenChild() {
+			if holdRunning || cfg.suppressUnread || !agentproto.TellsUser(st) {
 				st.HasUnread = false
 				if !holdRunning {
 					if cfg.turnStatus == "interrupted" && turnKey != "" {
@@ -863,7 +845,7 @@ func (s *Service) flushDeferredBackgroundUnread(sessionID string) bool {
 	}
 	nowMs := time.Now().UnixMilli()
 	_, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
-		if st.ArchivedAt != nil || st.SettledAt != nil || st.IsHiddenChild() || st.Status != "idle" {
+		if st.ArchivedAt != nil || st.SettledAt != nil || !agentproto.TellsUser(st) || st.Status != "idle" {
 			return false
 		}
 		st.HasUnread = true

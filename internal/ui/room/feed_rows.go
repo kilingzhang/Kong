@@ -277,7 +277,7 @@ func (v *view) taskDone(c *ui.Context, r feedRow) {
 	p, tx := v.p, v.tx
 	task, _ := v.e.Task(r.task)
 	ui.Row(c).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-		kit.StatusDoneIcon.View(c, 13, p.Success).Shrink(0)
+		kit.RenderRingMark(c, pixelart.RingDone, 14, p.Success)
 		ui.Text(c, tx.RoomFinishedTaskFmt(v.names.quoted(r.task))).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(v.tones.Secondary).Shrink(1).MinWidth(0)
 	})
 	if r.text != "" {

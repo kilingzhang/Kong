@@ -184,6 +184,19 @@ type AgentIndexListInput struct {
 	Known PeerIndexCursor `json:"known,omitzero"`
 }
 
+// AgentArchivedListInput configures agent.index.archived.list. Without an owner
+// it lists the whole archive.
+type AgentArchivedListInput struct {
+	// OwnerKind and OwnerID name what the chats belong to: a "session", a
+	// "schedule" or a "bot" with its ID.
+	OwnerKind string `json:"owner_kind,omitempty"`
+	OwnerID   string `json:"owner_id,omitempty"`
+	// OwnerDevice is the computer of a session that is not on this one.
+	OwnerDevice string `json:"owner_device,omitempty"`
+	// Limit is how many come back, those archived last first. Total counts all.
+	Limit int `json:"limit,omitempty"`
+}
+
 // PeerIndexCursor is how much of an agent index a client has: the newest
 // revision, and the server process it comes from.
 type PeerIndexCursor struct {

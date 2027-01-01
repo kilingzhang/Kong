@@ -246,7 +246,11 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 			if enOnly {
 				altSource = ov.OriginalText
 			}
-			altCitations = citpkg.Collect(citpkg.RestoreInPrompt(altSource))
+			altSource = citpkg.RestoreInPrompt(altSource)
+			if args.pictures != nil && args.pictures.cut {
+				altSource = withoutPictures(altSource)
+			}
+			altCitations = citpkg.Collect(altSource)
 		}
 	}
 	mc := userMessageBodyRenderCtx{
@@ -254,7 +258,7 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 		location: a.AgentMessageLocation(blockID, args.ProjectRoot),
 		Item:     item, itemKey: key, sidebarPreview: sidebarPreview,
 	}
-	firstText := true
+	firstText := args.pictures == nil || !args.pictures.first
 	renderText := func(part string, atStart bool) {
 		if strings.TrimSpace(part) != "" {
 			part = strings.Trim(part, "\r\n")
@@ -293,7 +297,7 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 		}
 		chip := a.renderAgentCitationCard(c, agentCitationCardArgs{
 			P: p, Tx: tx, BlockID: blockID, ProjectRoot: args.ProjectRoot, cit: match.Citation,
-			Key: refKey, sidebarPreview: sidebarPreview, suppressComment: match.Citation.IsFile(),
+			Key: refKey, sidebarPreview: sidebarPreview, suppressComment: match.Citation.IsFile(), pictures: args.pictures,
 		})
 		kit.KeepPreviewControlInView(chip, sidebarPreview)
 	}
@@ -306,13 +310,7 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 		if comment == "" {
 			return
 		}
-		ui.Row(c.Key("user-file-comment-"+refKey)).FillWidth().MinWidth(0).
-			Gap(7).AlignItems(ui.Stretch).Padding(0, 3, 2, 3).Children(func() {
-			ui.Box(c).Width(2).Radius(1).Background(p.Accent.Alpha(0.38)).Shrink(0)
-			ui.Text(c, comment).FontSize(a.Host.ContentFontSize()).
-				LineHeight(a.Host.ProseLineHeight()).TextColor(tones.Secondary).
-				FillWidth().MinWidth(0)
-		})
+		a.renderUserFileComment(c, p, tones, refKey, comment)
 	}
 
 	renderInlineSegText := func(part string, atStart bool) {

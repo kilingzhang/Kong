@@ -13,10 +13,12 @@ import (
 
 // meeting is a Bot the user is about to get. It says hello in its chat and
 // asks how it looks and what it is called. Until the user is done with that,
-// no computer knows about it.
+// no computer knows about it and the list does not show it. Going to another
+// Bot forgets it.
 type meeting struct {
 	look
-	main     bool // it becomes the main Bot
+	main     bool   // it becomes the main Bot
+	from     string // the chat the user came from
 	serverID string
 	saving   bool
 	err      string
@@ -27,12 +29,14 @@ var mainAvatar = agentproto.BotAvatar{Shape: "cat", Color: "violet"}
 
 // MeetNew opens the chat of a Bot to be. The first one is the main Bot.
 func (ctl *Controller) MeetNew() {
-	if m := ctl.meet; m == nil || m.main {
-		if _, ok := ctl.host.Bots().Primary(); ok {
-			ctl.meet = &meeting{look: look{avatar: agentproto.BotAvatarFor(rand.Uint64())}}
-		}
+	_, hasMain := ctl.host.Bots().Primary()
+	if !hasMain || ctl.host.InMeeting() {
+		ctl.host.OpenMeeting()
+		return
 	}
+	from := ctl.host.ShownChat()
 	ctl.host.OpenMeeting()
+	ctl.meet = &meeting{from: from, look: look{avatar: agentproto.BotAvatarFor(rand.Uint64())}}
 }
 
 // Meeting reports whether the chat without a Bot has a Bot to be in it: one
@@ -47,6 +51,8 @@ func (ctl *Controller) meeting() *meeting {
 	_, hasMain := b.Primary()
 	switch {
 	case ctl.meet != nil && ctl.meet.main && hasMain && !ctl.meet.saving:
+		ctl.meet = nil
+	case ctl.meet != nil && !ctl.meet.main && !ctl.meet.saving && ctl.host.ShownChat() != "":
 		ctl.meet = nil
 	case ctl.meet == nil && !hasMain:
 		ctl.meet = &meeting{main: true, look: look{name: ctl.host.Tx(nil).BotsAssistantName(), avatar: mainAvatar}}
@@ -66,7 +72,8 @@ func (ctl *Controller) meeting() *meeting {
 	return m
 }
 
-// title is what a Bot to be is called in the list and above its chat.
+// title is what a Bot to be is called above its chat, and the main Bot to be
+// in the list.
 func (m *meeting) title(tx locales.Messages) string {
 	if name := agentproto.NormalizeBotName(m.name); name != "" {
 		return name
@@ -99,28 +106,16 @@ func (r *roster) renderMeetTile(c *ui.Context) {
 	})
 }
 
-// renderMeetRow is the Bot to be in the list.
-func (r *roster) renderMeetRow(c *ui.Context, m *meeting) {
-	row := ui.ButtonBase(c.Key("bots-row-meet")).Row().FillWidth().MinWidth(0).MinHeight(r.size.row).Radius(13).Padding(8, r.size.rowPad).Gap(r.size.rowGap).
-		AlignItems(ui.Center).Shrink(0).Label(m.title(r.tx)).Description(r.tx.BotsSayHello())
-	r.paint(c, row, r.shown == "")
-	row.Children(func() {
-		kit.RenderBotPicture(c, m.face(r.ctl, c), r.size.rowPicture)
-		r.renderRowText(c, rowText{name: m.title(r.tx), nameTone: r.p.Text, line: r.tx.BotsSayHello()})
-	})
-	kit.BindTouchClick(c, row, func() {
-		r.ctl.host.TouchHapticSelection(c)
-		r.ctl.host.OpenMeeting()
-	})
-	r.ctl.host.AttachAdaptiveContextMenuLazy(c, r.p, row, "bots-meet-menu", m.title(r.tx), func() []kit.ActionSheetItem {
-		return []kit.ActionSheetItem{{Label: r.tx.BotsMeetDrop(), Destructive: true, Disabled: m.saving, Run: r.ctl.dropMeeting}}
-	})
-}
-
-// dropMeeting forgets the Bot to be and goes back to the main Bot.
-func (ctl *Controller) dropMeeting() {
+// cancelMeeting forgets the Bot to be and goes back to the chat the user came
+// from, or to the main Bot.
+func (ctl *Controller) cancelMeeting(m *meeting) {
+	b := ctl.host.Bots()
+	e, ok := b.FindByChat(m.from)
+	if !ok {
+		e, ok = b.Primary()
+	}
 	ctl.meet = nil
-	if e, ok := ctl.host.Bots().Primary(); ok && ctl.host.InMeeting() {
+	if ok {
 		ctl.host.OpenSession(e.ChatSessionID)
 	}
 }
@@ -198,9 +193,15 @@ func (ctl *Controller) renderMeetCard(c *ui.Context, p kit.Palette, tx locales.M
 		if m.saving {
 			label = tx.BotsMeetSaving()
 		}
-		kit.ChatButton(c, "bots-meet-done", label, true).Disabled(m.saving || m.serverID == "").OnClick(func() {
-			ctl.host.TouchHapticSelection(c)
-			ctl.finishMeeting(tx)
+		ui.Row(c.Key("bots-meet-buttons")).Gap(8).Children(func() {
+			// The phone has its back button for this.
+			if !m.main && !phone {
+				kit.ChatButton(c, "bots-meet-cancel", tx.BotsCancel(), false).Disabled(m.saving).OnClick(func() { ctl.cancelMeeting(m) })
+			}
+			kit.ChatButton(c, "bots-meet-done", label, true).Disabled(m.saving || m.serverID == "").OnClick(func() {
+				ctl.host.TouchHapticSelection(c)
+				ctl.finishMeeting(tx)
+			})
 		})
 		if m.main && len(ctl.host.Bots().All()) > 0 {
 			kit.ChatButton(c, "bots-meet-choose", tx.BotsIntroChoose(), false).Disabled(m.saving).OnClick(ctl.OpenChooseMain)
@@ -239,13 +240,20 @@ func (ctl *Controller) finishMeeting(tx locales.Messages) {
 	profile := agentproto.NewUserSelectionProfile(ctl.host.DefaultEngine(sid), "", "", "")
 	in := agentproto.BotUpsertInput{Name: &name, Avatar: &avatar, Primary: m.main, Language: &lang, Profile: &profile}
 	done := func(e agentchat.BotEntry, ok bool, err error) {
+		// The user may have gone on to something else in the meantime, also to
+		// yet another new Bot.
+		shown := ctl.meet == m && ctl.host.InMeeting()
 		m.saving = false
 		if err != nil {
 			m.err = ctl.botError(tx, err)
+			if !shown {
+				ctl.host.QueueToast("error", tx.BotsMeetFailed(name), m.err)
+			}
 			return
 		}
-		shown := ctl.host.InMeeting()
-		ctl.meet = nil
+		if ctl.meet == m {
+			ctl.meet = nil
+		}
 		if ok && shown {
 			ctl.host.OpenSession(e.ChatSessionID)
 		}

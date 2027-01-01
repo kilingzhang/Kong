@@ -191,6 +191,17 @@ func (p *RemotePage) handleInput(act remoteview.InputAction) {
 		}
 		return
 	}
+	if act.Kind == "slide" {
+		if !act.Active {
+			p.slide = remoteview.Slide{}
+		}
+		for _, key := range p.slide.Arrows(act.DeltaX, act.DeltaY) {
+			for _, kind := range [...]string{"key_down", "key_up"} {
+				p.handleInput(remoteview.InputAction{Kind: kind, Key: key})
+			}
+		}
+		return
+	}
 	ev, ok := inputEvent(act, p.displayID)
 	if !ok || p.displayID == 0 {
 		return

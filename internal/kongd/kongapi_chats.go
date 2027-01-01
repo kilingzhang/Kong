@@ -68,7 +68,7 @@ func (s *Server) refuseForChat(method string, params json.RawMessage) string {
 
 // savesSettings reports a method that writes settings, which may hold a key.
 func savesSettings(method string) bool {
-	return method == "provider.configure" || method == "agent.profile.upsert" ||
+	return method == "provider.configure" ||
 		slices.ContainsFunc([]string{"config.", "management.settings.", "provider.instances.", "usage.settings."}, func(p string) bool { return strings.HasPrefix(method, p) })
 }
 

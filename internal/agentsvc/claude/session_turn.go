@@ -393,7 +393,6 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 }
 
 func (s *Session) recycleStaleClaudeProcBeforeTurn(req agentsvc.ProviderTurnRequest) {
-	allowedTools, disallowedTools := req.AllowedTools, req.DisallowedTools
 	s.mu.Lock()
 	hasLiveProc := s.proc != nil && s.proc.Alive()
 	liveProcPID := 0
@@ -412,12 +411,6 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(req agentsvc.ProviderTurnRequ
 		}
 	}
 	procEnvCopy := s.procState.procEnv
-	if len(allowedTools) > 0 {
-		s.mcp.allowedTools = append([]string(nil), allowedTools...)
-	}
-	if len(disallowedTools) > 0 {
-		s.mcp.disallowedTools = append([]string(nil), disallowedTools...)
-	}
 	s.mu.Unlock()
 
 	if len(emittedCopy) > 0 {

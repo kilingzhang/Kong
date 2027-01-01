@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"kong/internal/agentproto"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -49,6 +50,30 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 				Completed: true, Query: `{"action":"link","resource":"#12"}`, Output: `{"linked":{"task":"T-3 · studio"},"note":"Its state is not known."}`,
 			},
 			want: tx.CtrlMcpTaskLinked("T-3 · studio"),
+		},
+		{
+			name: "looked at the screen",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong", ToolName: "remote_control",
+				Completed: true, Query: `{"action":"look","reason":"A firewall question"}`,
+			},
+			want: tx.CtrlMcpScreenLook(),
+		},
+		{
+			name: "clicked on the screen",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolName: "mcp__kong__remote_control",
+				Completed: true, Query: `{"action":"click","x":1,"y":2,"reason":"Allow"}`,
+			},
+			want: tx.CtrlMcpScreenClick(),
+		},
+		{
+			name: "a step on the screen that failed",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong", ToolName: "remote_control", Status: "failed",
+				Completed: true, Query: `{"action":"click","x":1,"y":2,"reason":"Allow"}`,
+			},
+			want: tx.CtrlMcpScreenFailed(),
 		},
 		{
 			name: "session_start named",
@@ -246,6 +271,23 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 	}
 	if copiedText != "# Exported\nhello" {
 		t.Fatalf("expected exported transcript copied, got %q", copiedText)
+	}
+}
+
+func TestStepsThatAreTheirPicture(t *testing.T) {
+	picture := []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: "/tmp/remote-1.jpg"}}
+	for name, c := range map[string]struct {
+		item AgentRenderItem
+		want bool
+	}{
+		"an image it looked at":     {AgentRenderItem{Kind: "image_view"}, true},
+		"remote control":            {AgentRenderItem{Kind: "mcp_tool", ToolServer: "kong", ToolName: "remote_control", Media: picture}, true},
+		"remote control, refused":   {AgentRenderItem{Kind: "mcp_tool", ToolServer: "kong", ToolName: "remote_control"}, false},
+		"another tool with a photo": {AgentRenderItem{Kind: "mcp_tool", ToolServer: "maps", ToolName: "photo", Media: picture}, false},
+	} {
+		if stepIsPicture(&c.item) != c.want {
+			t.Errorf("%s: %v", name, !c.want)
+		}
 	}
 }
 

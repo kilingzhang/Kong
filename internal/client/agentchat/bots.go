@@ -581,6 +581,29 @@ func (c *BotsController) MemoriesAsync(serverID, botID string, onDone func(agent
 	c.call(serverID, "agent.bots.memories", 15*time.Second, agentproto.BotMemoriesInput{ID: botID}, &out, func(err error) { onDone(out, err) })
 }
 
+// InterestsAsync loads what the user cares about, as a bot knows it.
+func (c *BotsController) InterestsAsync(serverID, botID string, onDone func(agentproto.BotInterestsView, error)) {
+	var out agentproto.BotInterestsView
+	c.call(serverID, "agent.bots.interests.list", 15*time.Second, agentproto.BotInterestsInput{BotID: botID}, &out, func(err error) { onDone(out, err) })
+}
+
+// SaveInterestAsync puts something on the list of what the user cares about,
+// or changes it.
+func (c *BotsController) SaveInterestAsync(serverID string, in agentproto.BotInterestSaveInput, onDone func(agentproto.Interest, error)) {
+	var out agentproto.Interest
+	c.call(serverID, "agent.bots.interests.save", 15*time.Second, in, &out, func(err error) { onDone(out, err) })
+}
+
+// RemoveInterestAsync takes something off that list for good.
+func (c *BotsController) RemoveInterestAsync(serverID, id string, onDone func(error)) {
+	c.call(serverID, "agent.bots.interests.remove", 15*time.Second, agentproto.BotInterestRemoveInput{ID: id}, nil, onDone)
+}
+
+// ReadInterestsAsync has Kong read what the user wrote now instead of at night.
+func (c *BotsController) ReadInterestsAsync(serverID string, onDone func(error)) {
+	c.call(serverID, "agent.bots.interests.read", 15*time.Second, nil, nil, onDone)
+}
+
 // LifeAsync loads how a bot feels, its diary, trips, and album, and how it grew.
 func (c *BotsController) LifeAsync(serverID, botID string, onDone func(agentproto.BotLife, error)) {
 	var out agentproto.BotLife

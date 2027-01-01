@@ -1,9 +1,9 @@
 # Workflows (work that moves on by itself along a drawn path, and goes back when a node does not hold)
 
-- **Status**: Being built since 2026-12-26, when the user said to build it. All eight groups of section 16 are built. Groups 1 and 2 are the rules, and the engine with the `flow` tool and the calls of the app. Group 3 is built: rules and scripts with their grants, their recorded calls, their trials, and their place in a node's panel. Of group 4 the Workflow side is built for looking at a Workflow, starting it, following and steering a run, and changing a Workflow on its canvas, on the desktop and on the phone. Group 5 is built: the user's own nodes, the versions of a Workflow, a run kept as one, fitting (what a run changed against its Workflow is listed with who did it and why, put back with a press, and taken into the Workflow with "From now on"), a project's own version of a Workflow, and learning (what three runs changed in the same way is offered to the Workflow, and a no is remembered). Group 6 is built: a task is handed to a Workflow from its page, shows the run, and takes its answers; a chat hands its work over from its message box, shows the run as a line over it, and is told when the run needs the user or is over. Group 7 is built: scheduled tasks, Bots, and their routines can start a Workflow, a hive can do a node, a run can wait for something to happen, and every run shows what it used. Group 8 is built: a run, the chat or Bot it belongs to, its Workflow, and the sessions of its nodes can each be on another of the user's computers, and nodes side by side that change files work in copies. Section 18 says what is built, what is not, and the rules that were settled while building. The user gave the direction and decided the points of section 15.1. Section 15.2 is what is proposed here; it is built as proposed and stays the user's to change. After seeing the list version of the Workflow side the user asked for a canvas of nodes and wires; sections 3 and 4.6 are redone for it. The user then allowed a script engine (moejs) to be brought in and asked what it makes possible; section 3.6 is the proposal for that, and the other sections are changed to fit. The user used the first build on 2026-12-27: the canvas is right, and the list, starting a run, the menu, and how a Workflow goes together with the projects were not. Sections 4.2, 4.6, 4.7, and 7 are redone for a second version. It was drawn as six real renders, which the user approved for building on 2026-12-28, and it is built.
+- **Status**: Being built since 2026-12-26, when the user said to build it. All eight groups of section 15 are built. Groups 1 and 2 are the rules, and the engine with the `flow` tool and the calls of the app. Group 3 is built: rules and scripts with their grants, their recorded calls, their trials, and their place in a node's panel. Of group 4 the Workflow side is built for looking at a Workflow, starting it, following and steering a run, and changing a Workflow on its canvas, on the desktop and on the phone. Group 5 is built: the user's own nodes, the versions of a Workflow, a run kept as one, fitting (what a run changed against its Workflow is listed with who did it and why, put back with a press, and taken into the Workflow with "From now on"), a project's own version of a Workflow, and learning (what three runs changed in the same way is offered to the Workflow, and a no is remembered). Group 6 is built: a task is handed to a Workflow from its page, shows the run, and takes its answers; a chat hands its work over from its message box, shows the run as a line over it, and is told when the run needs the user or is over. Group 7 is built: scheduled tasks, Bots, and their routines can start a Workflow, a hive can do a node, a run can wait for something to happen, and every run shows what it used. Group 8 is built: a run, the chat or Bot it belongs to, its Workflow, and the sessions of its nodes can each be on another of the user's computers, and nodes side by side that change files work in copies. Section 18 says what is built, what is not, and the rules that were settled while building. The user gave the direction and decided the points of section 14.1. Section 15.2 is what is proposed here; it is built as proposed and stays the user's to change. After seeing the list version of the Workflow side the user asked for a canvas of nodes and wires; sections 3 and 4.6 are redone for it. The user then allowed a script engine (moejs) to be brought in and asked what it makes possible; section 3.6 is the proposal for that, and the other sections are changed to fit. The user used the first build on 2026-12-27: the canvas is right, and the list, starting a run, the menu, and how a Workflow goes together with the projects were not. Sections 4.2, 4.6, 4.7, and 7 are redone for a second version. It was drawn as six real renders, which the user approved for building on 2026-12-28, and it is built.
 - **Domain**: A layer of its own that knows where a piece of work stands, judges whether a node holds, and decides what comes next and who does it. Tasks, chats, scheduled tasks, Bots, and hives all use it.
 - **Product link**: [PRODUCT.md](../../PRODUCT.md) problem 2 (manual orchestration) and section 1 ("drives it forward autonomously").
-- **Replaces**: in [tasks.md](tasks.md) the sentence of 2.4 that Kong never moves a stage and the first point of 13, in the change that connects runs to tasks (group 6); until then tasks.md stands as it is. The Orchestrator mode stays (section 12).
+- **Replaces**: in [tasks.md](tasks.md) the sentence of 2.4 that Kong never moves a stage and the first point of 13, in the change that connects runs to tasks (group 6); until then tasks.md stands as it is.
 - **Related Specs**: [tasks.md](tasks.md), [hive.md](hive.md), [scheduling-and-sessions.md](scheduling-and-sessions.md), [bot-runtime.md](bot-runtime.md), [agents.md](agents.md), [chat-home.md](chat-home.md), [worktrees.md](worktrees.md), [answer-ui.md](answer-ui.md)
 
 In the app it is called **Workflow**, in Chinese too. This document says flow for short. What earlier drafts called a node is a **node** (节点): the word of the canvas.
@@ -78,6 +78,9 @@ An Agent node may carry conditions too. Then it has the exits of a check. A node
   - Its members work in copies of their own that begin with all the run has so far, and what they finished comes into the run's folder before Kong judges the node.
   - Every round of the node is a hive of its own, led by the same session, with the same members where they still fit, so they know the work.
   - Pausing, going on, going elsewhere, and ending the run do the same to its hive.
+  - **They have names from the start**, and the characters that go with them (`FlowWorker.Team`): the same ones in the drawing, in every run, and in the hive that does the node. Somebody else leaving changes nobody's name.
+  - **Any of them can lead.** "Let X lead" on their card swaps the two, and everybody stays the agent they were. It is not offered where the lead goes on in the chat of an earlier node, since only that chat knows the work.
+- **In the panel of a node, "Who does it" is the row of a hive** ([DESIGN.md](../../DESIGN.md) 5.1): one line per agent, `+` for one more, and a press for the card with the agent, model, effort, and computer. An agent that does a node alone has the logo of its engine; several are characters.
 - **Agent and computer** come from the node, else from the flow, else from the project's last choice. Each node can name its own, so one flow can build on one computer and try the result on three others. A list of agents may be given, which also says what Kong may change to (6.2, 8.4).
 
 ### 3.4 Conditions
@@ -125,7 +128,7 @@ Kong has a script engine in it: moejs, a JavaScript engine in pure Go that alrea
 | **A script that starts sessions** | The same node, calling for agents: one for every device that is online, again until something holds, several side by side | A drawing that needs a node for each case, known beforehand |
 | **A node of the user's own** | A Script node kept under a name, with fields, for every Workflow | A release of Kong for each new kind |
 
-- **The canvas stays the whole flow.** A script is inside a node. What it did shows under that node as steps, each session it started among them, opened like any other. There is no Workflow written wholly as a script: one Script node on a canvas does the same, and a flow keeps one form (13).
+- **The canvas stays the whole flow.** A script is inside a node. What it did shows under that node as steps, each session it started among them, opened like any other. There is no Workflow written wholly as a script: one Script node on a canvas does the same, and a flow keeps one form (12).
 - **Words first.** Every rule and script stands under the sentence it was written from. Changing the sentence has it written anew, by itself, and a rule is tried at once on what happened. The code can be read and changed by hand, and nobody has to.
 - **A rule says which files it means.** Under a rule that tells files apart stands how many files of the project it looks at and where they are, or that the project has none like that. Vague words, "the network code", are settled there, before a run goes by them.
 - **A rule can be tried on what happened.** Beside a rule Kong shows how it would have decided in the last runs, from their records. A Script node has a trial run in the flow's folder that shows what it leaves.
@@ -201,7 +204,7 @@ When three flows from one template were changed in the same way, Kong asks once:
 ### 4.5 Changing one
 
 - **In words**, in the chat beside the canvas (4.8), in any other chat, or to a Bot: "after the check, add a node that deploys to the test environment".
-- **In a sentence, where it is meant.** Every place of the canvas that can be changed takes one: the foot of a node's panel ("Say what to change here"), the menu that asks what comes next, what has to hold, when a node is needed, and on a phone the foot of the whole Workflow. The user does not pick a kind, a command, or a wire: a model answers in seconds with the change, and the canvas shows it as it shows what the agent of the chat changed (4.8), marked, with a line on what happens now, and undone at a press. The chat stays for what takes thought.
+- **In a sentence, where it is meant.** Every place of the canvas that can be changed takes one: the foot of a node's panel ("Say what to change here"), the menu that asks what comes next, what has to hold, when a node is needed, and on a phone the foot of the whole Workflow. The words show formatted while they are written, as in the message box of a chat, here and where a question of a run is answered. The user does not pick a kind, a command, or a wire: a model answers in seconds with the change, and the canvas shows it as it shows what the agent of the chat changed (4.8), marked, with a line on what happens now, and undone at a press. The chat stays for what takes thought.
   - The model has the drawing as the user reads it, the commands the project really has, the user's own kinds of nodes, their agents, and their computers. An agent, a model, or a kind of node that there is none of goes back to it, and so does a drawing that does not add up, a rule that says the same whatever happens, and code that cannot be read. The user sees a change that works or hears why there is none.
   - A sentence that says what is to happen puts a node in, takes none out, and leaves what the others do as it is. What has to hold is taken in its ordinary meaning; what a new step does is not guessed.
   - A message to an address that the user gives is a script that sends it there. Without an address an agent sends it, and the line under the sentence says that Kong does it by itself once it has the webhook address. An address that stands neither in the user's words nor in the drawing goes back to the model: a script must not write to one it made up.
@@ -251,7 +254,7 @@ Workflow is a side of the app beside Sessions, Bots, Tasks, and the scheduled ta
 - **What is picked stays picked.** The user can turn the chat to any project on any computer, and the Workflow that shows goes along, also one that another project keeps for itself: the picker names that project beside it. A Workflow whose computer goes away stays too, and the box says why it cannot start yet. It never gives way to another one unasked.
 - **Auto picks for the user.** It stands first in the picker, and is what a new chat's button puts on, where a computer in reach has an AI provider for work outside a chat. Once the user stops writing, a model reads the words with the name, the line, and the steps of each Workflow that counts in the project, and picks one. The line under the message box names it with the reason in a few words and "Pick another". Return before that waits for the pick and then sends. What the user picks by hand is never changed. Where nobody could read the words the Workflow that would be on without Auto shows, and the user sends once more.
 - **A Workflow that is on belongs to its chat, as the words written there do.** Another chat that shows in the same place has none, so a message never starts a run by surprise, and the first chat still has it when the user comes back. It is remembered while the app runs. A new chat begins without one.
-- **The run belongs to that chat**, so it is in the list of chats like any work: one line, with the chats of its nodes under it and a mark when it waits for the user. The first message is what is wanted. The chat's agent takes no turn for it; it reads the message with its next one.
+- **The run belongs to that chat**, so it is in the list of chats like any work: one line that says how far it is and carries the mark when it waits for the user. The chats of its nodes have no line there and are under **Helpers** in the chat's card ([session-list.md](session-list.md)). The first message is what is wanted. The chat's agent takes no turn for it; it reads the message with its next one.
 - **A task** opens a chat of its own beside it, as "New chat to work on it" does, with the Workflow on and the task's title in the box. The run belongs to that chat and counts for the task (7).
 - **A Bot** is told in its chat, in words. Its message box has no Workflow button. Which Workflow fits the Bot judges itself.
 - **A scheduled task and a routine** are set to a Workflow in their editor, since nobody writes a message when they are due.
@@ -263,7 +266,7 @@ Workflow is a side of the app beside Sessions, Bots, Tasks, and the scheduled ta
 - **What it is about goes with the page.** Another Workflow or run on the canvas turns the chat to that one's, with what was written there and not sent. One chat belongs to each; a new one is made with the first message. For a run that a chat started it is that chat.
 - **It opens by itself where there is room** for the list, the canvas, and a chat, and stays away once the user shut it, until they press "Say what to change". This is remembered on the device. On a phone the button opens it as a screen, with a line over the message box that leads back to the nodes.
 - **The agent changes it at once** and does not ask first whether it may, since a press takes it back. It answers in a sentence or two: what happens now that did not before, and where it goes when that fails. It does none of the Workflow's own work there.
-- **What changed is marked.** A bar over the canvas says it in a line, and each node that was added or changed has a ring and a tag until the user puts the bar away, changes something themselves, or half an hour has gone by. "Undo" takes the whole change back: a Workflow gets its version before as the next one, one of Kong's that got its first version this way goes back to Kong's, and in a run every node the change touched is put back (18.3). The corner's undo does the same for a Workflow. What an agent made from nothing is all new and is not marked.
+- **What changed is marked.** A bar over the canvas says it in a line, and each node that was added or changed has a ring and a tag until the user puts the bar away, changes something themselves, or half an hour has gone by. "Undo" takes the whole change back: a Workflow gets its version before as the next one, one of Kong's that got its first version this way goes back to Kong's, and in a run every node the change touched is put back (17.3). The corner's undo does the same for a Workflow. What an agent made from nothing is all new and is not marked.
 - **A new Workflow begins with a sentence.** The plus leads to an empty canvas that says so, with three sentences to begin with; a press writes one into the message box and sends nothing. The agent draws from what it knows and asks only what the drawing cannot do without. Once it is drawn the page and the chat are about it. "Draw it by hand" is there for who wants that. A phone opens the chat alone, with the same sentences.
 - **A chat of this kind** starts no Workflow and no hive and gets no worktree, and stands in the list of chats like any other.
 - **Its agent knows how a Workflow is drawn.** It has never seen one, so the first message brings the kinds of nodes, the wires, and a whole example with it (`flow_tool_drawing.go`). A drawing that does not add up is not kept: it goes back to the agent with what is wrong at which node, so that the user never finds a Workflow on the canvas that cannot start.
@@ -440,7 +443,7 @@ The end of a run that made something shows it, on the canvas, on the task it was
 - What the user was shown and left open with their own answer stands there as left open, with a button that makes a task of it. It does not count as settled. A run that only read and judged is told by its last judge, not by its plan.
 - The chat and the Bot of a run hear what the user answered last, so they do not tell a run that the user ended as one that ended without them.
 
-**Who tells the user that a run needs them.** The chat or the Bot that has the run is woken and tells them (18.3). For a run of a schedule or a task, or one whose chat is gone, Kong does: on the computer the user is at, else on the phone, there also when nobody answers on the computer. It says what is asked in the words of the card, is taken back once the run goes on, and leads to the run. It speaks up only when the user is needed, not when a run is over.
+**Who tells the user that a run needs them.** The chat or the Bot that has the run is woken and tells them (17.3). For a run of a schedule or a task, or one whose chat is gone, Kong does: on the computer the user is at, else on the phone, there also when nobody answers on the computer. It says what is asked in the words of the card, is taken back once the run goes on, and leads to the run. It speaks up only when the user is needed, not when a run is over.
 
 ### 7.4 Findings that become tasks
 
@@ -551,17 +554,13 @@ Three schema steps in `kong.db`:
 
 - **Types**: `internal/agentproto` (`Flow`, `FlowNode`, `FlowWire`, `FlowTemplate`, `FlowKind`, `FlowFinding`).
 - **Rules**: `internal/agentsvc/flow`, plain functions from records to state, from state to the next moves, and from a drawing to what does not add up in it (3.5), without time, network, or database, so they can be tested with random histories and random drawings.
-- **Engine**: a scheduler module after Orchestrator (order 40), with the hooks Goal and rooms use, plus one loop for commands, facts, and times. For time and senses it uses the loop of the Bot runtime ([bot-runtime-tech.md](bot-runtime-tech.md) 7).
+- **Engine**: a scheduler module after Room (order 40), with the hooks Goal and rooms use, plus one loop for commands, facts, and times. For time and senses it uses the loop of the Bot runtime ([bot-runtime-tech.md](bot-runtime-tech.md) 7).
 - **Scripts**: `internal/agentsvc/flow/script` hosts the engine behind one small interface, as `internal/genui/answerui` does, with its JIT never switched on. `kong` in a script calls the same functions as the `flow` tool and the control tools.
 - **Existing parts it uses**: `turnfacts` for checks and edits, worktree leases, the asks of [hive.md](hive.md) 5 for waking, the change ledger and links of tasks, notes between computers.
 - **App**: `internal/client/agentchat` for the flows of all computers, `internal/ui/workflows` to draw them. The canvas itself (moving, zooming, wires, the small map) is a part of `internal/ui/kit`, so other sides can use it.
 - **Calls**: `agent.flow.*` in `internal/kongd`. **Tool**: `internal/agentsvc/ctrlmcp`.
 
-## 12. Orchestrator stays
-
-The Orchestrator mode, two roles inside one chat, is something else. It stays as it is, with its name (编排 in Chinese). A chat has one of the two at a time.
-
-## 13. Invariants
+## 12. Invariants
 
 - A node is never judged by the session that did it.
 - The engine runs the nodes and wires the canvas shows. There is no second form of a flow.
@@ -580,7 +579,7 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - The engine knows no owner, agent, or kind of work by name.
 - A flow never closes a task.
 
-## 14. Not included
+## 13. Not included
 
 - Kong choosing by itself what to work on.
 - Wires for values: a node names the results it uses (5).
@@ -589,9 +588,9 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - Sharing templates with other people.
 - Splitting a task into smaller tasks: the session in charge opens a hive instead.
 
-## 15. Decisions
+## 14. Decisions
 
-### 15.1 Made by the user on 2026-12-26
+### 14.1 Made by the user on 2026-12-26
 
 - The work is a flow that can loop: a node is judged, goes back, and goes round until the goal holds.
 - It starts only when the user presses. Kong picks no work by itself.
@@ -601,7 +600,7 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - Ordinary sessions do the nodes; it does not have to be built on Goal.
 - Flows can be changed, and share templates.
 - A template is only a default: nothing in it is beyond leaving out, for an agent too. This replaced the proposal that an agent may only make a flow stricter.
-- The Orchestrator mode is not deleted and keeps its name; the new one is called Workflow.
+- The mode is called Workflow.
 - A flow works in a worktree by default (5).
 - What reaches others or cannot be undone (merging, deploying, sending, spending, deleting for good) needs the user's yes even where no node asks for it (6.4).
 - It is a layer of its own, and everything can use it.
@@ -618,7 +617,7 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - Decided on 2026-12-29, after the first real run: a Workflow is to be worked with in words, as one works with an agent. A question brings what it takes to answer it; words in the message box answer it, and an empty Return never does; Auto picks the Workflow and says why; a chat beside the canvas changes a Workflow or a run and makes new ones, what it changed is marked and can be undone; a run with full access asks for no command; a node says in plain words what it does; an end shows what came of it; a run of a schedule or a task tells the user when it needs them. The Code review of 4.1 comes with it. Agreed as real renders showed it (4.6 to 4.8, 7.1 to 7.3).
 - Build it (said after the points above of 2026-12-26). The points of 15.2 are built as proposed, and each stays the user's to change.
 
-### 15.2 Proposed here, built as proposed, the user's to change
+### 14.2 Proposed here, built as proposed, the user's to change
 
 - Kong suggests changes to a template and makes none (4.4).
 - How Kong learns (4.4, 18.3): it counts for each Workflow, and for one that comes with Kong for each project; it looks at the newest ten runs and offers what three of them did; the offer stands in the list of what a run changed, with a dot on the count. What a run of one of Kong's Workflows changes goes, from now on, into its project's own version (4.2).
@@ -638,18 +637,18 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - A Bot's runs (7, 18.3): they live on the Bot's computer and work in a project there or in the folder the Bots share. A run the user asked for ends only on their word; one the Bot or its routine began by itself, the Bot may end. A Bot can never say yes ahead to what reaches others: that is on the routine's page, for the user alone, and the same holds for scheduled tasks. A routine has one run at a time. At most three lines stand above a Bot's message box, the ones that ask first. Deleting a Bot leaves its runs to finish; nobody is told how they end.
 - Kong already shows Claude Code's own subagent runs as "Workflow" ("工作流" in Chinese). They become "Claude workflow" ("Claude 工作流"), so that Workflow means one thing.
 
-## 16. Review groups
+## 15. Review groups
 
-1. **Rules**: records, state, next moves, progress, and what does not add up in a drawing; random histories and drawings hold the invariants of section 13. Built.
-2. **Engine**: sessions for nodes, commands, going back, ways side by side, waiting, restarts; tried with fake agents and with real Codex. Built and tried both ways, with real Codex on one computer only (18).
-3. **Rules and scripts**: the engine behind its interface, `kong` for scripts, grants, recorded calls and running again after a restart, trials; tried with scripts that misbehave. Built (18); not tried with a real agent or against a real address.
-4. **Canvas**: the part in kit (moving, zooming, wires, the small map), then the Workflow side: drawing, changing, following a run. Built so far: looking at a Workflow, starting it, following and steering a run, and changing a Workflow on its canvas, on the desktop and on the phone (18). 18.2 lists what changing still lacks.
-5. **Templates**: those of 4.1, own ones, the user's own nodes, fitting, learning. Built: those of 4.1, own ones, the user's own nodes in the app, the list of versions, a run kept as a Workflow, fitting with "From now on", a project's own version, and learning (18).
-6. **Tasks and chats**: starting, following, answering, on desktop and phone. Built (18).
-7. **Schedules, Bots, and hives.** Built: scheduled tasks, hives for nodes, Bots with their routines, the fact "something happened", and cost by node and round. Built (18).
-8. **Several computers**, and copies for nodes side by side. Built (18); tried on whole servers with stand-in agents, not with real ones.
+1. **Rules**: records, state, next moves, progress, and what does not add up in a drawing; random histories and drawings hold the invariants of section 12. Built.
+2. **Engine**: sessions for nodes, commands, going back, ways side by side, waiting, restarts; tried with fake agents and with real Codex. Built and tried both ways, with real Codex on one computer only (17).
+3. **Rules and scripts**: the engine behind its interface, `kong` for scripts, grants, recorded calls and running again after a restart, trials; tried with scripts that misbehave. Built (17); not tried with a real agent or against a real address.
+4. **Canvas**: the part in kit (moving, zooming, wires, the small map), then the Workflow side: drawing, changing, following a run. Built so far: looking at a Workflow, starting it, following and steering a run, and changing a Workflow on its canvas, on the desktop and on the phone (17). 18.2 lists what changing still lacks.
+5. **Templates**: those of 4.1, own ones, the user's own nodes, fitting, learning. Built: those of 4.1, own ones, the user's own nodes in the app, the list of versions, a run kept as a Workflow, fitting with "From now on", a project's own version, and learning (17).
+6. **Tasks and chats**: starting, following, answering, on desktop and phone. Built (17).
+7. **Schedules, Bots, and hives.** Built: scheduled tasks, hives for nodes, Bots with their routines, the fact "something happened", and cost by node and round. Built (17).
+8. **Several computers**, and copies for nodes side by side. Built (17); tried on whole servers with stand-in agents, not with real ones.
 
-## 17. Not proven yet
+## 16. Not proven yet
 
 - Whether findings can be compared reliably enough to notice going in circles, when a failing command words its output differently each time. To be tried on recorded failures before group 2.
 - Whether reviewers keep to findings and remarks, or need a second look at their verdicts.
@@ -658,14 +657,14 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - Starting over (6.5) puts the folder back and rewinds or replaces the session. Rewinding is built for chats ([rollback.md](rollback.md)); whether it holds for a node's session in the middle of a flow, with every agent, is not tried.
 - Whether a reviewing session names the right reason when a judge has several ways back, or sends too much back to the plan.
 - moejs is young (first commit 2026-09-24), in alpha, with one main author, and Kong pins `v0.2.0-alpha.4`, two versions behind. So far Kong uses it to draw a block for moments. A script that waits for hours inside the server is a heavier use and is not tried.
-- Whether rules and scripts written from one sentence are right often enough that the user need not read them. With a small model (18.4) they were for plain facts. Vague words still come to other folders from one time to the next: "the network code" was 4 files once and 235 another time. The line under the rule that says which files it means (3.6) is the guard, and whether users read it is open.
-- A script that is changed while it runs: its recorded calls no longer fit. Built: the node fails and says to run it again (18.3). Keeping the answers of the calls that stayed the same was not built.
+- Whether rules and scripts written from one sentence are right often enough that the user need not read them. With a small model (17.4) they were for plain facts. Vague words still come to other folders from one time to the next: "the network code" was 4 files once and 235 another time. The line under the rule that says which files it means (3.6) is the guard, and whether users read it is open.
+- A script that is changed while it runs: its recorded calls no longer fit. Built: the node fails and says to run it again (17.3). Keeping the answers of the calls that stayed the same was not built.
 - Running a script again gives the same only when the time and random numbers come from Kong. The engine takes its clock from the host; a source of random numbers was not looked at.
 - Which libraries can come in. Measured on 2026-12-26: layout libraries from npm run in moejs as they are. dagre 3.1.5 (MIT, 107 KB) lays out Development in 3 to 4 ms. elkjs 0.12.2 (EPL-2.0, 1.6 MB) compiles in about 150 ms and lays it out in 65 to 135 ms with wires routed around the nodes, once it is given `global`, `self`, and an empty `console`; its routes need tuning before they look right. Libraries that draw a canvas (React Flow, tldraw, X6) need a page and do not run in moejs: they would run in a web view, which Kong can place under its own drawing.
 
-## 18. As built
+## 17. As built
 
-### 18.1 What is there
+### 17.1 What is there
 
 - **Rules** (`internal/agentsvc/flow`): records, state, the next moves, progress instead of a limit, going back in all the ways of 6.5, the marks of a drawing that does not add up, templates with their versions, and the six Workflows that come with Kong.
 - **Engine** (`internal/agentsvc/sched/workflow`, scheduler module `workflow`, order 40): a session for each Agent and Review node, commands run by Kong, the items of a task, the state of a pull or merge request, waiting for a time, a Workflow as a node, Each, pausing, restarts, a worktree of the run's own, snapshots.
@@ -685,7 +684,7 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - **The phone page** (`internal/ui/workflows/phone.go`): the second page of the Tasks tab, reached by its name in the top bar, with the two sides of the list, the runs and the Workflows. The orb starts a run: it opens a new chat with the Workflow to begin with on, as Start in the strip of every Workflow does with that one. A run or a Workflow opens as a screen with the small map, and under it the nodes in order as cards: who works, how it stands, the last finding, and the ways back. Over all that stand the task the run is for and what the run asks, with its answers: a node that asks may be the tenth of the list. A press on a card opens the node's sheet, with the same content as the desktop's panel and its buttons. A press on the map opens the canvas, which is moved and zoomed with fingers; "Nodes" leads back to the list. A Workflow grows from the list: a button before the last End, or "Add a node after it" in a node's sheet, opens the sheet of kinds with a field for a sentence. "Add a way" in a node's sheet draws a wire to another node, and the menu of the strip takes a change back and makes it again.
 - **A task handed to a Workflow** ([tasks.md](tasks.md) 8 and 10.5). The computer that runs it links the run to the task, tells it how the run stands, and moves it to the stage the run enters (`internal/agentsvc/issue_flows.go`); the chats of the nodes work on the task. The task's page has a Workflow part (`internal/ui/workflows/owner.go`, drawn through the page's host): the line that hands the task over, which opens a chat of the task with a Workflow on, and for a run its head with pause, resume, and End, a small map with named nodes, the nodes as lines, and the answers of a node that asks. The list of tasks and the timeline name the run in words of their own. An agent hands a task over with `start` and `task` of the tool. The rows, the cards, and the window of a new task hand over too (`internal/ui/issues/workflow.go`), and moving, closing, or deleting a task asks about its run there. Which task a run counts for, and what the task keeps of a run that is over, is in `internal/agentsvc/flow_task.go`.
 - **Findings as tasks** (7.4): `internal/agentsvc/flow_file.go` with the record `filed`, the call `agent.flow.make_tasks`, and `internal/ui/workflows/file.go`.
-- **A chat that hands its work to a Workflow** (section 7 and 4.7). The Workflow button of the message box, or `/workflow`, has the next message start a run of the chat. While the run is under way it is a line over the message box (`workflows.RenderOwner` with `Fold`, drawn through the chat's host): the Workflow, where it stands, pause, resume, and a menu with the canvas and End; a press opens it to the small map and the nodes, and a node that asks shows with its answers also while the line is shut. The chats of its nodes stand under the chat in the list. The computer that keeps the chat wakes it when the run asks the user, was paused by somebody else, or is over (`internal/agentsvc/flow_news.go`), and the chat shows that as a note that names the Workflow. An agent starts a run for its chat with `start` of the tool, in the user's words.
+- **A chat that hands its work to a Workflow** (section 7 and 4.7). The Workflow button of the message box, or `/workflow`, has the next message start a run of the chat. While the run is under way it is a line over the message box (`workflows.RenderOwner` with `Fold`, drawn through the chat's host): the Workflow, where it stands, pause, resume, and a menu with the canvas and End; a press opens it to the small map and the nodes, and a node that asks shows with its answers also while the line is shut. The chats of its nodes are in the chat's card. The computer that keeps the chat wakes it when the run asks the user, was paused by somebody else, or is over (`internal/agentsvc/flow_news.go`), and the chat shows that as a note that names the Workflow. An agent starts a run for its chat with `start` of the tool, in the user's words.
 - **A scheduled task that starts a Workflow** (section 7; `internal/agentsvc/schedule_flows.go`, the app in `internal/ui/workflows/schedule.go` and the editor and list of the scheduled tasks). The editor has a Workflow field under the project: none, or one of those the project's computer has. With one the fields of a chat and "Runs on" go away, the agent and its models are those of the project's computer, and the field asks two things more: one run at a time, and which nodes that reach others go on without asking, each with a switch. The list shows the Workflow as a tag that leads to it, and for the last run where it stands now, with a link to its canvas. The strip of a run on the Workflow side names what it belongs to, a task, a chat, or a scheduled task, and leads there. An agent does the same with `workflow` and `said` of `schedule_save`: naming a Workflow or saying yes to a node needs the user's own words, as starting a run does; taking it away or switching one at a time does not.
 - **A Bot that hands work to a Workflow** (section 7; `internal/agentsvc/bots_flows.go`). The Bot starts one with `work` and `workflow`, in place of a helper, when the user asks for it or by itself. Every run under way is a line above the message box, called after what it is for, with its answers where it asks; past three lines a last one leads to the Workflow side. Kong wakes the Bot when a run asks, stands still, or is over, with what the nodes said, and the Bot tells the user in its own words. The user answers on the line or in words, which the Bot passes on with `answer`. On its canvas a run names the Bot and leads to its chat.
 - **A routine that starts a Workflow** (`internal/agentsvc/bots_routine_flows.go`). The editor of a routine has a Workflow field under the instruction: none, or one of the Bot's computer, with the project its runs work in and the yes ahead to nodes that reach others. The routine's page names it, and each run in its history has a tag that says where the Workflow run stands and leads to it. A Bot sets the same with `workflow` and `project` of its `routine` tool, but not the yes.
@@ -705,7 +704,7 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - **What came of a run** (7.3; `agentproto.Flow.Outcome`, `internal/ui/workflows/made.go`), **what a node does now** (`internal/agentsvc/flow_doing.go`), and **the notices** (`internal/agentsvc/flow_notice.go`, `flow_notices.go`), which go the way of a Bot's messages.
 - **The chat beside the canvas** (4.8; `internal/agentsvc/flow_talk.go`, `internal/ui/workflows/talk.go` and `news.go`, `internal/ui/workspace/workflow_talk.go`, `internal/ui/chat/flow_talk.go`). It is a tab of the page's Right Panel. A session carries what it is about (`FlowTalk`), and its agent is told with each message. A Workflow that an agent kept names the chat (`by`) and the nodes it changed (`news`).
 
-### 18.2 What is not there yet
+### 17.2 What is not there yet
 
 - Of changing a Workflow on the canvas: the kinds Wait, Each, and Workflow in the menu, and the nodes inside an Each; the agents Kong may change to; the answers of an Ask node; when a node is needed; dragging the end of a wire to another node; trying a command; and keys for delete and undo. Nodes are painted and are not yet in the tree that screen readers read.
 - Of fitting (4.3 to 4.5): the canvas of a run is not changed by hand in the app. Its nodes and wires are changed by agents and by putting a node back.
@@ -721,7 +720,7 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - Of waiting for something to happen (3.4): conditions of this kind are written by agents only; the app shows them. What a sense brings is matched by a pattern and never judged in words: a review or a Branch after the wait does that. No page behind a sign-in and no app of the user was watched by a run yet, and no service outside called one.
 - Of Bots (section 7): the Bot's profile lists the chats of the nodes with its other sessions and has no list of runs. No run of a Bot was tried with a real model.
 
-### 18.3 Rules settled while building
+### 17.3 Rules settled while building
 
 **Starting**
 
@@ -865,7 +864,7 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
 - The task moves to the stage the run enters when it still has the run working on it and its project has a stage of that name. A run that began before Kong started moves the task when it moves on, not when Kong comes back. The change is signed by Kong and names the run.
 - A session that does a node of a task's run works on the task, from a fact, and carries its seat (the run and the node). The page shows such a chat with the run and not among the chats; the run of the task itself is not among the links.
 - "Hand over" opens the chat that "New chat to work on it" opens, beside the task on the desktop and as a screen of the task on the phone, with a Workflow on and the task's title in the box to be sent or written anew. The project, and by that the computer, is the one such a chat has.
-- **A run started in a chat that works on a task belongs to the chat and counts for the task** (`FlowOwner.Task`): it is the line over that chat's message box and wakes the chat, and the task links it, follows its stage, shows it on its page, and has no other run meanwhile. The chats of its nodes stand under the chat and work on the task. An agent of such a chat that starts one does the same. A run a schedule or an agent elsewhere starts for a task by name belongs to the task itself.
+- **A run started in a chat that works on a task belongs to the chat and counts for the task** (`FlowOwner.Task`): it is the line over that chat's message box and wakes the chat, and the task links it, follows its stage, shows it on its page, and has no other run meanwhile. The chats of its nodes belong to the chat and work on the task. An agent of such a chat that starts one does the same. A run a schedule or an agent elsewhere starts for a task by name belongs to the task itself.
 - **The task's own computer keeps the stage.** The computer of the run sends the name of the stage it entered, and that of the task finds the project's spelling of it and sees whether the run still works on the task. Decided where the run is, the stage was lost when the link had not yet come back.
 - **What a run made is one comment by Kong**, named after the run: the sentence the user was shown, what was done with it, and the pictures, which are copied to the task. It is sent once for each end. The line of the timeline that says the run is over is left out right before it.
 - **"Is this task done?"** shows on the task once a run for it came to its end by itself and nothing works on it any more, as for a merged request. "Not now" is kept, for all that had finished by then.
@@ -972,7 +971,7 @@ The Orchestrator mode, two roles inside one chat, is something else. It stays as
   - A schedule of a project with its own version of the Workflow runs that one (4.2), and its editor shows the nodes of that one.
   - The chats of the nodes are not the schedule's: none is bound to it, and its note about a settled chat is not used.
 
-### 18.4 Tried live
+### 17.4 Tried live
 
 On 2026-12-27, on a throwaway Kong server with its own data, real Codex sessions (a small model, never Claude), and a toy Git project. Each run was Start, Build (a session), Check (commands Kong runs), Review (another session, read only), End.
 

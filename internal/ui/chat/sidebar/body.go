@@ -1,6 +1,7 @@
 package sidebar
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -12,7 +13,9 @@ import (
 func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topPadding float32) {
 	tx := s.h.Tx(c)
 	sideTones := kit.AgentSidebarTextTones(t, p)
-	activeSessionID := s.h.ActiveSidebarSessionID()
+	openID := s.h.ActiveSidebarSessionID()
+	// The row that has the open chat shows as the open one.
+	activeSessionID := cmp.Or(s.h.SessionRows().Row(openID), openID)
 
 	s.shelves.HoveredSessionID = ""
 	s.shelves.HoveredProjectID = ""
@@ -27,7 +30,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 
 		if s.h.HasRemoteHosts() || len(s.h.IndexProjects()) > 0 {
 			if s.searching() {
-				s.renderAgentSidebarSearchResults(c, t, p, tx, activeSessionID)
+				s.renderAgentSidebarSearchResults(c, t, p, tx, openID)
 			} else {
 				if s.shelves.LastAutoExpandedChildID != "" && s.shelves.LastAutoExpandedChildID != activeSessionID {
 					s.shelves.LastAutoExpandedChildID = ""
@@ -323,6 +326,15 @@ func (s *Controller) BucketsSignature() uint64 {
 		mixStrFast(sess.WorktreePath)
 		mixStrFast(sess.PinOrderKey)
 		mixStrFast(sess.ScheduledTaskID)
+		mixStrFast(sess.BotID)
+		mixStrFast(sess.FlowSteps)
+		if seat := sess.Schedulers.Flow; seat != nil {
+			mixStrFast(seat.Flow)
+			mixStrFast(seat.Schedule)
+		}
+		if m := sess.ProviderSubagent; m != nil {
+			mixStrFast(m.Status)
+		}
 		mixStrFast(sess.Lineage.Kind)
 		mixStrFast(sess.Lineage.ParentSessionID)
 		mixStrFast(sess.Lineage.ForkedFromID)
@@ -383,6 +395,12 @@ func (s *Controller) BucketsSignature() uint64 {
 			if sess.Triage.PlanReady {
 				flags |= 512
 			}
+		}
+		if sess.ShowInSessions {
+			flags |= 2048
+		}
+		if sess.Lineage.ReportsBack {
+			flags |= 4096
 		}
 		mix(flags)
 	}

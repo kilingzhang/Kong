@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -295,6 +296,8 @@ func (d *Controller) deviceLinkStatus(tx locales.Messages, p kit.Palette, item d
 			st.word += " · " + tx.DevicesStatusSlowLink()
 		}
 		return st
+	case d.host.WakeState(rec.ID) == gateway.WakeTrying:
+		return deviceStatus{dot: p.Warning, pulsing: true, word: tx.DevicesStatusWaking(), known: true}
 	case conn.Connecting:
 		return deviceStatus{dot: p.Warning, pulsing: true, word: tx.SidebarConnecting(), known: true}
 	}
@@ -307,23 +310,7 @@ func offlineWord(tx locales.Messages, now time.Time, pres PresenceView) string {
 	if pres.LastSeenMs <= 0 {
 		return tx.DevicesStatusOffline()
 	}
-	return tx.DevicesStatusOfflineSeen(lastSeenStamp(tx, now, pres.LastSeenMs))
-}
-
-func lastSeenStamp(tx locales.Messages, now time.Time, lastSeenMs int64) string {
-	seenAt := time.UnixMilli(lastSeenMs)
-	elapsed := max(now.Sub(seenAt), 0)
-	switch {
-	case elapsed < time.Minute:
-		return tx.RemoteLastSeenMinsFmt(1)
-	case elapsed < time.Hour:
-		return tx.RemoteLastSeenMinsFmt(int(elapsed.Minutes()))
-	case elapsed < 6*time.Hour:
-		return tx.RemoteLastSeenHoursFmt(int(elapsed.Hours()))
-	case seenAt.Year() == now.Year() && seenAt.YearDay() == now.YearDay():
-		return seenAt.Local().Format("15:04")
-	}
-	return seenAt.Local().Format("01/02 15:04")
+	return tx.DevicesStatusOfflineSeen(kit.LastSeenStamp(tx, now, pres.LastSeenMs))
 }
 
 // OpenDevicePage opens Settings › Devices › {device}.
@@ -478,7 +465,7 @@ func (d *Controller) renderDevicePageHeader(c *ui.Context, p kit.Palette, card u
 				})
 			})
 		})
-		if sentence := d.deviceProblem(tx, st); sentence != "" {
+		if sentence := d.deviceProblem(tx, item, st); sentence != "" {
 			kit.SettingsRule(c, p)
 			kit.SettingsRow(c, p, sentence, "", func() { d.renderDeviceProblemButton(c, p, tx, item, st) })
 		}

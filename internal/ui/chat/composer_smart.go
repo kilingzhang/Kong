@@ -14,18 +14,17 @@ import (
 type AgentSlashCmdID string
 
 const (
-	AgentSlashCompact      AgentSlashCmdID = "compact"
-	agentSlashNew          AgentSlashCmdID = "new"
-	agentSlashClear        AgentSlashCmdID = "clear"
-	AgentSlashReview       AgentSlashCmdID = "review"
-	AgentSlashHooks        AgentSlashCmdID = "hooks"
-	AgentSlashFork         AgentSlashCmdID = "fork"
-	agentSlashBtw          AgentSlashCmdID = "btw"
-	AgentSlashRollback     AgentSlashCmdID = "rollback"
-	AgentSlashGoal         AgentSlashCmdID = "goal"
-	AgentSlashOrchestrator AgentSlashCmdID = "orchestrator"
-	AgentSlashHive         AgentSlashCmdID = "hive"
-	AgentSlashWorkflow     AgentSlashCmdID = "workflow"
+	AgentSlashCompact  AgentSlashCmdID = "compact"
+	agentSlashNew      AgentSlashCmdID = "new"
+	agentSlashClear    AgentSlashCmdID = "clear"
+	AgentSlashReview   AgentSlashCmdID = "review"
+	AgentSlashHooks    AgentSlashCmdID = "hooks"
+	AgentSlashFork     AgentSlashCmdID = "fork"
+	agentSlashBtw      AgentSlashCmdID = "btw"
+	AgentSlashRollback AgentSlashCmdID = "rollback"
+	AgentSlashGoal     AgentSlashCmdID = "goal"
+	AgentSlashHive     AgentSlashCmdID = "hive"
+	AgentSlashWorkflow AgentSlashCmdID = "workflow"
 )
 
 type AgentComposerTrigger struct {

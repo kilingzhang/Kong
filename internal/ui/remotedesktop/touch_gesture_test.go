@@ -96,28 +96,9 @@ func TestTouchGestureTapAndStationaryLongPress(t *testing.T) {
 	}
 }
 
-func TestTouchGestureClassicModeToggleAndCancel(t *testing.T) {
+func TestTouchGestureCancelEndsTheScroll(t *testing.T) {
 	var g rdTouchGestureState
 	t0 := time.Unix(1_700_000_000, 0)
-
-	if mode := g.toggleMode(); mode != rdTouchDragClassic || !g.isClassicDrag() {
-		t.Fatalf("toggleMode = %q classic=%v, want classic", mode, g.isClassicDrag())
-	}
-
-	// In classic mode, immediate >= 12pt slide enters left-drag instead of scroll.
-	g.begin(rdTouchPointArgs{x: 100, y: 100, nx: 0.3, ny: 0.3, displayID: 1, now: t0})
-	evs := g.move(rdTouchPointArgs{x: 118, y: 100, nx: 0.4, ny: 0.3, displayID: 1, now: t0.Add(40 * time.Millisecond)})
-	if g.phase != rdTouchPhaseDrag || len(evs) != 2 || evs[0].Kind != "mouse_down" || evs[0].Button != "left" {
-		t.Fatalf("classic mode move mismatch: phase=%v evs=%+v", g.phase, evs)
-	}
-	if cancelEvs := g.cancel(rdTouchPointArgs{nx: 0.4, ny: 0.3, displayID: 1}); len(cancelEvs) != 1 || cancelEvs[0].Kind != "mouse_up" {
-		t.Fatalf("cancel drag = %+v, want mouse_up", cancelEvs)
-	}
-
-	// Toggle back to anti-drag and verify scroll cancel emits cancelled phase.
-	if mode := g.toggleMode(); mode != rdTouchDragAntiDrag || g.isClassicDrag() {
-		t.Fatalf("second toggleMode = %q classic=%v, want anti_drag", mode, g.isClassicDrag())
-	}
 	g.begin(rdTouchPointArgs{x: 100, y: 100, nx: 0.3, ny: 0.3, displayID: 1, now: t0})
 	_ = g.move(rdTouchPointArgs{x: 100, y: 120, nx: 0.3, ny: 0.4, displayID: 1, now: t0.Add(60 * time.Millisecond)})
 	if cancelEvs := g.cancel(rdTouchPointArgs{nx: 0.3, ny: 0.4, displayID: 1}); len(cancelEvs) != 1 || cancelEvs[0].Kind != "scroll" || cancelEvs[0].ScrollPhase != "cancelled" {
@@ -125,10 +106,11 @@ func TestTouchGestureClassicModeToggleAndCancel(t *testing.T) {
 	}
 }
 
-func TestControllerTouchGestureWiringAndUIPill(t *testing.T) {
+// In an app a sliding finger scrolls. In the whole computer it looks around,
+// and only a finger that rested first drags what lies under it.
+func TestPhoneFingerScrollsAnAppAndLooksAroundTheComputer(t *testing.T) {
 	r, h := newTestController(t)
-	h.lang = "zh-Hans"
-	h.desktop = false
+	h.desktop, h.phone = false, true
 	st := r.remoteDesktopState()
 	st.open = true
 	st.gen = 1
@@ -138,51 +120,56 @@ func TestControllerTouchGestureWiringAndUIPill(t *testing.T) {
 	st.leaseID = "lease-touch"
 	st.stream = &kongrpc.RemoteHostStream{}
 	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Width: 1920, Height: 1080, IsMain: true}}
 	st.decoder.frameW, st.decoder.frameH = 1920, 1080
 	st.decoder.jpeg = makeMockRemoteMacScreen(640, 360)
 	st.appLib.viewMode = rdViewModeDesktop
-	st.cursorClip.trackpadMode = false
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		h.ViewportSize(c)
 		r.remoteDesktopDialog(c, kit.Colors(true))
 	}, 390, 844)
 	tt.Frame()
-	if !tt.HasText(h.Msg().RemoteDesktopTouchModeAntiShort()) {
-		t.Fatalf("expected direct-touch anti-drag pill %q; texts=%v", h.Msg().RemoteDesktopTouchModeAntiShort(), tt.Texts())
-	}
-	tt.Click(h.Msg().RemoteDesktopTouchModeAntiShort())
 	tt.Frame()
-	if !st.cursorClip.touch.isClassicDrag() || !tt.HasText(h.Msg().RemoteDesktopTouchModeClassicShort()) {
-		t.Fatalf("expected classic drag pill after click; classic=%v texts=%v", st.cursorClip.touch.isClassicDrag(), tt.Texts())
+
+	t0 := time.Unix(1_700_000_000, 0)
+	slide := func(view ui.Rect, rest time.Duration) rdTouchGesturePhase {
+		t.Helper()
+		touch := func(kind ui.InputKind, y float32, at time.Duration) {
+			t.Helper()
+			if !r.remoteDesktopHandleTouchInput(ui.InputEvent{Kind: kind, Pointer: ui.PointerTouch, X: 195, Y: y, Time: t0.Add(at)}, view) {
+				t.Fatalf("touch %v was not taken", kind)
+			}
+		}
+		touch(ui.InputPointerDown, 300, 0)
+		touch(ui.InputPointerMove, 330, rest+50*time.Millisecond)
+		during := st.cursorClip.touch.phase
+		touch(ui.InputPointerUp, 330, rest+100*time.Millisecond)
+		if st.cursorClip.touch.phase != rdTouchPhaseIdle {
+			t.Fatalf("touch phase after lift = %v, want idle", st.cursorClip.touch.phase)
+		}
+		return during
 	}
-	tt.Click(h.Msg().RemoteDesktopTouchModeClassicShort())
-	tt.Frame()
-	if st.cursorClip.touch.isClassicDrag() {
-		t.Fatalf("expected second click to restore anti-drag mode")
+	part := st.phone.lookView
+	if part.W != 390 || part.H < 300 {
+		t.Fatalf("the part at reading size is %+v", part)
+	}
+	panBefore := st.softKB.panY
+	if got := slide(part, 0); got != rdTouchPhasePan {
+		t.Fatalf("a slide over the whole computer is phase %v, want looking around", got)
+	}
+	if st.softKB.panY <= panBefore {
+		t.Fatalf("the picture did not follow the finger: pan %v, was %v", st.softKB.panY, panBefore)
+	}
+	if got := slide(part, 500*time.Millisecond); got != rdTouchPhaseDrag {
+		t.Fatalf("a slide after resting is phase %v, want a drag", got)
 	}
 
-	view := ui.Rect{W: 390, H: 844}
-	t0 := time.Unix(1_700_000_000, 0)
-	if !r.remoteDesktopHandleTouchInput(ui.InputEvent{
-		Kind: ui.InputPointerDown, Pointer: ui.PointerTouch, X: 195, Y: 422, Time: t0,
-	}, view) {
-		t.Fatal("expected PointerTouch down to be handled")
-	}
-	if !r.remoteDesktopHandleTouchInput(ui.InputEvent{
-		Kind: ui.InputPointerMove, Pointer: ui.PointerTouch, X: 195, Y: 450, Time: t0.Add(100 * time.Millisecond),
-	}, view) {
-		t.Fatal("expected PointerTouch move to be handled")
-	}
-	if st.cursorClip.touch.phase != rdTouchPhaseScroll {
-		t.Fatalf("touch phase = %v, want rdTouchPhaseScroll", st.cursorClip.touch.phase)
-	}
-	if !r.remoteDesktopHandleTouchInput(ui.InputEvent{
-		Kind: ui.InputPointerUp, Pointer: ui.PointerTouch, X: 195, Y: 450, Time: t0.Add(150 * time.Millisecond),
-	}, view) {
-		t.Fatal("expected PointerTouch up to be handled")
-	}
-	if st.cursorClip.touch.phase != rdTouchPhaseIdle {
-		t.Fatalf("touch phase after lift = %v, want idle", st.cursorClip.touch.phase)
+	st.appLib.viewMode = rdViewModeApp
+	st.appLib.appModeHome = false
+	st.appLib.activeAppWindow = &kongproto.RemoteHostWindow{ID: 4, PID: 40, AppName: "Notes"}
+	tt.Frame()
+	if got := slide(ui.Rect{W: 390, H: 687}, 0); got != rdTouchPhaseScroll {
+		t.Fatalf("a slide over an app is phase %v, want a scroll", got)
 	}
 }

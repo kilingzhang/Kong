@@ -23,7 +23,7 @@ func TestSplitResizeOvershootPauseSettleAndZeroIdleFrames(t *testing.T) {
 	if !a.executeShortcut("pane.split.right") {
 		t.Fatal("pane.split.right failed")
 	}
-	tt.Frame()
+	panesSettle(tt)
 
 	win := a.layout.ActiveWindow()
 	root := win.Layers[0].Layout
@@ -92,7 +92,7 @@ func TestSplitResizeDoubleClickAndKeyboard(t *testing.T) {
 	if !a.executeShortcut("pane.split.right") {
 		t.Fatal("pane.split.right failed")
 	}
-	tt.Frame()
+	panesSettle(tt)
 	root := a.layout.ActiveWindow().Layers[0].Layout
 
 	leftBefore, _ := splitPaneBounds(t, tt, "Content Pane")
@@ -179,7 +179,7 @@ func TestSplitResizeFreezesChineseChatTranscript(t *testing.T) {
 	if !a.executeShortcut("pane.split.right") {
 		t.Fatal("pane.split.right failed")
 	}
-	tt.Frame()
+	panesSettle(tt)
 
 	leftPane, _ := splitPaneBounds(t, tt, "Content Pane")
 	initialColW := observedColW

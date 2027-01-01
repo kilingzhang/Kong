@@ -7,6 +7,11 @@ import (
 )
 
 func (a *Controller) BindMobileAttachmentPickerSheet(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
+	a.Host.AttachAdaptiveMenuButton(c, p, btn, "attach-picker-sheet-"+blockID, a.Host.Msg().AgentAttachFiles(), a.attachItems(blockID))
+}
+
+// attachItems are the ways to attach something to a message on a phone.
+func (a *Controller) attachItems(blockID string) []kit.ActionSheetItem {
 	tx := a.Host.Msg()
 	photoIcon, cameraIcon, fileIcon := kit.FileImageIcon, kit.RDCameraIcon, kit.FileDocIcon
 	items := []kit.ActionSheetItem{{
@@ -30,5 +35,5 @@ func (a *Controller) BindMobileAttachmentPickerSheet(c *ui.Context, p kit.Palett
 			Run: func() { a.Host.Voice().ToggleVoiceRecord(blockID) },
 		})
 	}
-	a.Host.AttachAdaptiveMenuButton(c, p, btn, "attach-picker-sheet-"+blockID, tx.AgentAttachFiles(), items)
+	return items
 }

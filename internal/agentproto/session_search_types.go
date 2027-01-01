@@ -38,8 +38,53 @@ func NextSessionSearchScope(scope SessionSearchScope) SessionSearchScope {
 	}
 }
 
+// Who opened the chats that a list or a search returns.
+const (
+	OpenedByAll    = "all"
+	OpenedByUser   = "user"   // those with a row of their own in the user's list
+	OpenedByAgents = "agents" // those that work for another chat, a run, a schedule or a Bot
+)
+
+// NormalizeOpenedBy maps unknown values to all.
+func NormalizeOpenedBy(raw string) string {
+	switch by := strings.ToLower(strings.TrimSpace(raw)); by {
+	case OpenedByUser, OpenedByAgents:
+		return by
+	}
+	return OpenedByAll
+}
+
+// NextOpenedBy cycles all -> user -> agents -> all.
+func NextOpenedBy(by string) string {
+	switch NormalizeOpenedBy(by) {
+	case OpenedByAll:
+		return OpenedByUser
+	case OpenedByUser:
+		return OpenedByAgents
+	}
+	return OpenedByAll
+}
+
+// WasOpenedBy reports whether a chat is one of those that by names.
+func WasOpenedBy(s *Session, by string) bool {
+	by = NormalizeOpenedBy(by)
+	return by == OpenedByAll || (by == OpenedByUser) == InUserList(s)
+}
+
+// CompareInList puts the chats the user has in their list before the others.
+func CompareInList(a, b *Session) int {
+	switch mine := InUserList(a); {
+	case mine == InUserList(b):
+		return 0
+	case mine:
+		return -1
+	}
+	return 1
+}
+
 // SessionInSearchScope reports whether sess belongs to scope by lifecycle state.
-// Callers still filter hidden children, empty sessions, and project/machine filters.
+// A helper settles by itself, which does not say that the user is done with it,
+// so it counts as active until it is in the archive. Callers still filter hidden children, empty sessions, and project/machine filters.
 func SessionInSearchScope(sess Session, scope SessionSearchScope) bool {
 	archived := sess.ArchivedAt != nil || sess.Status == "archived"
 	if archived {
@@ -47,7 +92,7 @@ func SessionInSearchScope(sess Session, scope SessionSearchScope) bool {
 	}
 	switch NormalizeSessionSearchScope(string(scope)) {
 	case SessionSearchScopeActive:
-		return sess.SettledAt == nil
+		return sess.SettledAt == nil || sess.IsHelper()
 	default:
 		return true
 	}
@@ -58,8 +103,10 @@ type SessionSearchInput struct {
 	Query      string             `json:"query"`
 	Scope      SessionSearchScope `json:"scope,omitempty"`
 	SessionIDs []string           `json:"session_ids,omitempty"`
-	Semantic   bool               `json:"semantic,omitempty"`
-	Limit      int                `json:"limit,omitempty"`
+	// OpenedBy is one of the OpenedBy constants, all of them when empty.
+	OpenedBy string `json:"opened_by,omitempty"`
+	Semantic bool   `json:"semantic,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
 }
 
 // SessionSearchHit is one matching session plus the evidence that matched.

@@ -379,6 +379,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		return nil, err
 	}
 	agentSvc.ReconcilePendingSessionWakes()
+	agentSvc.StartPuttingAway()
 	if s.sched != nil && s.sched.Room != nil {
 		if err := s.sched.Room.Start(agentSvc.SchedulerContext()); err != nil {
 			logger.Printf("rooms: %v", err)

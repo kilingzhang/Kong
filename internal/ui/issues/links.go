@@ -79,11 +79,11 @@ func (v *view) seenMark(c *ui.Context, state string) {
 	ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() {
 		switch state {
 		case agentproto.SeenWaiting:
-			ui.Box(c.Key("dot")).Size(7, 7).Radius(3.5).Background(v.pen.st.Pending)
+			kit.RenderStatusDot(c.Key("dot"), 7, v.pen.st.Pending)
 		case agentproto.SeenRunning:
 			kit.RenderPixelOrbitSpinner(c, 11, v.th.Dark, kit.SidebarStatusSpritePalette(v.pen.st.Running), v.still)
 		case agentproto.SeenFailed:
-			ui.Box(c.Key("dot")).Size(7, 7).Radius(3.5).Background(v.p.Danger)
+			kit.RenderStatusDot(c.Key("dot"), 7, v.p.Danger)
 		case agentproto.SeenGone:
 			trashIcon.DrawView(c, 11, v.tones.Tertiary, sfsymbols.Medium, true)
 		default:

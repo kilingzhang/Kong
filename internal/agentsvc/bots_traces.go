@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -206,11 +207,15 @@ func AsAgentCall(ctx context.Context) context.Context {
 	return context.WithValue(ctx, agentCallKey{}, true)
 }
 
+func isAgentCall(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(agentCallKey{}) != nil
+}
+
 // NoteUserActed records what the server sees the user do in a session through
 // an app: writing in it, answering what it asked, stopping its turn, marking
 // it read. A bot's own chat is talk with the bot and no act about anything.
 func (s *Service) NoteUserActed(ctx context.Context, kind, sessionID string) {
-	if s == nil || s.bots == nil || ctx != nil && ctx.Value(agentCallKey{}) != nil {
+	if s == nil || s.bots == nil || isAgentCall(ctx) {
 		return
 	}
 	sess, _, ok := s.store.FindSessionAny(strings.TrimSpace(sessionID))
@@ -483,17 +488,23 @@ func (s *Service) SetBotSenses(in agentproto.BotAttentionSetInput) agentproto.Bo
 	m.meta.Senses = in.Senses
 	s.saveBotsNoteLocked("senses")
 	m.mu.Unlock()
+	if in.Senses.WordsOff && s.db != nil {
+		if err := s.db.ClearUserWords(""); err != nil {
+			s.diagEvent("agent", "bots.words_save_failed", map[string]any{"error": err.Error()})
+		}
+	}
 	s.notifyBotsChanged()
 	return s.BotAttention()
 }
 
 // ClearBotAttention is the agent.bots.attention.clear call: Kong forgets what
-// the user did.
+// the user did and wrote. What it learned from that stays on the list of what
+// they care about, where they can remove it.
 func (s *Service) ClearBotAttention() error {
 	if s == nil || s.bots == nil || s.db == nil {
 		return nil
 	}
-	if err := s.db.ClearUserTraces(); err != nil {
+	if err := errors.Join(s.db.ClearUserTraces(), s.db.ClearUserWords("")); err != nil {
 		return err
 	}
 	s.notifyBotsChanged()

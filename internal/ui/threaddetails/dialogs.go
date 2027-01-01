@@ -359,7 +359,7 @@ func (ctrl *Controller) renderScriptModal(c *ui.Context, args ctrlArgs) {
 		ctrl.saveScript(args, isEdit)
 	}
 
-	ui.DialogBase(c.Key("td-script-modal-bg-"+blk.ID), &st.MenusB.ScriptModalOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("td-script-modal-bg-"+blk.ID), &st.MenusB.ScriptModalOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(0.36)
 		backdrop.Background(ui.RGBA(0, 0, 0, scrimAlpha))
 		sheet, _ := ctrl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 388)
@@ -429,7 +429,7 @@ func (ctrl *Controller) renderCommitModal(c *ui.Context, args commitModalArgs) {
 	onDefaultBranch := sum.Branch != "" && sum.DefaultBranch != "" && sum.Branch == sum.DefaultBranch
 	runCommitAction := ctrl.buildCommitRunner(args, mode, selectedFiles)
 
-	ui.DialogBase(c.Key("td-commit-modal-bg-"+blk.ID), &st.Layout.CommitDialogOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("td-commit-modal-bg-"+blk.ID), &st.Layout.CommitDialogOpen, func(backdrop, panel ui.Element) {
 		dialogTitle := tx.TdCommitDialogTitle()
 		if mode == "create_pr" {
 			dialogTitle = tx.WorkspaceGitActionCreatePR(sum.CodeHost)

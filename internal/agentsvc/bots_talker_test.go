@@ -669,3 +669,37 @@ func TestTalkerLooksRecallsAndNotes(t *testing.T) {
 		}
 	}
 }
+
+// Whoever writes to the bot has the break a message waits for: it follows the
+// answer whole and once, and the bot knows that it does. What it puts
+// off in that very turn waits for the next one.
+func TestWhatWaitsForABreakFollowsTheAnswer(t *testing.T) {
+	env := newBotEnv(t, nil)
+	env.noCheckIns(t)
+	const waits = "Your releases are slow because every build signs twice. The fix is in the file."
+	hold := func(sessionID, text string) {
+		raw, _ := json.Marshal(agentproto.BotSay{Decision: agentproto.BotSayLater, Text: text, Reason: "It can wait.", Moment: agentproto.BotMomentBreak})
+		if _, err := env.svc.HandleBotSay(context.Background(), sessionID, raw); err != nil {
+			t.Error(err)
+		}
+	}
+	hold(env.bot.ChatSessionID, waits)
+	env.later(time.Minute)
+	if n := env.posts(); n != 0 {
+		t.Fatalf("it was said with nobody there: %q", env.reports())
+	}
+	env.driver.push(botTurnStep{reply: "One thing, here it comes.", during: func(chatID string) { hold(chatID, "And the garden needs water.") }})
+	env.writes(t, "anything new?")
+	mustContain(t, "what the bot was given", env.driver.given(), botNextPart+"\n- Your releases are slow")
+	env.posted(t, waits)
+	env.later(time.Minute)
+	if got := env.reports(); len(got) != 1 {
+		t.Fatalf("they were told %q", got)
+	}
+	env.clock.Advance(time.Minute)
+	env.writes(t, "thanks")
+	env.posted(t, "And the garden needs water.")
+	if got := env.reports(); len(got) != 2 {
+		t.Fatalf("they were told %q", got)
+	}
+}

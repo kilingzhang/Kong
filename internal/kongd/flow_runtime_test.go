@@ -259,7 +259,7 @@ func TestAWorkflowRunsOnThisComputer(t *testing.T) {
 		t.Fatalf("the node's chat: %+v", sess)
 	}
 	// It stands under the chat the run belongs to.
-	if owner, ok := sess.FlowOwner(); sess.Lineage.SpawnedBySessionID != chat.ID || sess.SidebarGroupParentID() != chat.ID || ok {
+	if owner, ok := sess.FlowOwner(); sess.Lineage.SpawnedBySessionID != chat.ID || agentproto.OwnerOf(&sess) != (agentproto.SessionOwner{Kind: agentproto.OwnerSession, ID: chat.ID}) || ok {
 		t.Fatalf("the node's chat stands under %q and may own a run as %+v", sess.Lineage.SpawnedBySessionID, owner)
 	}
 	if sess.Schedulers.Flow == nil || sess.Schedulers.Flow.Flow != f.ID || sess.EffectiveUserSelectionEngine() != agentproto.EngineFake {

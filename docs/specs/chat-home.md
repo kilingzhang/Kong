@@ -13,7 +13,7 @@
 | --- | --- |
 | The chat: messages, sent pictures, drafts, queue, approvals, settings | The files, Git, and worktrees |
 | The agent's process and its own saved session | Commands, builds, search, and dev servers |
-| Goal and Orchestrator, which belong to the chat | Project settings: scripts, saved approval rules, worktree rules, outside folders |
+| Goal, which belongs to the chat | Project settings: scripts, saved approval rules, worktree rules, outside folders |
 | | The project's hives |
 
 Bots and scheduled tasks stay on the computer where the user set them up. The chats they start follow the rule.
@@ -220,6 +220,7 @@ Local owners are called directly through the same interface, so there is one pat
 - A chat still appears under its project and keeps the two-part capsule: the agent with its computer, then the folder with its computer. `qualifyAgentSessionStruct` qualifies the session with the chat's computer and the project with `project_host`, and the interface takes the computer from those two IDs.
 - Whatever is about the chat goes to the chat's computer: sending, approvals, drafts, pictures, agent and model lists, side chats. Whatever is about the folder goes to the project's computer: files, changes, terminal, Git, worktrees, ports, services.
 - A file that a chat names may be on either one: in the folder, or among what the agent and Kong keep with the chat. The path decides (`Controller.FileServers`): what is inside the project folder is only ever read from the project's computer, also when the chat's computer has a copy of the project in the same place. Anything else is asked of the project's computer first and then of the chat's. A file or folder opened before that is known moves to the computer that turns out to have it. A file is never read from the device in hand in place of another computer, except for an attachment that has not been sent yet.
+- A click on a link in a chat or a Markdown preview opens it in the side panel. With Control or Command held it opens in the default browser of the computer in hand, and a file in its default app (`kit.OpensOutside`). A Mac sends a Control-click as a secondary click, so the link's menu gives way to it. A file or a localhost address of another computer still opens in Kong, since nothing outside Kong reaches it.
 - A terminal beside a chat runs on the project's computer unless another is picked, and carries the chat's `SessionRef`, so it is listed with the chat and closed when the chat is gone.
 - When the agent runs on another computer than the project's, the side panel's launcher and its "+" menu name the project's computer beside Terminal, Files and Remote Desktop. For Terminal and Remote Desktop the name is a menu that opens them on the agent's computer instead, once: the default stays the project's. Such a terminal starts in the home folder there, and its tab names the computer.
 - The new chat screen sends `agent.session.create` to the picked computer, with the project's computer and the checkout. Pictures and files of the first message go there too.

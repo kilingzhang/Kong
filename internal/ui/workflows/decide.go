@@ -282,7 +282,7 @@ func (d *pen) questionOpen(c *ui.Context, b *board, q *asking) {
 			if !ticks {
 				d.findingRow(c, "open:"+key, b, f, false, func() {
 					ui.Row(c.Key("found")).Grow(1).Basis(0).MinWidth(0).Padding(8, 0, 8, 10).Gap(8).AlignItems(ui.Start).Children(func() {
-						ui.Box(c.Key("dot")).Size(5, 5).Radius(2.5).Margin(7, 4, 0, 3).Background(d.st.Pending).Shrink(0)
+						kit.RenderStatusDot(c.Key("dot"), 6, d.st.Pending).Margin(7, 4, 0, 3)
 						d.findingWords(c, b, f, d.p.Text)
 					})
 				})

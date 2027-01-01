@@ -513,7 +513,7 @@ func (d *Driver) dispatchAntigravityPostTurn(args antigravityPostTurnArgs) {
 
 	if args.inactivityTimedOut && ts.client != nil {
 		// Recycle a wedged agy child process when idle before scheduling post-turn continuations
-		// (such as Goal transient-fault recovery or Failover) so the next turn starts cleanly
+		// (such as Goal transient-fault recovery) so the next turn starts cleanly
 		// without terminating unrelated sessions sharing the same ACP process.
 		d.recycleAntigravityClientIf(ts.client, ts.threadID)
 	} else if args.turnStatus == "completed" && ts.client != nil && ts.client.SupportsQuota() {
@@ -540,11 +540,7 @@ func (d *Driver) dispatchAntigravityPostTurn(args antigravityPostTurnArgs) {
 		// Hold scheduler settlement and turn-cycle reset until the session truly finishes.
 		return
 	}
-	retryPrompt := ""
-	if args.tr != nil {
-		retryPrompt = agentsvc.TurnTrackingPrompt(args.tr)
-	}
-	d.svc.ScheduleTurnSettled(ts.sessionID, args.agyOutcome, retryPrompt, args.willDrainQueue)
+	d.svc.ScheduleTurnSettled(ts.sessionID, args.agyOutcome, args.willDrainQueue)
 }
 
 func (d *Driver) runAntigravityOutOfTurnMonitor(

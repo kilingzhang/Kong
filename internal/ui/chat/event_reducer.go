@@ -953,14 +953,7 @@ func (a *Controller) AgentResolvePaneTurnOptions(blk *kit.UIBlock, pv *PaneView)
 		}
 	}
 	if pv != nil {
-		sid := a.paneExecutionServerID(blk, pv)
-		if a.Host.ProviderCapabilitiesForServer(sid, effEngine).SupportsFastMode {
-			if a.AgentPaneFastMode(pv) && a.Host.ModelSupportsFastForEngine(sid, effEngine, model) {
-				serviceTier = "fast"
-			} else {
-				serviceTier = "default"
-			}
-		}
+		serviceTier = a.agentServiceTierOn(a.paneExecutionServerID(blk, pv), effEngine, model, a.AgentPaneFastMode(blk, pv))
 	}
 	return model, effort, sandbox, serviceTier
 }

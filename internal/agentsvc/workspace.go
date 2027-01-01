@@ -31,6 +31,9 @@ type Workspace interface {
 	// Changed returns the branch of a checkout and up to 50 changed files, as
 	// Git lists them.
 	Changed(ctx context.Context, path string) (branch string, files []string, err error)
+	// Unmerged reports whether a checkout holds work that is merged nowhere:
+	// changes that are not committed, or commits no other branch has.
+	Unmerged(ctx context.Context, path string) (bool, error)
 	// NewWorktree makes a worktree for the chat.
 	NewWorktree(ctx context.Context, strategy agentproto.WorkspaceStrategy) (agentproto.CreateWorktreeOutput, error)
 	// RenameBranch renames the branch of the chat's worktree and returns the
@@ -97,6 +100,10 @@ func (w localWorkspace) Changed(ctx context.Context, path string) (string, []str
 		}
 	}
 	return branch, files, nil
+}
+
+func (w localWorkspace) Unmerged(ctx context.Context, path string) (bool, error) {
+	return checkoutUnmerged(ctx, path)
 }
 
 func (w localWorkspace) NewWorktree(ctx context.Context, strategy agentproto.WorkspaceStrategy) (agentproto.CreateWorktreeOutput, error) {
@@ -231,6 +238,11 @@ func (w lentWorkspace) IsGit() bool {
 func (w lentWorkspace) Changed(ctx context.Context, path string) (string, []string, error) {
 	out, err := w.call(ctx, agentproto.CheckoutInput{Do: agentproto.CheckoutStatus, Path: path})
 	return out.Branch, out.Changed, err
+}
+
+func (w lentWorkspace) Unmerged(ctx context.Context, path string) (bool, error) {
+	out, err := w.call(ctx, agentproto.CheckoutInput{Do: agentproto.CheckoutMerged, Path: path})
+	return !out.Merged, err
 }
 
 func (w lentWorkspace) NewWorktree(ctx context.Context, strategy agentproto.WorkspaceStrategy) (agentproto.CreateWorktreeOutput, error) {

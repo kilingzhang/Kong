@@ -71,7 +71,7 @@ func (r *Controller) renderRDDesktopInfoAndTarget(
 	}
 	infoAnchor.Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor).Shrink(0)
+			kit.RenderStatusDot(c, 7, dotColor)
 			if !fit.nameless {
 				ui.Text(c, hostTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine().MaxWidth(hostMaxW).Ellipsis("…")
 			}
@@ -177,7 +177,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 				lbl = tx.RemoteDesktopRelease()
 			}
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(fg).Shrink(0)
+				kit.RenderStatusDot(c, 6, fg)
 				ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 			})
 		})
@@ -186,7 +186,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 		ui.Box(c.Key("rd-starting-pill")).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
 			Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(ch.amber).Shrink(0)
+				kit.RenderStatusDot(c, 6, ch.amber)
 				ui.Text(c, tx.RemoteDesktopConnecting()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted).SingleLine()
 			})
 		})
@@ -393,8 +393,12 @@ type rdPrivacyUIState struct {
 	mode             kongproto.RemoteHostPrivacyMode
 	hostMuted        bool
 	supportedModes   []kongproto.RemoteHostPrivacyMode
+	ends             kongproto.RemoteHostCoverEnd
 	fetchedForClient *kongrpc.Client
 	fetchedSessionID string
+	// asked numbers the questions to the computer, and answered is the newest
+	// one whose answer shows: answers may overtake each other.
+	asked, answered uint64
 }
 
 func (r *Controller) privacyUIState() *rdPrivacyUIState {
@@ -457,6 +461,7 @@ func (r *Controller) renderDesktopPrivacyPopover(
 	curMode := ps.mode
 	hostMuted := ps.hostMuted
 	loading := ps.loading
+	ends := ps.ends
 	supported := append([]kongproto.RemoteHostPrivacyMode(nil), ps.supportedModes...)
 	ps.mu.Unlock()
 
@@ -504,8 +509,11 @@ func (r *Controller) renderDesktopPrivacyPopover(
 				})
 				btn.OnClick(func() {
 					ps.menuOpen = false
-					r.remoteDesktopSetPrivacyMode(mode)
+					r.chooseCover(st, mode)
 				})
+			}
+			if words := coverEndText(tx, ends); words != "" && rdCovers(curMode) {
+				ui.Text(c, words).Padding(0, 4).FontSize(kit.FontCaption).TextColor(ch.fgMuted)
 			}
 
 			muteLbl := tx.RemoteDesktopHostAudioMute()
@@ -562,20 +570,43 @@ func rdPrivacyModeLabel(tx locales.Messages, mode kongproto.RemoteHostPrivacyMod
 }
 
 func (r *Controller) remoteDesktopRefreshPrivacyStatus() {
-	st := r.remoteDesktopState()
-	client := st.client
-	if client == nil {
-		return
+	r.askPrivacy(r.remoteDesktopState(), "remotehost.privacy.status", map[string]any{}, nil)
+}
+
+// endsHow is what becomes of the cover after the user left.
+func (ps *rdPrivacyUIState) endsHow() kongproto.RemoteHostCoverEnd {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	return ps.ends
+}
+
+// chooseCover covers or uncovers the computer's screen for the user, whose
+// choice stands from then on.
+func (r *Controller) chooseCover(st *remoteDesktopState, mode kongproto.RemoteHostPrivacyMode) {
+	st.phone.cover.byHand = mode
+	r.remoteDesktopSetPrivacyMode(mode)
+}
+
+// coversOnUnlock reports whether the computer hides its own screen before it
+// opens for this device. Nobody sits at a locked computer, so a phone wants it
+// covered unless the user decided otherwise.
+func (r *Controller) coversOnUnlock(st *remoteDesktopState) bool {
+	if choice := st.phone.cover.byHand; choice != "" {
+		return rdCovers(choice)
 	}
-	gen := st.gen
-	go func() {
-		ctx := context.Background()
-		var res kongproto.RemoteHostPrivacyState
-		if err := client.Call(ctx, "remotehost.privacy.status", map[string]any{}, &res); err != nil {
-			return
-		}
-		r.applyPrivacyUIResult(gen, res)
-	}()
+	return r.host.AutoCover() && !r.host.IsDesktopPlatform()
+}
+
+// coverEndText says what becomes of the cover after the user left. A computer
+// with an earlier version does not tell.
+func coverEndText(tx locales.Messages, end kongproto.RemoteHostCoverEnd) string {
+	switch end {
+	case kongproto.RemoteHostCoverLocks:
+		return tx.RemoteDesktopCoverLocks()
+	case kongproto.RemoteHostCoverStays:
+		return tx.RemoteDesktopCoverStays()
+	}
+	return ""
 }
 
 func (r *Controller) remoteDesktopSetPrivacyMode(mode kongproto.RemoteHostPrivacyMode) {
@@ -588,6 +619,27 @@ func (r *Controller) remoteDesktopSetHostAudioMute(muted bool) {
 
 func (r *Controller) callPrivacyRPC(method string, payload map[string]any) {
 	st := r.remoteDesktopState()
+	if st.client == nil {
+		return
+	}
+	setLoading := func(st *remoteDesktopState, on bool) {
+		ps := st.ensurePrivacyUIState()
+		ps.mu.Lock()
+		ps.loading = on
+		ps.mu.Unlock()
+	}
+	setLoading(st, true)
+	r.host.InvalidateAllWindows()
+	r.askPrivacy(st, method, payload, func(cur *remoteDesktopState, _ error) bool {
+		setLoading(cur, false)
+		return true
+	})
+}
+
+// askPrivacy asks the computer about its cover and sound, or changes them, and
+// shows the answer unless a later question was answered already. Before that,
+// then sees how it went and may refuse the answer.
+func (r *Controller) askPrivacy(st *remoteDesktopState, method string, payload map[string]any, then func(cur *remoteDesktopState, err error) bool) {
 	client := st.client
 	if client == nil {
 		return
@@ -595,42 +647,36 @@ func (r *Controller) callPrivacyRPC(method string, payload map[string]any) {
 	gen := st.gen
 	ps := st.ensurePrivacyUIState()
 	ps.mu.Lock()
-	ps.loading = true
+	ps.asked++
+	number := ps.asked
 	ps.mu.Unlock()
-	r.host.InvalidateAllWindows()
 	go func() {
-		ctx := context.Background()
 		var res kongproto.RemoteHostPrivacyState
-		err := client.Call(ctx, method, payload, &res)
+		err := client.Call(context.Background(), method, payload, &res)
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-			curPS := cur.ensurePrivacyUIState()
-			curPS.mu.Lock()
-			curPS.loading = false
-			curPS.mu.Unlock()
-			if err != nil {
+			if then != nil && !then(cur, err) || err != nil {
 				return
 			}
-			applyPrivacyResultToState(curPS, res)
+			applyPrivacyResultToState(cur.ensurePrivacyUIState(), number, res)
 		})
 	}()
 }
 
-func (r *Controller) applyPrivacyUIResult(gen uint64, res kongproto.RemoteHostPrivacyState) {
-	r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-		applyPrivacyResultToState(cur.ensurePrivacyUIState(), res)
-	})
-}
-
-func applyPrivacyResultToState(ps *rdPrivacyUIState, res kongproto.RemoteHostPrivacyState) {
+func applyPrivacyResultToState(ps *rdPrivacyUIState, number uint64, res kongproto.RemoteHostPrivacyState) {
 	mode := res.Mode
 	if mode == "" {
 		mode = kongproto.RemoteHostPrivacyOff
 	}
 	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if number < ps.answered {
+		return
+	}
+	ps.answered = number
 	ps.mode = mode
 	ps.hostMuted = res.HostMuted
+	ps.ends = res.Ends
 	if len(res.SupportedModes) > 0 {
 		ps.supportedModes = append([]kongproto.RemoteHostPrivacyMode(nil), res.SupportedModes...)
 	}
-	ps.mu.Unlock()
 }

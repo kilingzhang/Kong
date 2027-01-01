@@ -436,7 +436,7 @@ func TestResolveAntigravitySessionMCPServersInjectsCtrlMCP(t *testing.T) {
 		_ = svc.Close()
 	}()
 
-	sess := agentproto.Session{ID: "sess-agy-orc"}
+	sess := agentproto.Session{ID: "sess-agy-goal"}
 	proj := agentproto.Project{ID: "proj-1", RootPath: t.TempDir()}
 
 	httpClient := &agyACPClient{}
@@ -533,14 +533,14 @@ func TestAntigravityAppendPromptUsesSimulatedUserInstructionsNotACPSystemPrompt(
 	// Changing AppendPrompt (e.g. switching planner -> executor slot) re-delivers cleanly without touching ACP systemPrompt.
 	st2 := agyPromptInstructionState{
 		sandboxMode:  agentproto.RuntimeModeFullAccess,
-		appendPrompt: "Executor mode: run targeted tests.",
+		appendPrompt: "Run targeted tests.",
 	}
 	wrapped2, didWrap3 := wrapAntigravityPromptWithInstructions("Run", st2, &st1, false, "")
-	if !didWrap3 || !strings.Contains(wrapped2, "Executor mode: run targeted tests.") {
+	if !didWrap3 || !strings.Contains(wrapped2, "Run targeted tests.") {
 		t.Fatalf("expected changed appendPrompt to re-deliver, got didWrap=%v text=%q", didWrap3, wrapped2)
 	}
 
-	// 3. Per-turn scheduler instructions (<orchestrator_role>, <plan>) go inside <kong_instructions>
+	// 3. Per-turn scheduler instructions (<goal>) go inside <kong_instructions>
 	//    while <user_request> contains ONLY the clean user prompt (matching T3 Code layout).
 	wrappedSched, baseDelivered := wrapAntigravityPromptWithInstructions(
 		"Fix bug",
@@ -548,17 +548,17 @@ func TestAntigravityAppendPromptUsesSimulatedUserInstructionsNotACPSystemPrompt(
 		&st2, // unchanged base state
 		false,
 		"",
-		`<orchestrator_role phase="plan">Planner rules</orchestrator_role>`,
+		`<goal status="active">Goal rules</goal>`,
 	)
 	if baseDelivered {
 		t.Fatal("expected baseDelivered=false when only per-turn scheduler instructions were added")
 	}
-	wantSched := "<kong_instructions>\n<orchestrator_role phase=\"plan\">Planner rules</orchestrator_role>\n</kong_instructions>\n\n<user_request>\nFix bug\n</user_request>"
+	wantSched := "<kong_instructions>\n<goal status=\"active\">Goal rules</goal>\n</kong_instructions>\n\n<user_request>\nFix bug\n</user_request>"
 	if wrappedSched != wantSched {
 		t.Fatalf("unexpected scheduler wrapper layout:\ngot:\n%s\nwant:\n%s", wrappedSched, wantSched)
 	}
 	// Native slash commands remain unwrapped even when per-turn scheduler instructions exist.
-	if slashOut, _ := wrapAntigravityPromptWithInstructions("/compact", st2, nil, false, "", `<orchestrator_role phase="plan">x</orchestrator_role>`); slashOut != "/compact" {
+	if slashOut, _ := wrapAntigravityPromptWithInstructions("/compact", st2, nil, false, "", `<goal status="active">x</goal>`); slashOut != "/compact" {
 		t.Fatalf("expected native slash command unwrapped, got %q", slashOut)
 	}
 

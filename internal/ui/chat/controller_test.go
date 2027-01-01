@@ -157,6 +157,8 @@ func (h *fakeChatHost) IsCompanionBlock(blk *kit.UIBlock) bool          { return
 func (h *fakeChatHost) GitPanel() *gitpanel.Controller                  { return nil }
 func (h *fakeChatHost) WireInspector() *wireinspector.Controller        { return nil }
 func (h *fakeChatHost) MainWindow() *mygo.Window                        { return nil }
+func (h *fakeChatHost) HeldKeys() ui.Modifiers                          { return 0 }
+func (h *fakeChatHost) WebLinkWorksOutside(string, string) bool         { return true }
 func (h *fakeChatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	h.openedInternal = append(h.openedInternal, [3]string{anchorBlockID, serverID, rawURL})
 	return true
@@ -175,7 +177,6 @@ func TestNarrowFeaturePortsSatisfiedByHost(t *testing.T) {
 	var h Host = newFakeChatHost()
 	var (
 		_ ThreadDetailsPort      = h
-		_ OrchestratorPort       = h
 		_ BrowserTranslationPort = h
 		_ ExplorerPort           = h
 		_ DevicesPort            = h
@@ -464,22 +465,9 @@ func TestClaudeSessionSyncsExplicitBackgroundCommandsWithoutModelStepPromotion(t
 	}
 }
 
-func TestAgentPaneFastModeAndExternalURLValidation(t *testing.T) {
+func TestExternalURLValidation(t *testing.T) {
 	host := newFakeChatHost()
-	ctrl, p := newTestChatController(host)
-	pv := &PaneView{}
-
-	if ctrl.AgentPaneFastMode(pv) {
-		t.Fatal("default fast mode should be false")
-	}
-	ctrl.AgentSetPaneFastMode(pv, true)
-	if !ctrl.AgentPaneFastMode(pv) || !p.Interface.FastMode || host.prefsChanged != 1 {
-		t.Fatalf("expected fast mode persisted: pane=%v pref=%v prefsChanged=%d", pv.PickerUI.FastMode, p.Interface.FastMode, host.prefsChanged)
-	}
-	ctrl.AgentSetPaneFastMode(pv, true)
-	if host.prefsChanged != 1 || host.invalidated != 1 {
-		t.Fatalf("unchanged fast mode should invalidate instead of saving prefs: prefsChanged=%d invalidated=%d", host.prefsChanged, host.invalidated)
-	}
+	ctrl, _ := newTestChatController(host)
 
 	if !ctrl.AgentOpenInternalURL("blk-1", "srv-remote", "https://example.com/path") {
 		t.Fatal("expected valid https URL accepted")

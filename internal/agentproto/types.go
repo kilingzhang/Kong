@@ -109,24 +109,8 @@ func VendorFamily(p ExecutionProfile) string {
 	}
 }
 
-// Built-in semantic ExecutionProfile slot identifiers.
-const (
-	ProfileSlotInherit  = "inherit"
-	ProfileSlotPlanner  = "planner"
-	ProfileSlotExecutor = "executor"
-)
-
-// BuiltInProfileSlotIDs lists the standard semantic profile slots in canonical order.
-var BuiltInProfileSlotIDs = []string{
-	ProfileSlotInherit,
-	ProfileSlotPlanner,
-	ProfileSlotExecutor,
-}
-
-// IsBuiltInProfileSlot reports whether id is one of the standard semantic profile slots.
-func IsBuiltInProfileSlot(id string) bool {
-	return slices.Contains(BuiltInProfileSlotIDs, strings.ToLower(strings.TrimSpace(id)))
-}
+// ProfileSlotInherit is the ExecutionProfile ID of a session's own selection.
+const ProfileSlotInherit = "inherit"
 
 // Session roles & project metadata keys for internal workflows such as Creation Mode.
 const (
@@ -217,11 +201,11 @@ func RuntimeModeToCodexPolicies(mode string) (sandboxMode, approvalPolicy string
 	}
 }
 
-// ExecutionProfile binds a logical slot to a concrete provider account, host, model, effort,
-// service tier, skills, and quota failover list. RuntimeMode always inherits from the parent session.
+// ExecutionProfile is what a session runs with: provider account, host, model, effort,
+// service tier, and skills. RuntimeMode always inherits from the parent session.
 type ExecutionProfile struct {
 	DeviceRequirements *kongproto.DeviceRequirements `json:"device_requirements,omitempty"`
-	ID                 string                        `json:"id"`                     // "inherit" | "planner" | "executor" | custom ID
+	ID                 string                        `json:"id"`                     // "inherit", or the ID a caller gave it
 	ProviderInstanceID string                        `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
 	Driver             string                        `json:"driver"`                 // "codex" | "claude" | "acp"
 	ServerID           string                        `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
@@ -233,15 +217,13 @@ type ExecutionProfile struct {
 	Ultracode          bool                          `json:"ultracode,omitempty"`
 	DefaultSkills      []string                      `json:"default_skills,omitempty"`
 	AppendPrompt       string                        `json:"append_prompt,omitempty"`
-	FailoverChain      []string                      `json:"failover_chain,omitempty"` // fallback profile IDs on 429 limits or transient outages
-	AIProxy            *kongproto.AIProxyConfig      `json:"ai_proxy,omitempty"`       // Tier 1 remote model inference bridge
+	AIProxy            *kongproto.AIProxyConfig      `json:"ai_proxy,omitempty"` // Tier 1 remote model inference bridge
 }
 
 // Clone returns a deep copy of ExecutionProfile.
 func (p ExecutionProfile) Clone() ExecutionProfile {
 	p.DeviceRequirements = CloneDeviceRequirements(p.DeviceRequirements)
 	p.DefaultSkills = slices.Clone(p.DefaultSkills)
-	p.FailoverChain = slices.Clone(p.FailoverChain)
 	if p.AlwaysThinking != nil {
 		v := *p.AlwaysThinking
 		p.AlwaysThinking = &v
@@ -332,8 +314,11 @@ type SessionLineage struct {
 	// SpawnedByDevice is the computer of SpawnedBySessionID and
 	// WakeParentSessionID, empty for this one.
 	SpawnedByDevice string `json:"spawned_by_device,omitempty"`
-	Kind            string `json:"kind"`           // "root" | "sidechat_fleeting" | "subagent" | "room_member" | "bot"
-	Role            string `json:"role,omitempty"` // "creation" or empty
+	// ReportsBack says that the chat of SpawnedBySessionID waits for what comes
+	// of this one, and so owns it (OwnerOf). It stays when the result is there.
+	ReportsBack bool   `json:"reports_back,omitempty"`
+	Kind        string `json:"kind"`           // "root" | "sidechat_fleeting" | "subagent" | "room_member" | "flow_node" | "bot"
+	Role        string `json:"role,omitempty"` // "creation" or empty
 }
 
 // SideChatState consolidates side-chat branching and parent merge-back fields on a Session.
@@ -430,26 +415,6 @@ func (g *GoalState) Clone() *GoalState {
 		return nil
 	}
 	cp := *g
-	return &cp
-}
-
-// OrchestratorState holds single-session Planner <-> Executor relay state inside SessionSchedulers.
-type OrchestratorState struct {
-	Enabled                 bool   `json:"enabled"`
-	Phase                   string `json:"phase"` // "plan" | "execute" | "plan_review"
-	PlannerSlot             string `json:"planner_slot,omitempty"`
-	ExecutorSlot            string `json:"executor_slot,omitempty"`
-	ActivePlan              string `json:"active_plan,omitempty"`
-	InvocationsSinceHandoff int    `json:"invocations_since_handoff"`
-	ConsecutiveCmdFailures  int    `json:"consecutive_cmd_failures"`
-}
-
-// Clone returns a deep copy of OrchestratorState.
-func (o *OrchestratorState) Clone() *OrchestratorState {
-	if o == nil {
-		return nil
-	}
-	cp := *o
 	return &cp
 }
 
@@ -602,7 +567,10 @@ type Session struct {
 	// PendingSelection holds a newer cross-engine selection that cannot be applied
 	// to the live provider session yet. The next non-scheduler turn applies and
 	// clears it. It keeps backend-driven continuations on the user's latest pick.
-	PendingSelection      *ExecutionProfile        `json:"pending_selection,omitempty"`
+	PendingSelection *ExecutionProfile `json:"pending_selection,omitempty"`
+	// RemoteControl is what the user said when this chat first wanted to use
+	// remote control for system popups. It counts for the chats this one starts.
+	RemoteControl         string                   `json:"remote_control,omitempty"`
 	RuntimeMode           string                   `json:"runtime_mode"` // NormalizeRuntimeMode("") == "full-access"; child sessions inherit it
 	WorktreeLeaseID       string                   `json:"worktree_lease_id,omitempty"`
 	WorktreePath          string                   `json:"worktree_path,omitempty"`
@@ -611,7 +579,7 @@ type Session struct {
 	ScheduledTaskID       string                   `json:"scheduled_task_id,omitempty"`
 	BotID                 string                   `json:"bot_id,omitempty"`           // the bot's chat and its work
 	BotHost               string                   `json:"bot_host,omitempty"`         // the computer that Bot lives on, empty for this one
-	ShowInSessions        bool                     `json:"show_in_sessions,omitempty"` // user moved a bot work session into the Sessions list
+	ShowInSessions        bool                     `json:"show_in_sessions,omitempty"` // the user took a chat that something else owns into their list
 	Helper                *BotHelper               `json:"helper,omitempty"`           // set on work a bot gave to a helper
 	Issue                 *IssueBinding            `json:"issue,omitempty"`            // the task it works on
 	ChangedFiles          bool                     `json:"changed_files,omitempty"`    // it changed files of a repository

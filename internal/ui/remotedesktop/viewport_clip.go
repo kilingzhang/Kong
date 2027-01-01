@@ -1,6 +1,7 @@
 package remotedesktop
 
 import (
+	"cmp"
 	"context"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
@@ -51,6 +52,7 @@ func (r *Controller) sendRemoteDesktopInput(events []kongproto.RemoteHostInputEv
 	if len(events) == 0 || st.leaseID == "" {
 		return
 	}
+	r.noteInput(st, events)
 	if st.isAppleShare() {
 		r.sendAppleShareInputEvents(st, events)
 		return
@@ -228,14 +230,21 @@ func remoteDesktopActualScale(st *remoteDesktopState) float64 {
 
 func (r *Controller) remoteDesktopToggleScale() {
 	st := r.remoteDesktopState()
+	if st.phone.lookKey != "" && st.viewportHUD.scaleActual {
+		st.viewportHUD.scaleActual = false
+		x, y := rdLookStart(st)
+		r.remoteDesktopLookAt(st, x, y)
+		r.host.InvalidateAllWindows()
+		return
+	}
 	if st.surface != nil && st.svc != nil && st.usesNativeVideoSurface() {
-		nextActual := st.zoom <= 1.01
+		nextActual := st.zoom <= 1.01 || st.phone.lookKey != ""
 		st.viewportHUD.scaleActual = nextActual
 		_ = st.svc.SetScaleMode(nextActual)
 		r.host.InvalidateAllWindows()
 		return
 	}
-	if st.zoom > 1.01 {
+	if st.zoom > 1.01 && st.phone.lookKey == "" {
 		st.viewportHUD.scaleActual = false
 		r.remoteDesktopSetViewport(1, 0, 0)
 	} else {
@@ -406,23 +415,34 @@ func (r *Controller) remoteDesktopShowToast(text string) {
 }
 
 func (r *Controller) remoteDesktopShowToastSession(st *remoteDesktopState, text string) {
+	r.toastFor(st, text, 1800*time.Millisecond)
+}
+
+// rdToastNoEnd is how long words stay that wait for the next ones.
+const rdToastNoEnd = time.Hour
+
+// toastFor shows words over the picture for so long, or, for 0, until the next
+// ones.
+func (r *Controller) toastFor(st *remoteDesktopState, text string, howLong time.Duration) {
 	if st == nil || text == "" {
 		return
 	}
 	st.softKB.toastText = text
-	st.softKB.toastUntil = time.Now().Add(1800 * time.Millisecond)
+	st.softKB.toastUntil = time.Now().Add(cmp.Or(howLong, rdToastNoEnd))
 	gen := st.gen
 	until := st.softKB.toastUntil
 	r.host.InvalidateAllWindows()
-	go func() {
-		time.Sleep(1850 * time.Millisecond)
+	if howLong == 0 {
+		return
+	}
+	time.AfterFunc(howLong+50*time.Millisecond, func() {
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			if cur.softKB.toastUntil.Equal(until) {
 				cur.softKB.toastText = ""
 				cur.softKB.toastUntil = time.Time{}
 			}
 		})
-	}()
+	})
 }
 
 func (r *Controller) remoteDesktopSyncClipboardToHost() {

@@ -962,7 +962,7 @@ func (a *Controller) renderSelectionToolbarBar(c *ui.Context, host ui.Element, a
 				tip = act.Label
 			}
 			btn := ui.ButtonBase(c.Key(key)).
-				Height(height).Padding(0, padX).Gap(gap).Center().Shrink(0).
+				Height(height-2).Padding(0, padX).Gap(gap).Center().Shrink(0). // inside the border
 				Label(act.Label).Tooltip(tip).Disabled(act.Disabled)
 			btnBg := p.SurfaceRaised
 			if btn.Pressed() {

@@ -202,15 +202,19 @@ type StaggeredTextSpec struct {
 	DisableMotion bool
 }
 
+// Tinted is p for a bar of another color.
+func (p Palette) Tinted(col ui.Color) Palette {
+	p.Primary, p.Secondary, p.Tertiary = col, col.Mix(p.Tertiary, 0.35), col.Mix(ui.Hex("#ffffff"), 0.35)
+	return p
+}
+
 func RenderDitherProgressBar(c *ui.Context, spec DitherProgressBarSpec) ui.Element {
 	key, height, frac, dark, p := spec.Key, spec.Height, spec.Frac, spec.Dark, spec.Palette
 	overridePrimary, disableMotion := spec.OverridePrimary, spec.DisableMotion
-	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
 	if overridePrimary.A > 0 {
-		primary = overridePrimary
-		secondary = overridePrimary.Mix(tertiary, 0.35)
-		tertiary = overridePrimary.Mix(ui.Hex("#ffffff"), 0.35)
+		p = p.Tinted(overridePrimary)
 	}
+	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
 	target := clamp01(frac)
 	bar := ui.Box(c.Key(key)).FillWidth().Height(height)
 	var shown float32

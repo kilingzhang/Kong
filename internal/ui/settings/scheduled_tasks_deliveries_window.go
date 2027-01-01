@@ -192,7 +192,7 @@ func (v *deliveriesPen) records(c *ui.Context) {
 		ui.Text(c.Key("sched-deliv-error"), dl.DeliveriesErr).FontSize(kit.FontLabel).TextColor(v.p.Danger).Padding(4, 20).Selectable().Shrink(0)
 	}
 	if len(v.list) == 0 {
-		v.middle(c, kit.AgentListFilterIcon, tx.SchedTaskDeliveriesFilteredEmpty(), "", func() {
+		v.middle(c, nil, tx.SchedTaskDeliveriesFilteredEmpty(), "", func() {
 			kit.SettingsButton(c, "sched-deliv-reset-filters", v.p, tx.SchedTaskDeliveriesResetFilters()).OnClick(v.s.SchedTasks.resetDeliveriesFilters)
 		})
 		return
@@ -283,7 +283,7 @@ func (v *deliveriesPen) resultMark(c *ui.Context, d deliverySummary, size float3
 		case deliveryFailed:
 			kit.StatusErrorIcon.DrawView(c, size, v.p.Danger, sfsymbols.Medium, true)
 		default:
-			ui.Box(c).Size(7, 7).Radius(4).Border(1.5, v.tertiary)
+			kit.RenderStatusDot(c, 8, v.tertiary)
 		}
 	})
 }
@@ -339,10 +339,17 @@ func (v *deliveriesPen) remove(d deliverySummary) {
 	v.s.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{ID: v.dl.DeliveriesTaskID, DeliveryIDs: []string{d.ID}})
 }
 
-// middle says something where there is no list.
-func (v *deliveriesPen) middle(c *ui.Context, icon kit.IconRef, title, text string, act func()) {
+// errorMark is the mark over what went wrong.
+func (v *deliveriesPen) errorMark(c *ui.Context) func() {
+	return func() { kit.StatusErrorIcon.DrawView(c, 20, v.tertiary, sfsymbols.Regular, true) }
+}
+
+// middle says something where there is no list, under mark if there is one.
+func (v *deliveriesPen) middle(c *ui.Context, mark func(), title, text string, act func()) {
 	ui.Column(c.Key("middle")).FillWidth().Grow(1).MinHeight(160).Padding(24).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		icon.DrawView(c, 20, v.tertiary, sfsymbols.Regular, true)
+		if mark != nil {
+			mark()
+		}
 		ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(v.secondary).TextAlign(ui.Center)
 		if text != "" {
 			ui.Text(c, text).FontSize(kit.FontLabel).LineHeight(1.5).TextColor(v.tertiary).TextAlign(ui.Center).MaxWidth(300)
@@ -358,13 +365,13 @@ func (v *deliveriesPen) nothing(c *ui.Context) {
 	dl, tx := v.dl, v.tx
 	switch {
 	case dl.DeliveriesErr != "":
-		v.middle(c, kit.StatusErrorIcon, dl.DeliveriesErr, "", func() {
+		v.middle(c, v.errorMark(c), dl.DeliveriesErr, "", func() {
 			kit.SettingsButton(c, "sched-deliv-again", v.p, tx.SchedTaskRefreshAction()).OnClick(v.s.refreshDeliveriesFromDialog)
 		})
 	case dl.DeliveriesLoading:
 		v.loading(c, tx.SchedTaskDeliveriesLoading())
 	default:
-		v.middle(c, kit.AgentBoltOutlineIcon, tx.SchedTaskDeliveriesEmpty(), tx.SchedTaskDeliveriesDesc(), nil)
+		v.middle(c, func() { kit.RenderEmptyMark(c, v.p) }, tx.SchedTaskDeliveriesEmpty(), tx.SchedTaskDeliveriesDesc(), nil)
 	}
 }
 

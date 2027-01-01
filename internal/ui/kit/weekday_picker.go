@@ -15,7 +15,11 @@ func WeekdayPicker(c *ui.Context, key string, p Palette, tx locales.Messages, da
 	if touch {
 		w, h, radius = 34, 32, 8
 	}
-	ui.Row(c.Key(key)).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+	gap := float32(4)
+	if ScaledUpPhone(c) {
+		w, gap = 27, 3 // all seven on one line
+	}
+	ui.Row(c.Key(key)).Gap(gap).AlignItems(ui.Center).Shrink(0).Children(func() {
 		for _, day := range []int{1, 2, 3, 4, 5, 6, 0} {
 			on := days[day]
 			label := ScheduledTaskWeekdayLabel(tx, day)

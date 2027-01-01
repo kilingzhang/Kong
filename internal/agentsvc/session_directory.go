@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -123,6 +124,32 @@ func (s *Service) otherComputers() []SessionComputer {
 		return nil
 	}
 	return list()
+}
+
+// ArchivedOf returns the chats in this computer's archive that belong to an
+// owner, those archived last first and limit at most, and how many there are.
+// device is the computer of an owner that is a chat, empty for this one.
+func (s *Service) ArchivedOf(owner agentproto.SessionOwner, device string, limit int) ([]agentproto.Session, int) {
+	if device != "" {
+		device = s.otherDevice(device)
+	}
+	snap := s.store.Snapshot()
+	found := agentproto.ArchivedOf(owner, device, snap.Sessions, snap.ArchivedSessions)
+	out := make([]agentproto.Session, 0, len(found))
+	for _, sess := range found[:min(len(found), cmp.Or(max(limit, 0), len(found)))] {
+		out = append(out, agentproto.ProjectSessionForWire(*sess))
+	}
+	return out, len(found)
+}
+
+// SessionsElsewhere returns the chats of the user's other computers, as this one
+// last heard of them.
+func (s *Service) SessionsElsewhere() []agentproto.Session {
+	var out []agentproto.Session
+	for _, c := range s.otherComputers() {
+		out = append(out, c.Sessions...)
+	}
+	return out
 }
 
 type callerElsewhereKey struct{}

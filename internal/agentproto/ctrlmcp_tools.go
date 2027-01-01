@@ -8,6 +8,7 @@ const (
 	CtrlMCPToolBotGlance       = "glance"
 	CtrlMCPToolBotRecall       = "recall"
 	CtrlMCPToolBotKeep         = "keep"
+	CtrlMCPToolBotCopy         = "own_copy"
 	CtrlMCPToolBotOffer        = "bot_offer"
 	CtrlMCPToolBotReact        = "bot_react"
 	CtrlMCPToolBotProgress     = "bot_progress"
@@ -24,8 +25,6 @@ const (
 	CtrlMCPToolHandOver        = "hand_over"
 	CtrlMCPToolBotRoutine      = "routine"
 	CtrlMCPToolKongAPI         = "kong_api"
-	CtrlMCPToolPlanEnter       = "plan_enter"
-	CtrlMCPToolPlanExit        = "plan_exit"
 	CtrlMCPToolSessionHandoff  = "session_handoff"
 	CtrlMCPToolSessionStart    = "session_start"
 	CtrlMCPToolSessionSend     = "session_send"
@@ -39,6 +38,7 @@ const (
 	CtrlMCPToolScheduleDelete  = "schedule_delete"
 	CtrlMCPToolWorktreeStatus  = "worktree_status"
 	CtrlMCPToolRemoteExec      = "remote_exec"
+	CtrlMCPToolRemoteControl   = "remote_control"
 	CtrlMCPToolServiceStart    = "service_start"
 	CtrlMCPToolWorktreeHandoff = "worktree_handoff"
 	CtrlMCPToolWorkspaceExec   = "workspace_exec"
@@ -77,8 +77,7 @@ func CtrlMCPDirectToolNames() []string {
 		CtrlMCPToolHandOver,
 		CtrlMCPToolKongAPI,
 		CtrlMCPToolPersonalApps,
-		CtrlMCPToolPlanEnter,
-		CtrlMCPToolPlanExit,
+		CtrlMCPToolRemoteControl,
 		CtrlMCPToolRoomInvite,
 		CtrlMCPToolRoomOpen,
 		CtrlMCPToolRoomRead,

@@ -1,6 +1,7 @@
 package sidebar
 
 import (
+	"iter"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -98,10 +99,9 @@ type QuickRespondRequest struct {
 // SessionSelectionDisplay describes the effective agent/model/effort shown for a session
 // in sidebar surfaces, reflecting persisted selection and any staged composer overrides.
 type SessionSelectionDisplay struct {
-	Engine       string
-	ModelLabel   string
-	Effort       string
-	Orchestrator bool
+	Engine     string
+	ModelLabel string
+	Effort     string
 }
 
 // SessionPreview summarizes in-memory live progress or latest reply for the sidebar hover card and Decision Deck.
@@ -177,6 +177,8 @@ type Host interface {
 	IndexProjects() []agentproto.Project
 	IndexSessions() []agentproto.Session
 	IndexArchivedSessions() []agentproto.Session
+	// SessionRows says which chats have a row, and in whose row the others are.
+	SessionRows() *agentproto.SessionRows
 	SessionViewInfo(sessionID string) SessionViewInfo
 	SessionPreviewInfo(sessionID string) SessionPreview
 	// RenderSessionPreviewMarkdown renders the Markdown source of a session's
@@ -197,6 +199,13 @@ type Host interface {
 	SessionMatchesQuery(sess agentproto.Session, proj agentproto.Project, q string) bool
 	SessionSearchScope() agentproto.SessionSearchScope
 	CycleSessionSearchScope(query string, composing bool) agentproto.SessionSearchScope
+	// SessionSearchOpenedBy says whose chats the search is for, and
+	// SearchedSessions are those it looks at, or the ones in the archive.
+	SessionSearchOpenedBy() string
+	CycleSessionSearchOpenedBy(query string) string
+	SearchedSessions(archived bool) iter.Seq[*agentproto.Session]
+	// SessionOwnerName names what a chat works for, empty for the user's own.
+	SessionOwnerName(tx locales.Messages, sess agentproto.Session) string
 	SessionSearchSemanticEnabled() bool
 	SessionSearchSemanticAvailable() bool
 	ToggleSessionSearchSemantic(query string) bool

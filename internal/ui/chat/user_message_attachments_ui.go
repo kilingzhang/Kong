@@ -22,6 +22,7 @@ type userMessageBodyRenderCtx struct {
 	sidebarPreview bool
 	hideSteerBadge bool
 	toBot          bool
+	pictures       *messagePictures
 }
 
 func (a *Controller) renderUserMessagePhaseBadges(c *ui.Context, mc userMessageBodyRenderCtx) {
@@ -36,86 +37,109 @@ func (a *Controller) renderUserMessagePhaseBadges(c *ui.Context, mc userMessageB
 	a.renderUnmatchedUserMessageChips(c, mc)
 }
 
-func (a *Controller) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRenderCtx, imageItems []agentproto.MediaInput) {
-	tones, p, tx, location, itemKey, sidebarPreview := mc.Tones, mc.P, mc.Tx, mc.location, mc.itemKey, mc.sidebarPreview
-	if len(imageItems) > 0 {
-		ui.Row(c.Key("user-img-gallery-" + itemKey)).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-			single := len(imageItems) == 1
-			for idx, imgItem := range imageItems {
-				m := imgItem
-				src := AgentMediaItemSource(m)
-				label := AgentMediaDisplayName(tx, m)
-				thumb := a.Host.ToolCards().LoadImageThumbForServer(location.ServerID, src)
-				hasThumb := thumb != nil && thumb.OK && thumb.Src != nil
-				canOpen := m.Path != "" || AgentMediaIsHTTPURL(m.URL) || hasThumb
+// renderUserMessagePictures shows the pictures of a message: one in its own
+// shape, several as tiles of one size.
+func (a *Controller) renderUserMessagePictures(c *ui.Context, mc userMessageBodyRenderCtx) {
+	tones, p, tx, itemKey, sidebarPreview, pics := mc.Tones, mc.P, mc.Tx, mc.itemKey, mc.sidebarPreview, mc.pictures
+	if len(pics.items) == 0 {
+		return
+	}
+	width := messagePictureRoom(c, mc.pv)
+	tileW, tileH, columns := pictureTiles(len(pics.items), width)
+	gallery := ui.Row(c.Key("user-img-gallery-" + itemKey)).Wrap().Gap(pictureGap).AlignItems(ui.Center)
+	if !sidebarPreview && len(pics.items) > 1 {
+		gallery.MaxWidth(float32(columns)*tileW + float32(columns-1)*pictureGap)
+	}
+	gallery.Children(func() {
+		for idx, m := range pics.items {
+			label := pics.label(tx, idx)
+			thumb := a.Host.ToolCards().LoadImageThumbForServer(a.pictureServer(mc.location, m), AgentMediaItemSource(m))
+			hasThumb := thumb != nil && thumb.OK && thumb.Src != nil
+			canOpen := m.Path != "" || AgentMediaIsHTTPURL(m.URL) || hasThumb
+			key := itemKey + "-" + strconv.Itoa(idx)
 
-				tileW, tileH := float32(116), float32(88)
-				if single {
-					tileW, tileH = 200, 140
-					if thumb != nil && thumb.W > 0 && thumb.H > 0 {
-						tw := float32(thumb.W)
-						th := float32(thumb.H)
-						scale := min(float32(220)/tw, float32(168)/th)
-						if scale > 1 {
-							scale = 1
-						}
-						tileW = max(96, tw*scale)
-						tileH = max(72, th*scale)
-					}
+			w, h := tileW, tileH
+			switch {
+			case sidebarPreview:
+				w, h = 44, kit.AgentSidebarPreviewControlHeight
+			case len(pics.items) == 1 && hasThumb:
+				w, h = singlePictureTile(thumb.W, thumb.H, width)
+			case len(pics.items) == 1:
+				w, h = singlePictureTile(0, 0, width)
+			}
+			tile := ui.ButtonBase(c.Key("user-att-img-"+key)).
+				Size(w, h).MaxWidthPercent(100).MinWidth(0).Radius(10).Clip().Center().
+				Background(tones.CardBg).Border(0.5, tones.CardBorder).
+				Label(label).Disabled(!canOpen)
+			kit.KeepPreviewControlInView(tile, sidebarPreview)
+			if canOpen {
+				tile.Tooltip(tx.AgentPreviewFileTooltip(label))
+				if tile.Pressed() {
+					tile.Opacity(0.88)
 				}
-				if sidebarPreview {
-					tileW, tileH = 44, kit.AgentSidebarPreviewControlHeight
-				}
-
-				tile := ui.ButtonBase(c.Key("user-att-img-"+itemKey+"-"+strconv.Itoa(idx))).
-					Size(tileW, tileH).MaxWidthPercent(100).MinWidth(0).Radius(10).Clip().Center().
-					Background(tones.CardBg).Border(0.5, tones.CardBorder).
-					Label(label).Disabled(!canOpen)
-				kit.KeepPreviewControlInView(tile, sidebarPreview)
-				if canOpen {
-					tile.Tooltip(tx.AgentPreviewFileTooltip(label))
-					if tile.Pressed() {
-						tile.Opacity(0.88)
-					}
-					tile.OnClick(func() {
-						labels := make([]string, len(imageItems))
-						for i, other := range imageItems {
-							labels[i] = AgentMediaDisplayName(tx, other)
-						}
-						a.Host.PreviewImagesAt(location, imageItems, labels, idx)
+				tile.OnClick(func() { a.openMessagePicture(mc.location, pics, tx, idx) })
+			}
+			tile.Children(func() {
+				a.renderUserPictureTile(c, mc, tile, userPictureTile{m: m, thumb: thumb, label: label, key: key, width: w})
+				if pics.numbered() && !sidebarPreview {
+					ui.Box(c).Absolute().Left(5).Top(5).Height(18).MinWidth(18).Padding(0, 5).Radius(9).Center().
+						Background(ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+						ui.Text(c, strconv.Itoa(idx+1)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
+							FontFeatures("tnum").TextColor(ui.RGBA(255, 255, 255, 0.95)).SingleLine()
 					})
 				}
-				tile.Children(func() {
-					if thumb != nil && thumb.Src != nil {
-						ui.Image(c, thumb.Src).Fill().Fit(ui.Cover)
-					} else if sidebarPreview {
-						kit.AgentVisionIcon.StandardView(c, tones.Secondary)
-					} else {
-						ui.Column(c).Fill().Center().Padding(8).Gap(4).Children(func() {
-							kit.AgentVisionIcon.StandardView(c, tones.Secondary)
-							ui.Text(c, label).FontSize(kit.FontCaption).TextColor(tones.Secondary).MaxWidth(tileW - 14).SingleLine().Ellipsis("…")
-						})
-					}
-					if hasThumb && !sidebarPreview {
-						if hint := a.Host.AgentProgress(tile, "img-open-hint-"+itemKey+"-"+strconv.Itoa(idx), tile.Hovered(), c); hint > 0.01 {
-							ui.Box(c).Absolute().Right(6).Top(6).Size(22, 22).Radius(11).Center().
-								Background(ui.RGBA(0, 0, 0, 0.42)).Opacity(hint).Children(func() {
-								kit.ZoomIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.92))
-							})
-						}
-					}
-					if !sidebarPreview && m.Detail != "" && m.Detail != agentproto.ImageDetailAuto {
-						detailTxt := AgentImageDetailShortLabel(tx, m.Detail)
-						ui.Box(c).Absolute().Right(5).Bottom(5).Padding(1, 5).Radius(4).
-							Background(p.SurfaceRaised.Alpha(0.90)).Border(0.5, p.Border).Children(func() {
-							ui.Text(c, detailTxt).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-						})
-					}
-				})
-			}
-		})
+				if !sidebarPreview && m.Detail != "" && m.Detail != agentproto.ImageDetailAuto {
+					ui.Box(c).Absolute().Right(5).Bottom(5).Padding(1, 5).Radius(4).
+						Background(p.SurfaceRaised.Alpha(0.90)).Border(0.5, p.Border).Children(func() {
+						ui.Text(c, AgentImageDetailShortLabel(tx, m.Detail)).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+					})
+				}
+			})
+		}
+	})
+	if pics.comment != "" && !sidebarPreview {
+		a.renderUserFileComment(c, p, tones, itemKey+"-picture", pics.comment)
 	}
+}
 
+type userPictureTile struct {
+	m     agentproto.MediaInput
+	thumb *AgentThumbEntry
+	label string
+	key   string
+	width float32
+}
+
+// renderUserPictureTile fills a tile with its picture, or says what is to come
+// or why nothing did.
+func (a *Controller) renderUserPictureTile(c *ui.Context, mc userMessageBodyRenderCtx, tile ui.Element, t userPictureTile) {
+	tones := mc.Tones
+	if t.thumb != nil && t.thumb.Src != nil {
+		ui.Image(c, t.thumb.Src).Fill().Fit(ui.Cover)
+		if mc.sidebarPreview || !t.thumb.OK {
+			return
+		}
+		if hint := a.Host.AgentProgress(tile, "img-open-hint-"+t.key, tile.Hovered(), c); hint > 0.01 {
+			ui.Box(c).Absolute().Right(6).Top(6).Size(22, 22).Radius(11).Center().
+				Background(ui.RGBA(0, 0, 0, 0.42)).Opacity(hint).Children(func() {
+				kit.ZoomIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.92))
+			})
+		}
+		return
+	}
+	if mc.sidebarPreview {
+		kit.AgentVisionIcon.StandardView(c, tones.Secondary)
+		return
+	}
+	caption := t.label
+	if t.thumb != nil && !t.thumb.Loading && t.thumb.Failure != kit.ImageFailureNone {
+		caption = t.thumb.Failure.Text(mc.Tx)
+	}
+	ui.Column(c).Fill().Center().Padding(8).Gap(4).Children(func() {
+		kit.AgentVisionIcon.StandardView(c, tones.Secondary)
+		ui.Text(c, caption).FontSize(kit.FontCaption).TextColor(tones.Secondary).TextAlign(ui.Center).
+			MaxWidth(t.width - 14).MaxLines(2).Ellipsis("…")
+	})
 }
 
 func (a *Controller) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRenderCtx, audioItems []agentproto.MediaInput) {
@@ -302,12 +326,12 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 	var measureEl ui.Element
 	var hasMeasure bool
 	var recordOverflow func(float32)
-	displayText := a.Host.Translation().UserBubbleDisplayText(a.TranslationSnapshotForBlock(location.BlockID, item))
+	displayText := mc.pictures.words
 	if refs := CollectAgentPromptReferences(displayText); len(refs) > 0 {
 		a.renderAgentUserCitationBody(c, agentCitationCardArgs{
 			P: p, Tones: tones, Tx: tx,
 			BlockID: location.BlockID, ProjectRoot: location.ProjectRoot, Key: itemKey, Text: displayText,
-			Pv: mc.pv, refs: refs, Item: item, sidebarPreview: sidebarPreview,
+			Pv: mc.pv, refs: refs, Item: item, sidebarPreview: sidebarPreview, pictures: mc.pictures,
 		})
 		a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), a.TranslationSnapshotForBlock(location.BlockID, item), sidebarPreview)
 		return ui.Element{}, false, nil
@@ -397,7 +421,7 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 // view the transcript uses for replies, so lists, emphasis, code and links
 // read as they were written.
 func (a *Controller) renderUserMessageMarkdown(c *ui.Context, mc userMessageBodyRenderCtx, text string) ui.Element {
-	return a.renderUserMessageMarkdownSegment(c, mc, text, true)
+	return a.renderUserMessageMarkdownSegment(c, mc, text, mc.pictures == nil || !mc.pictures.first)
 }
 
 func (a *Controller) renderUserMessageMarkdownSegment(c *ui.Context, mc userMessageBodyRenderCtx, text string, allowLeadingCommand bool) ui.Element {

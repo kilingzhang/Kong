@@ -633,8 +633,8 @@ func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) 
 
 	var parentSessionID string
 	if chatBlk != nil && chatBlk.SessionID != "" {
-		if sess, ok := a.chatCtrl().AgentFindSession(chatBlk.SessionID); ok && sess.IsHiddenChild() {
-			parentSessionID = a.companion().RootCompanionParentID(sess.ID)
+		if owner, _, beside, _ := a.wsCtrl().BlockOwnerSlot(chatBlk); beside {
+			parentSessionID = owner
 		}
 	}
 

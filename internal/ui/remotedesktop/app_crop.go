@@ -681,7 +681,7 @@ func (r *Controller) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOv
 		r.renderRDSnugCropView(c, args)
 		return
 	}
-	botOffset := max(float32(52), safeBottom+48)
+	botOffset := safeBottom + 12
 	if st.appShot.appShotBmp != nil {
 		leftInset := max(float32(12), safeLeft+12)
 		rightInset := max(float32(12), safeRight+12)
@@ -740,7 +740,7 @@ func (r *Controller) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOv
 			ui.Row(c).Padding(9, 14).Gap(8).Radius(14).AlignItems(ui.Center).
 				Background(ui.RGBA(18, 20, 26, 0.88)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
 				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-				ui.Box(c).Size(8, 8).Radius(4).Background(dotCol).Shrink(0)
+				kit.RenderStatusDot(c, 8, dotCol)
 				ui.Text(c, st.appShot.appShotNotice).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 			})
 		})

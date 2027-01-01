@@ -166,6 +166,15 @@
       "NSBonjourServices": [
         "_kong._tcp"
       ],
+      "CFBundleDocumentTypes": [
+        {
+          "CFBundleTypeName": "File",
+          "CFBundleTypeRole": "Viewer",
+          "LSHandlerRank": "Alternate",
+          "LSItemContentTypes": ["public.image", "public.movie", "public.data", "public.content"]
+        }
+      ],
+      "LSSupportsOpeningDocumentsInPlace": false,
       "NSSupportsLiveActivities": true,
       "NSSupportsLiveActivitiesFrequentUpdates": true,
       "CADisableMinimumFrameDurationOnPhone": true,

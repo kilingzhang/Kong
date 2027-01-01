@@ -347,7 +347,7 @@ func TestAgentUserMessageAllChipStylesGallery(t *testing.T) {
 			ID:     "g-citation",
 			TurnID: "t-2",
 			Kind:   "user",
-			Text:   "/orc 参考 " + fileCit + " 与\n" + quoteCit + "\n处理 @docs/specs/remote-attached-workspaces.md",
+			Text:   "/hive 参考 " + fileCit + " 与\n" + quoteCit + "\n处理 @docs/specs/remote-attached-workspaces.md",
 			Mentions: []agentproto.MentionInput{
 				{Name: "docs/specs/remote-attached-workspaces.md", Path: specPath},
 			},
@@ -393,7 +393,7 @@ func TestAgentUserMessageAllChipStylesGallery(t *testing.T) {
 		"/goal",
 		"$plain-language",
 		"@docs/specs/remote-attached-workspaces.md",
-		"/orc",
+		"/hive",
 		"remote-attached-workspaces.md:10-24",
 		tx.AgentSteeredBadge(),
 		"$review",
@@ -543,7 +543,7 @@ func TestAgentUserMessageInlineMediaCitationCardsGallery(t *testing.T) {
 		})
 	}
 
-	tt := ui.NewTesterWith(view, 760, 260, ui.TesterOptions{
+	tt := ui.NewTesterWith(view, 760, 400, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
 	tt.SetScale(2)
@@ -554,9 +554,22 @@ func TestAgentUserMessageInlineMediaCitationCardsGallery(t *testing.T) {
 			t.Fatalf("missing expected inline text/card %q; texts=%v", want, tt.Texts())
 		}
 	}
-	// Verify shot.png and demo.mp4 live on the same horizontal band as surrounding prose.
+	// The picture stands above the words, which keep a mark for it. The mark and
+	// demo.mp4 live on the same horizontal band as surrounding prose.
 	compareRect, ok1 := tt.Find("Compare")
-	shotRect, ok2 := tt.Find("shot.png")
+	var shotRect ui.Rect
+	ok2, above := false, false
+	for _, info := range tt.AccessAll() {
+		if info.Name == "shot.png" && info.Role == ui.RoleLink {
+			shotRect, ok2 = info.Bounds, true
+		}
+		if info.Name == "shot.png" && info.Role == ui.RoleButton && info.Bounds.Y+info.Bounds.H <= compareRect.Y {
+			above = true
+		}
+	}
+	if !above {
+		t.Fatalf("shot.png does not stand above the words; access=%v", tt.AccessAll())
+	}
 	demoRect, ok3 := tt.Find("demo.mp4")
 	if !ok1 || !ok2 || !ok3 {
 		t.Fatalf("missing bounds compare=%v shot=%v demo=%v", ok1, ok2, ok3)
@@ -670,7 +683,7 @@ func TestAgentUserCitationCardsFitNarrowBubble(t *testing.T) {
 		})
 	}
 
-	tt := ui.NewTesterWith(view, 400, 540, ui.TesterOptions{
+	tt := ui.NewTesterWith(view, 400, 960, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
 	tt.SetScale(2)

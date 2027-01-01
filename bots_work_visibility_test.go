@@ -223,21 +223,21 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	if len(interrupts) != 1 || !strings.Contains(interrupts[0], "work-health") {
 		t.Fatalf("Stop should interrupt work-health, interrupts=%v", interrupts)
 	}
-	clickNamed(t, tt, ui.RoleButton, tx.BotsWorkMoveToSessions())
+	clickNamed(t, tt, ui.RoleButton, tx.HelperShowInList())
 	for range 4 {
 		tt.Frame()
 	}
 	if !slices.Equal(showCalls, []bool{true}) || !hasVisible("work-health") {
 		t.Fatalf("Move to Sessions should show the session, showCalls=%v visible=%v", showCalls, hasVisible("work-health"))
 	}
-	if !onScreen(tt, tx.BotsWorkMoveToBot()) || !tt.HasText(tx.BotsWorkInSessions()) {
+	if !onScreen(tt, tx.HelperTakeOutOfList()) || !tt.HasText(tx.HelperInList()) {
 		t.Fatalf("detail should update to the moved state, texts=%v", tt.Texts())
 	}
-	clickNamed(t, tt, ui.RoleButton, tx.BotsWorkMoveToBot())
+	clickNamed(t, tt, ui.RoleButton, tx.HelperTakeOutOfList())
 	for range 4 {
 		tt.Frame()
 	}
-	if !slices.Equal(showCalls, []bool{true, false}) || hasVisible("work-health") || !onScreen(tt, tx.BotsWorkMoveToSessions()) {
+	if !slices.Equal(showCalls, []bool{true, false}) || hasVisible("work-health") || !onScreen(tt, tx.HelperShowInList()) {
 		t.Fatalf("Move back to Bot should hide the session, showCalls=%v visible=%v texts=%v", showCalls, hasVisible("work-health"), tt.Texts())
 	}
 
@@ -299,8 +299,8 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	if a.wsCtrl().EnsureLayout().InBots() {
 		t.Fatal("opening a bot work session should switch to the Sessions side")
 	}
-	if !tt.HasText(tx.BotWorkBannerFrom(bot.Name)) || !tt.HasText(tx.BotWorkBannerBack(bot.Name)) || !tt.HasText(tx.BotsWorkMoveToSessions()) {
-		t.Fatalf("expected Peek banner with Back and Move to Sessions, texts=%v", tt.Texts())
+	if !onScreen(tt, tx.BotWorkBannerFrom(bot.Name)) || !onScreen(tt, tx.HelperShowInList()) {
+		t.Fatalf("expected a header that names the Bot and offers a place in the list, texts=%v", tt.Texts())
 	}
 	// Session must still be absent from the Sessions sidebar while peeking.
 	if hasVisible("work-health") {
@@ -313,13 +313,13 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 		t.Fatalf("unexpected show_in_sessions calls before explicit click: %v", showCalls)
 	}
 
-	// 5. Clicking "Back to Assistant" returns cleanly to the Bot's chat.
-	clickNamed(t, tt, ui.RoleButton, tx.BotWorkBannerBack(bot.Name))
+	// 5. The Bot's name leads to its chat.
+	clickNamed(t, tt, ui.RoleButton, tx.BotWorkBannerFrom(bot.Name))
 	if !a.wsCtrl().EnsureLayout().InBots() {
-		t.Fatal("Back button in Peek banner should return to Bots side")
+		t.Fatal("the Bot's name in the header should lead to the Bots side")
 	}
 
-	// 6. Peek at a Bots-workspace task: shows "Stays in Bots" instead of "Move to Sessions".
+	// 6. Peek at a Bots-workspace task: shows "Stays in Bots" instead of "Show in My List".
 	a.chatCtrl().BindActivePaneToSession(kit.QualifyServerEntityID(localServerID, "work-scratch"))
 	tt.Frame()
 	tt.Frame()
@@ -327,11 +327,11 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 		t.Fatalf("expected Stays in Bots badge for Bots-workspace task, texts=%v", tt.Texts())
 	}
 
-	// 7. Re-open the user-project task and explicitly click "Move to Sessions".
+	// 7. Re-open the user-project task and explicitly click "Show in My List".
 	a.chatCtrl().BindActivePaneToSession(kit.QualifyServerEntityID(localServerID, "work-health"))
 	tt.Frame()
 	tt.Frame()
-	clickNamed(t, tt, ui.RoleButton, tx.BotsWorkMoveToSessions())
+	clickNamed(t, tt, ui.RoleButton, tx.HelperShowInList())
 	for range 4 {
 		tt.Frame()
 	}
@@ -370,7 +370,7 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	for range 4 {
 		ttPhone.Frame()
 	}
-	if !ttPhone.HasText(tx.BotWorkBannerFrom(bot.Name)) || !ttPhone.HasText(tx.BotsWorkMoveToSessions()) {
+	if !ttPhone.HasText(tx.BotWorkBannerFrom(bot.Name)) || !ttPhone.HasText(tx.HelperShowInList()) {
 		t.Fatalf("phone Peek banner missing expected controls, texts=%v", ttPhone.Texts())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "bot-work-peek-phone", ttPhone)

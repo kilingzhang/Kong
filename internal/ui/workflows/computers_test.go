@@ -266,64 +266,80 @@ func TestTheComputerOfANodeIsPickedInItsPanel(t *testing.T) {
 		return out
 	}
 	s.pressNode("build")
-	s.has(tx.FlowOnRuns())
-	if got, want := a.offers("flow-on-who:build"), tx.FlowOnRuns()+"* | dev-remote | dev"; got != want {
-		t.Fatalf("the menu offers %q, not %q", got, want)
+	run := tx.FlowWhoRunAgent()
+	if got, want := s.card(run), " | "+tx.FlowOnRuns()+"* | dev-remote | dev"; !strings.HasSuffix(got, want) {
+		t.Fatalf("the card offers %q, not %q", got, want)
 	}
 	a.loaded = nil
-	a.pick(t, "flow-on-who:build", devMac)
+	s.choice(devMac)
 	if got := at(); got != "@hostid:dev" {
 		t.Fatalf("the node is done by %q", got)
 	}
 	if got := s.kept(); got != changedWho || len(a.loaded) == 0 || a.loaded[0] != devMac {
 		t.Fatalf("it was kept as %q, and the agents of %v were read", got, a.loaded)
 	}
-	s.has(tx.FlowWhoRunAgent()+" · "+devMac, devMac)
+	s.has(run+" · "+devMac, devMac)
 
 	// Its agents are those of that computer, and one that computer lacks
 	// gives way to one it has.
-	if got := a.offers("flow-who-build"); !strings.HasPrefix(got, tx.FlowWhoRunAgent()+"* | Grok | Antigravity") {
+	if got := s.card(run); !strings.HasPrefix(got, run+"* | Grok | Antigravity") {
 		t.Fatalf("the agents there are %q", got)
 	}
-	a.pick(t, "flow-on-who:build", tx.FlowOnRuns())
+	s.choice(tx.FlowOnRuns())
 	at()
-	a.pick(t, "flow-who-build", "Codex")
+	s.card(run)
+	s.choice("Codex")
 	if got := at(); got != "codex@" {
 		t.Fatalf("back on the run's computer it is done by %q", got)
 	}
-	a.pick(t, "flow-on-who:build", devMac)
+	s.card("Codex")
+	s.choice(devMac)
 	if got := at(); got != "grok@hostid:dev" {
 		t.Fatalf("there it is done by %q", got)
 	}
-	a.pick(t, "flow-who-build", "Antigravity")
+	s.card("Grok")
+	s.choice("Antigravity")
 	if got := at(); got != "antigravity@hostid:dev" {
 		t.Fatalf("another agent there is %q", got)
 	}
 
 	// The members of a hive work beside the run unless they are sent off.
-	a.pick(t, "flow-hive-build", "Codex")
-	at()
-	a.pick(t, "flow-on-hive-0:build", devMac)
+	names := agentproto.RoomMemberNames("build")
+	s.press(tx.FlowWhoHiveAdd())
+	s.press("Codex")
+	s.card(names[1])
+	s.choice(devMac)
 	if got := at(); got != "antigravity@hostid:dev + grok@hostid:dev" {
 		t.Fatalf("the hive is %q", got)
 	}
-	a.pick(t, "flow-hive-build", "Codex")
+	s.press(tx.FlowWhoHiveMore())
+	s.press("Codex")
 	at()
+	s.has("dev · Antigravity", "dev · Grok")
 	s.shot("computers-who")
+
+	// Somebody can be brought in on another computer at once.
+	s.press(tx.FlowWhoHiveMore())
+	s.press(tx.RoomOnComputerFmt(devMac))
+	if got := at(); got != "antigravity@hostid:dev + grok@hostid:dev + codex@ + antigravity@hostid:dev" {
+		t.Fatalf("the hive is %q", got)
+	}
 
 	// Out of reach it still says which one it is.
 	a.away[devMac] = true
 	s.settle()
-	s.has(tx.FlowOnAway())
-	if got := a.offers("flow-on-who:build"); got != tx.FlowOnRuns()+" | dev-remote | dev ("+tx.FlowOnAway()+")*" {
-		t.Fatalf("the menu offers %q", got)
+	if got := s.card(names[0]); !strings.HasSuffix(got, " | "+tx.FlowOnRuns()+" | dev-remote | dev*") {
+		t.Fatalf("the card offers %q", got)
 	}
+	s.has("dev · " + tx.FlowOnAway())
 	s.shot("computers-who-away")
+	s.shut()
 	delete(a.away, devMac)
 	s.pressNode("review")
-	a.pick(t, "flow-on-who:review", devRemote)
+	s.card(run)
+	s.choice(devRemote)
 	s.settle()
-	s.has(tx.FlowWhoRunAgent() + " · " + devRemote)
+	s.has(run + " · " + devRemote)
 }
 
 // A computer whose ID is not known cannot be named, one that did not say which
@@ -336,9 +352,10 @@ func TestWhichComputersAreOffered(t *testing.T) {
 	a.homes["old"] = &fakeHome{id: "old", bare: true}
 	s := showPage(t, a, 1280, 900)
 	s.pressNode("build")
-	if got, want := a.offers("flow-on-who:build"), tx.FlowOnRuns()+"* | dev-remote | dev"; got != want {
-		t.Fatalf("the menu offers %q, not %q", got, want)
+	if got, want := s.card(tx.FlowWhoRunAgent()), " | "+tx.FlowOnRuns()+"* | dev-remote | dev"; !strings.HasSuffix(got, want) {
+		t.Fatalf("the card offers %q, not %q", got, want)
 	}
+	s.shut()
 	if got := s.ctl.agentOn(agentproto.FlowAgent{Agent: agentproto.EngineCodex}, devMac); got.Agent != agentproto.EngineCodex {
 		t.Errorf("a computer that did not say what it has gets %q", got.Agent)
 	}
@@ -357,7 +374,7 @@ func TestWhichComputersAreOffered(t *testing.T) {
 	a.devices = a.devices[:1]
 	s = showPage(t, a, 1280, 900)
 	s.pressNode("build")
-	if s.hasNot(tx.FlowOnRuns()); a.offers("flow-on-who:build") != "" {
+	if got := s.card(tx.FlowWhoRunAgent()); strings.Contains(got, tx.FlowOnRuns()) {
 		t.Error("with one computer another one is offered")
 	}
 }

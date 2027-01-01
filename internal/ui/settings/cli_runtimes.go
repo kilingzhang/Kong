@@ -537,7 +537,7 @@ func (s *Controller) renderRuntimeUninstallDialog(c *ui.Context, p kit.Palette, 
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 	cancel := func() { *open = false }
-	ui.DialogBase(c.Key(keyPrefix+"-uninstall-confirm"), open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key(keyPrefix+"-uninstall-confirm"), open, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)

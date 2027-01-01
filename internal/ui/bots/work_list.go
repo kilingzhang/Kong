@@ -91,9 +91,22 @@ func (ctl *Controller) renderProfileTabsBar(c *ui.Context, p kit.Palette, tx loc
 	})
 }
 
+const (
+	// archivedWorkPage is how many archived sessions come at a time, and
+	// archivedWorkSearched how many a search goes through at least.
+	archivedWorkPage     = 50
+	archivedWorkSearched = 1000
+)
+
 // renderWorkList shows every session a Bot started: a search field that stays
 // in place, and one line per session under what goes on with it.
 func (ctl *Controller) renderWorkList(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, list []WorkSession) {
+	limit := archivedWorkPage * (1 + st.workMore)
+	if st.workQuery != "" {
+		limit = max(limit, archivedWorkSearched)
+	}
+	archived, total := ctl.host.ArchivedBotWork(e.ServerID, e.ID, limit)
+	list, hidden := append(list, archived...), total-len(archived)
 	ui.Column(c.Key("bot-profile-body-work")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		if len(list) == 0 {
 			renderWorkEmpty(c, p, tx.BotsSessionsEmpty(), tx.BotsSessionsEmptyNote(e.Name))
@@ -103,7 +116,7 @@ func (ctl *Controller) renderWorkList(c *ui.Context, p kit.Palette, tx locales.M
 		ui.Box(c.Key("find")).FillWidth().Shrink(0).Padding(pageEdge, pageEdge, 8, pageEdge).Children(func() {
 			ctl.renderPageSearch(c, p, tx, pageSearch{key: "bot-work-search", label: tx.BotsSessionsSearch(), placeholder: tx.BotsSessionsSearchPlaceholder(), query: &st.workQuery, field: &st.workSearch, enter: func() bool {
 				if len(groups) > 0 {
-					ctl.openWorkDetail(st, groups[0].list[0].ID)
+					ctl.openWork(st, groups[0].list[0])
 				}
 				return len(groups) > 0
 			}})
@@ -112,8 +125,18 @@ func (ctl *Controller) renderWorkList(c *ui.Context, p kit.Palette, tx locales.M
 			renderWorkEmpty(c, p, tx.BotsSessionsNoMatch(), "")
 			return
 		}
-		ctl.renderWorkRows(c, p, tx, e, st, groups)
+		ctl.renderWorkRows(c, p, tx, e, st, groups, hidden)
 	})
+}
+
+// openWork shows a session here. One in the archive opens in Sessions, for that
+// brings it back.
+func (ctl *Controller) openWork(st *pageState, w WorkSession) {
+	if w.Archived {
+		ctl.host.OpenWorkSession(w.ID)
+		return
+	}
+	ctl.openWorkDetail(st, w.ID)
 }
 
 // workGroup is the sessions that stand alike, under one heading.
@@ -144,7 +167,7 @@ func workGroups(tx locales.Messages, list []WorkSession) []workGroup {
 }
 
 // renderWorkRows draws the lines of the groups that are in view.
-func (ctl *Controller) renderWorkRows(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, groups []workGroup) {
+func (ctl *Controller) renderWorkRows(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, groups []workGroup, hidden int) {
 	type line struct {
 		key string
 		g   *workGroup // a heading
@@ -156,6 +179,9 @@ func (ctl *Controller) renderWorkRows(c *ui.Context, p kit.Palette, tx locales.M
 		for _, w := range groups[i].list {
 			lines = append(lines, line{key: w.ID, w: w})
 		}
+	}
+	if hidden > 0 {
+		lines = append(lines, line{key: "more"})
 	}
 	lines = append(lines, line{key: "end"})
 	_, _, bottom, _ := c.SafeArea()
@@ -169,6 +195,21 @@ func (ctl *Controller) renderWorkRows(c *ui.Context, p kit.Palette, tx locales.M
 		switch l := lines[i]; {
 		case l.g != nil:
 			renderWorkHeading(c, p, *l.g, i == 0)
+		case l.key == "more":
+			label := tx.ShowMoreFmt(min(hidden, archivedWorkPage))
+			ui.Box(c.Key("more")).FillWidth().Padding(4, pageEdge).Children(func() {
+				btn := ui.ButtonBase(c.Key("btn")).Height(ctl.host.TouchControlSize(c, 30)).Padding(0, pageInset).Radius(8).AlignItems(ui.Center).Label(label)
+				if kit.TouchHover(c, btn) {
+					btn.Background(p.Hover)
+				}
+				btn.Children(func() {
+					ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
+				})
+				kit.BindTouchClick(c, btn, func() {
+					st.workMore++
+					c.Invalidate()
+				})
+			})
 		case l.key == "end":
 			ui.Box(c.Key("end")).Height(max(16, bottom))
 		default:
@@ -328,7 +369,7 @@ func (ctl *Controller) renderWorkRow(c *ui.Context, p kit.Palette, tx locales.Me
 			})
 			kit.BindTouchClick(c, open, func() {
 				ctl.host.TouchHapticSelection(c)
-				ctl.openWorkDetail(st, sid)
+				ctl.openWork(st, w)
 			})
 			ctl.host.AttachAdaptiveContextMenuLazy(c, p, open, "bot-work-menu-"+sid, title, items)
 			acts.Children(func() {
@@ -342,8 +383,13 @@ func (ctl *Controller) renderWorkRow(c *ui.Context, p kit.Palette, tx locales.Me
 	})
 }
 
+// renderWorkEmpty stands in place of the list: under the planet with a note, or
+// in words alone for a search that finds nothing.
 func renderWorkEmpty(c *ui.Context, p kit.Palette, title, note string) {
 	ui.Column(c.Key("bot-work-empty")).FillWidth().AlignItems(ui.Center).Gap(4).Padding(24, 12, 8, 12).Children(func() {
+		if note != "" {
+			kit.RenderEmptyMark(c, p).Margin(0, 0, 6, 0)
+		}
 		ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Muted).TextAlign(ui.Center)
 		if note != "" {
 			ui.Text(c, note).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Tertiary).TextAlign(ui.Center)

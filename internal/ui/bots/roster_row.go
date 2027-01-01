@@ -83,7 +83,7 @@ func (r *roster) renderTile(c *ui.Context, e agentchat.BotEntry, group []agentch
 		ui.Box(c).Size(r.size.tilePicture, r.size.tilePicture).Children(func() {
 			kit.RenderBotPicture(c, r.ctl.Face(c, e), r.size.tilePicture)
 			if e.UnreadCount > 0 && !needs && !e.Offline {
-				ui.Box(c.Key("unread")).Absolute().IgnoreInput(true).Top(-3).Right(-3).Size(12, 12).Radius(6).Background(r.p.Accent).Border(2, r.p.Pane)
+				kit.RenderBadgeDot(c.Key("unread"), 8, 2, r.p.Accent, r.p.Pane).Absolute().Top(-3).Right(-3)
 			}
 		})
 		r.renderTileName(c, e.Name, e.UnreadCount > 0 || needs)
@@ -103,16 +103,20 @@ func (r *roster) renderTileName(c *ui.Context, name string, strong bool) {
 
 // renderPill says a word or two over the top edge of a tile.
 func (r *roster) renderPill(c *ui.Context, text string) {
-	size := kit.Smaller(r.size.tileName)
+	size, dark := kit.Smaller(r.size.tileName), c.Theme().Dark
+	ink := ui.RGB(255, 255, 255)
+	if dark {
+		ink = r.p.Canvas
+	}
 	ui.Row(c.Key("pill")).Absolute().IgnoreInput(true).Top(-6).Left(-10).Right(-10).Justify(ui.Center).Children(func() {
-		ui.Row(c).Height(size+7).Radius((size+7)/2).Padding(0, 7).AlignItems(ui.Center).Shrink(0).Background(r.p.Accent).Children(func() {
-			ui.Text(c, text).FontSize(size).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+		ui.Row(c).Height(size+7).Radius((size+7)/2).Padding(0, 7).AlignItems(ui.Center).Shrink(0).Background(kit.WaitingColor(dark)).Children(func() {
+			ui.Text(c, text).FontSize(size).FontWeight(kit.WeightStrong).TextColor(ink).SingleLine()
 		})
 	})
 }
 
 func (r *roster) renderDot(c *ui.Context, label string) {
-	ui.Box(c.Key("dot")).Size(8, 8).Radius(4).Shrink(0).Background(r.p.Accent).Label(label)
+	kit.RenderStatusDot(c.Key("dot"), 8, r.p.Accent).Label(label)
 }
 
 // renderRow draws a Bot like a chat in a messenger: its picture, its name and
@@ -163,7 +167,7 @@ func (r *roster) renderRowText(c *ui.Context, t rowText) {
 			tone, weight := r.p.Muted, kit.WeightRegular
 			switch {
 			case t.needs:
-				tone, weight = r.p.AccentOnContainer, kit.WeightMedium
+				tone, weight = kit.WaitingColor(c.Theme().Dark), kit.WeightMedium
 			case t.unread:
 				tone, weight = r.p.Text, kit.WeightMedium
 			}

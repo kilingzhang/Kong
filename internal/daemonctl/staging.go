@@ -328,7 +328,7 @@ func nonDarwinRuntimeFiles(exePath string) ([]HelperFile, error) {
 		break
 	}
 	if runtime.GOOS == "windows" {
-		for _, dllName := range []string{"Irohp2p.dll", "Winhost.dll"} {
+		for _, dllName := range []string{"Irohp2p.dll", "Winhost.dll", "Kong Helper.exe"} {
 			for _, cand := range []string{
 				filepath.Join(exeDir, dllName),
 				filepath.Join(exeDir, "lib", dllName),

@@ -69,7 +69,13 @@ func (ctl *Controller) renderLook(c *ui.Context, p kit.Palette, tx locales.Messa
 		if kit.IsPhoneWorkspace(c) || kit.UsesTouchControls(c) {
 			dot = 26
 		}
-		ui.Row(c.Key("colors")).Gap(min(8, (ed.width-10*dot)/9)).Role(ui.RoleRadioGroup).Label(tx.BotsColor()).Children(func() {
+		// Two lines where one would have them lie on one another.
+		n := float32(len(agentproto.BotAvatarColors))
+		if (ed.width-n*dot)/(n-1) < 3 {
+			n = float32((len(agentproto.BotAvatarColors) + 1) / 2)
+		}
+		between := min(8, (ed.width-n*dot)/(n-1))
+		ui.Row(c.Key("colors")).Width(n*dot + (n-1)*between + .5).Gap(between).Wrap().Role(ui.RoleRadioGroup).Label(tx.BotsColor()).Children(func() {
 			for _, color := range agentproto.BotAvatarColors {
 				ctl.renderColor(c, p, tx, ed, color, dot)
 			}

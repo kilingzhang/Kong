@@ -26,7 +26,8 @@ type FrameStats struct {
 type InputAction struct {
 	// Kind identifies the event:
 	//   Host input:  "mouse_move", "mouse_down", "mouse_up", "scroll",
-	//                "key_down", "key_up", "text", "release_keys"
+	//                "key_down", "key_up", "text", "release_keys",
+	//                "slide" (on the phone's space bar, see Slide)
 	//   State/UI:    "viewport", "pointer_lock", "keyboard", "occlusion",
 	//                "aspect_size", "drop_hover", "drop_files",
 	//                "focus_request", "clipboard_paste", "clipboard_copy",
@@ -76,6 +77,20 @@ type InteractionState struct {
 	// MiniMonitor makes the read-only picture the handle of its small window:
 	// dragging moves it, and a double click asks for the full window back.
 	MiniMonitor bool
+	// LookMode draws the picture twice on an upright phone: whole on top, and
+	// below it the part that LookAt chose.
+	LookMode bool
+	// CoveredBottom is how much of the lower end of the view Kong's own panels
+	// cover.
+	CoveredBottom float64
+	// KeysHeight is the height of Kong's own keys on top of the phone's
+	// keyboard.
+	KeysHeight float64
+	// TypingKnown is set while TypingX and TypingY tell where the next letter
+	// goes, as a part of the picture. That place stays clear of the keyboard.
+	TypingKnown bool
+	TypingX     float64
+	TypingY     float64
 }
 
 // Surface is the display owned by a Service. Pass it to ui.NativeView to
@@ -159,6 +174,11 @@ type Service interface {
 	// directly to the display layer so pinch-zoom and panning run at 60fps.
 	//mygo:mainthread
 	SetViewport(zoom, panX, panY float64) error
+	// LookAt brings a point of the picture, given as parts of its width and
+	// height, to the middle of the view. zoom is how much larger than the whole
+	// picture it is drawn.
+	//mygo:mainthread
+	LookAt(x, y, zoom float64) error
 	// Reset synchronously clears all configuration and frames.
 	//mygo:mainthread
 	Reset() error

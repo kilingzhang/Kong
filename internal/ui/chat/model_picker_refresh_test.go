@@ -23,7 +23,6 @@ func TestModelPickerRefreshEngineScope(t *testing.T) {
 	}
 	for _, scope := range []string{
 		ComposerScopeFavorites,
-		ComposerScopeOrchestration,
 		"",
 		"unknown",
 	} {

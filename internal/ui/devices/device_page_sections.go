@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -17,9 +18,12 @@ import (
 
 // deviceProblem is the one sentence a device's page shows when something
 // is wrong with it (docs/specs/devices.md 3.3).
-func (d *Controller) deviceProblem(tx locales.Messages, st deviceStatus) string {
+func (d *Controller) deviceProblem(tx locales.Messages, item deviceItem, st deviceStatus) string {
 	switch st.problem {
 	case "offline":
+		if d.host.WakeState(item.server) == gateway.WakeFailed {
+			return tx.DevicesWakeFailedSentence()
+		}
 		return tx.DevicesOfflineSentence()
 	case "slow":
 		return tx.DevicesSlowSentence()
@@ -41,6 +45,11 @@ func (d *Controller) deviceProblem(tx locales.Messages, st deviceStatus) string 
 // there is one.
 func (d *Controller) renderDeviceProblemButton(c *ui.Context, p kit.Palette, tx locales.Messages, item deviceItem, st deviceStatus) {
 	switch st.problem {
+	case "offline":
+		if d.host.CanWake(item.server) {
+			kit.SettingsButton(c, "device-wake-"+item.id, p, tx.DevicesWake()).
+				OnClick(func() { d.host.WakeDevice(item.server) })
+		}
 	case "slow":
 		kit.SettingsButton(c, "device-check-network-"+item.id, p, tx.DevicesCheckNetwork()).
 			OnClick(d.OpenNetworkCheck)
@@ -195,7 +204,7 @@ func (d *Controller) renderDeviceChats(c *ui.Context, p kit.Palette, card ui.Col
 			}
 			when := ""
 			if chat.UpdatedAtMs > 0 {
-				when = lastSeenStamp(tx, now, chat.UpdatedAtMs)
+				when = kit.LastSeenStamp(tx, now, chat.UpdatedAtMs)
 			}
 			id, running := chat.ID, chat.Running
 			kit.SettingsDisclosureCustomRow(c, "device-chat-"+id, p, title, func() { d.host.OpenChat(id) }, func() {

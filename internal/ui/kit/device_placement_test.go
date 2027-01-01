@@ -439,36 +439,49 @@ func TestRunElsewhereNoMatchStaysWithTheDraft(t *testing.T) {
 	}
 }
 
-// A scheduled task's Runs on field names its device and opens the panel.
-func TestRunElsewhereField(t *testing.T) {
+// The card of an agent has the devices it can run on side by side, and says
+// what the picked one needs.
+func TestRunElsewhereInACard(t *testing.T) {
 	tx := locales.In("en")
 	cards := runElsewhereCards()
 	state := DevicePlacementState{}
 	state.SelectHost("host:studio")
+	options := DevicePlacementOptions{HostLabel: "Mac Studio", Cards: func() []kongproto.NodeCard { return cards }}
 	tester := ui.NewTesterWith(func(c *ui.Context) {
 		ui.Column(c).Fill().Padding(16).Children(func() {
-			RenderDevicePlacementField(c, "sched", Colors(false), tx, &state, DevicePlacementOptions{
-				HostLabel: "Mac Studio", Cards: func() []kongproto.NodeCard { return cards },
-			})
+			RenderDevicePlacementPicks(c, "sched", Colors(false), tx, &state, options)
 		})
 	}, 520, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	clickRole(t, tester, ui.RolePopUpButton, tx.RunElsewhereRunsOn()+": Mac Studio")
-	if !state.Open || !tester.HasText(tx.RunElsewhereTitle()) {
-		t.Fatalf("the field did not open the panel; texts=%v", tester.Texts())
+	on := func() string {
+		t.Helper()
+		tester.Frame()
+		for _, n := range tester.AccessAll() {
+			if n.Role == ui.RoleRadio && n.Checked {
+				return n.Name
+			}
+		}
+		return ""
 	}
-	clickRole(t, tester, ui.RoleButton, "Mac mini")
-	if !state.Open || !tester.HasText(tx.DevicePlacementFSKitDisabled()) {
-		t.Fatalf("a device without file access must say how to get it; texts=%v", tester.Texts())
+	if got := on(); got != "Mac Studio" || DevicePlacementName(tx, &state, options) != "" {
+		t.Fatalf("it runs on %q, and the line names a device only when it is another one", got)
 	}
-	state.Open = false
-	tester.Frame()
-	if _, ok := tester.AccessByRole(ui.RolePopUpButton, tx.RunElsewhereRunsOn()+": Mac mini"); !ok {
-		t.Fatalf("the field does not name the picked device; texts=%v", tester.Texts())
+	clickRole(t, tester, ui.RoleRadio, "Mac mini")
+	if got := on(); got != "Mac mini" || DevicePlacementName(tx, &state, options) != "Mac mini" || !tester.HasText(tx.DevicePlacementFSKitDisabled()) {
+		t.Fatalf("it runs on %q, and a device without file access must say how to get it; texts=%v", got, tester.Texts())
 	}
-	state.Requirements = &kongproto.DeviceRequirements{}
-	tester.Frame()
-	if _, ok := tester.AccessByRole(ui.RolePopUpButton, tx.RunElsewhereRunsOn()+": "+tx.RunElsewhereKongPicks()); !ok {
-		t.Fatalf("the field does not say Kong picks; texts=%v", tester.Texts())
+	clickRole(t, tester, ui.RoleRadio, tx.RunElsewhereKongPicks())
+	if got := on(); got != tx.RunElsewhereKongPicks() || state.Target() != "" || state.Requirements == nil || !tester.HasText(tx.DevicePlacementHint()) {
+		t.Fatalf("it runs on %q, and what Kong picks by does not show; texts=%v", got, tester.Texts())
+	}
+	clickRole(t, tester, ui.RoleRadio, "Mac Studio")
+	if got := on(); got != "Mac Studio" || state.Requirements != nil {
+		t.Fatalf("back on the project's device it runs on %q", got)
+	}
+
+	// With a single device there is nothing to pick, and no name to say.
+	state, options = DevicePlacementState{}, DevicePlacementOptions{}
+	if tester.Frame(); on() != "" || DevicePlacementName(tx, &state, options) != "" {
+		t.Fatalf("with one device another one is offered: %v", tester.Texts())
 	}
 }
 

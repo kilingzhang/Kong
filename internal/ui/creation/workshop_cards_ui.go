@@ -143,6 +143,7 @@ func (u *Controller) renderFeaturesSection(c *ui.Context, vc creationWorkshopVie
 	if len(st.Features) == 0 {
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c.Key("timeline-items-empty")).FillWidth().Padding(18, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+				kit.RenderEmptyMark(c, p)
 				ui.Text(c, tx.CreationEmptyFeaturesTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 				ui.Text(c, tx.CreationEmptyFeaturesDesc()).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
 			})
@@ -414,6 +415,7 @@ func (u *Controller) renderCollectionsSection(c *ui.Context, vc creationWorkshop
 	if len(st.Versions) == 0 {
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c.Key("timeline-versions-empty")).FillWidth().Padding(18, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+				kit.RenderEmptyMark(c, p)
 				ui.Text(c, tx.CreationEmptyVersionsTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 				ui.Text(c, tx.CreationEmptyVersionsDesc()).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
 			})

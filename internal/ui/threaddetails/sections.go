@@ -33,7 +33,6 @@ type cardRenderCtx struct {
 }
 
 type automationsInput struct {
-	orcState        *agentproto.OrchestratorState
 	goalState       *agentproto.GoalState
 	claudeCrons     []agentproto.ClaudeCronJob
 	boundSchedTasks []agentchat.TaskOnServer
@@ -59,7 +58,7 @@ func (ctrl *Controller) renderServersSection(c *ui.Context, tc *cardRenderCtx, s
 		})
 		if sess.PinnedByService {
 			ui.Row(c.Key("td-svc-pinned-"+blk.ID)).FillWidth().Padding(4, 8, 6, 8).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Warning).Shrink(0)
+				kit.RenderStatusDot(c, 7, p.Warning)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 					ui.Text(c, tx.TdServicePinnedTitle()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Warning)
 					ui.Text(c, tx.TdServicePinnedBody()).FontSize(kit.FontCaption).TextColor(tones.Secondary)
@@ -82,7 +81,7 @@ func (ctrl *Controller) renderServersSection(c *ui.Context, tc *cardRenderCtx, s
 				ctrl.styleRow(c, openBtn, p, surf, false, false)
 				openBtn.Padding(6, 8).Gap(6) // in line with the services above
 				openBtn.Children(func() {
-					ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Success).Shrink(0)
+					kit.RenderStatusDot(c, 7, p.Success)
 					ui.Text(c, label).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
@@ -123,7 +122,7 @@ func (ctrl *Controller) renderSessionServiceRow(c *ui.Context, tc *cardRenderCtx
 
 	ui.Column(c.Key(rowKey)).FillWidth().Padding(2, 8, 4, 8).Gap(2).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(stateTone).Shrink(0)
+			kit.RenderStatusDot(c, 7, stateTone)
 			ui.Text(c, sessionServiceDisplayName(service)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			ui.Text(c, stateLabel).FontSize(kit.FontCaption).TextColor(stateTone).SingleLine().Shrink(0)
@@ -278,8 +277,8 @@ func sessionServiceStateColor(p kit.Palette, state agentproto.SessionServiceStat
 
 func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCtx, in automationsInput) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
-	blk, st, sv, sess := tc.blk, tc.st, tc.sv, tc.sess
-	orcState, goalState := in.orcState, in.goalState
+	blk, st := tc.blk, tc.st
+	goalState := in.goalState
 	claudeCrons := in.claudeCrons
 	boundSchedTasks := in.boundSchedTasks
 
@@ -305,21 +304,6 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 				})
 			}
 		})
-		if orcState != nil {
-			orcRow := ui.ButtonBase(c.Key("td-auto-orc-" + blk.ID)).FillWidth().Label(tx.SchedOrcPaneTitle())
-			ctrl.styleRow(c, orcRow, p, surf, false, false)
-			orcRow.Children(func() {
-				kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
-				statusLbl := ctrl.host.OrchestratorStatusLabel(tx, sv.Status, sess.Status, sv.HasItems, sess.MessageCount, orcState)
-				ui.Text(c, tx.SchedOrcPaneTitle()+" · "+statusLbl).
-					FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			})
-			orcRow.OnClick(func() {
-				st.DismissTransient()
-				ctrl.host.EnsureOrchestratorSplitOpen(blk.ID, sess.ID)
-			})
-		}
 		if goalState != nil {
 			objective := citation.PromptDisplayText(goalState.Objective)
 			goalRow := ui.Row(c.Key("td-auto-goal-"+blk.ID)).FillWidth().Height(30).Padding(0, 10).Gap(8).AlignItems(ui.Center)
@@ -383,7 +367,7 @@ func (ctrl *Controller) renderClaudeCronRow(c *ui.Context, tc *cardRenderCtx, jo
 	}, "\n"))
 	row := ui.Row(c.Key("td-auto-claude-cron-"+blk.ID+"-"+job.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Tooltip(tooltip)
 	row.Children(func() {
-		ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Accent).Shrink(0)
+		kit.RenderStatusDot(c, 7, p.Accent)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, title, p.Text, kit.FontLabel, kit.WeightMedium, 1); ok {
 				md.FillWidth().MinWidth(0)
@@ -481,7 +465,7 @@ func (ctrl *Controller) renderScheduledTaskRow(
 	}
 	subLine := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, task.TimeZone) + " · " + kit.ScheduledTaskState(tx, task.ScheduledTask, task.TimeZone, now)
 	ui.Row(c.Key("td-auto-sched-"+blk.ID+"-"+task.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
+		kit.RenderStatusDot(c, 7, dotCol)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			taskTitle := citation.PromptDisplayText(task.Title)
 			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, taskTitle, p.Text, kit.FontLabel, kit.WeightMedium, 1); ok {
@@ -547,206 +531,6 @@ func (ctrl *Controller) renderScheduledTaskRow(
 				}
 			})
 		})
-	})
-}
-
-func (ctrl *Controller) renderLineageSection(
-	c *ui.Context, tc *cardRenderCtx,
-	parentSess agentproto.Session, hasParentSess bool, childSubagents []agentproto.Session,
-) {
-	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
-	blk, st, inSheet := tc.blk, tc.st, tc.inSheet
-	var activeSubagents, prevSubagents []agentproto.Session
-	runningCount, prevFailedCount := 0, 0
-	for _, sub := range childSubagents {
-		subSt := ""
-		if sub.ProviderSubagent != nil {
-			subSt = sub.ProviderSubagent.Status
-		}
-		subStatus := kit.FirstNonEmptyString(subSt, agentproto.SubagentStatusCompleted)
-		if IsFinishedSubagentStatus(subStatus) {
-			prevSubagents = append(prevSubagents, sub)
-			if subStatus == agentproto.SubagentStatusFailed || strings.EqualFold(subStatus, "error") {
-				prevFailedCount++
-			}
-		} else {
-			activeSubagents = append(activeSubagents, sub)
-			if agentproto.IsSubagentActiveStatus(subStatus) {
-				runningCount++
-			}
-		}
-	}
-
-	renderListBox := func(scrollKey string, scrollState *ui.ScrollState, body func()) {
-		if inSheet {
-			ui.Column(c).FillWidth().Gap(2).Children(body)
-			return
-		}
-		ui.Scroll(c.Key(scrollKey)).FillWidth().
-			MaxHeight(LineageMaxListHeight).
-			TrackScroll(scrollState).ScrollbarAxes(false, true).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(body)
-		})
-	}
-
-	renderSubagentListRow := func(sub agentproto.Session) { ctrl.renderSubagentListRow(c, tc, sub) }
-
-	renderShowMoreBtn := func(key string, hidden int, onMore func()) {
-		if hidden <= 0 {
-			return
-		}
-		step := min(hidden, LineagePageCount)
-		lbl := tx.TdLineageShowMore(step)
-		moreBtn := ui.ButtonBase(c.Key(key)).FillWidth().Label(lbl)
-		ctrl.styleRow(c, moreBtn, p, surf, false, false)
-		moreBtn.Children(func() {
-			kit.NewTabIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		})
-		moreBtn.OnClick(func() {
-			onMore()
-			c.Services().Invalidate()
-		})
-	}
-
-	sec := tc.beginSection("td-sec-lineage-" + blk.ID)
-	tc.trackDynamic(sec)
-	sec.Children(func() {
-		showLineageHeading := runningCount > 0 || hasParentSess || len(activeSubagents) > 0
-		if showLineageHeading {
-			headingText := tx.TdItemLineage()
-			if runningCount > 0 {
-				headingText = tx.TdLineageRunning(runningCount)
-			}
-			ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, headingText).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
-			})
-		}
-		if hasParentSess {
-			pTitle := citation.PromptDisplayText(parentSess.Title)
-			if pTitle == "" {
-				pTitle = tx.TdParentSession()
-			}
-			pBtn := ui.ButtonBase(c.Key("td-lineage-parent-" + blk.ID)).FillWidth().Label(cleanAgentLabel(pTitle))
-			ctrl.styleRow(c, pBtn, p, surf, false, false)
-			pBtn.Children(func() {
-				kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
-				if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, pTitle, p.Text, kit.FontBody, kit.WeightMedium, 1); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, pTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				}
-			})
-			targetSessID := parentSess.ID
-			pBtn.OnClick(func() {
-				st.DismissTransient()
-				ctrl.host.SwitchBlockSession(blk.ID, targetSessID)
-			})
-		}
-		if len(activeSubagents) > 0 {
-			shown, hidden := ResolveLineageWindow(len(activeSubagents), st.Layout.ActiveVisibleCount)
-			renderListBox("td-lineage-active-scroll-"+blk.ID, &st.Layout.ActiveScroll, func() {
-				for i := 0; i < shown; i++ {
-					renderSubagentListRow(activeSubagents[i])
-				}
-			})
-			renderShowMoreBtn("td-lineage-active-more-"+blk.ID, hidden, func() {
-				if st.Layout.ActiveVisibleCount <= 0 {
-					st.Layout.ActiveVisibleCount = LineageInitialCount
-				}
-				st.Layout.ActiveVisibleCount += LineagePageCount
-			})
-		}
-		if len(prevSubagents) > 0 {
-			prevHdr := ui.ButtonBase(c.Key("td-lineage-prev-toggle-" + blk.ID)).
-				FillWidth().Label(tx.TdLineagePreviousAgents())
-			ctrl.styleRow(c, prevHdr, p, surf, false, false)
-			prevHdr.Children(func() {
-				ctrl.host.CollabIcon().StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, tx.TdLineagePreviousAgents()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				if prevFailedCount > 0 {
-					badge := ui.Box(c).Padding(1, 5).Radius(99).
-						Background(p.Danger.Alpha(0.12)).Shrink(0)
-					badge.Children(func() {
-						ui.Text(c, tx.TdLineageFailedCount(prevFailedCount)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
-							TextColor(p.Danger).FontFeatures("tnum").SingleLine()
-					})
-				}
-				if !st.MenusB.PrevAgentsExpanded {
-					ui.Text(c, strconv.Itoa(len(prevSubagents))).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
-						FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				chevAngle := float32(0)
-				if st.MenusB.PrevAgentsExpanded {
-					chevAngle = 90
-				}
-				ui.Box(c).Size(12, 12).Center().Rotate(chevAngle).Shrink(0).Children(func() {
-					kit.WSChevronRightIcon.StandardView(c, tones.Tertiary)
-				})
-			})
-			prevHdr.OnClick(func() {
-				st.MenusB.PrevAgentsExpanded = !st.MenusB.PrevAgentsExpanded
-				c.Services().Invalidate()
-			})
-
-			if st.MenusB.PrevAgentsExpanded {
-				shown, hidden := ResolveLineageWindow(len(prevSubagents), st.Layout.PrevVisibleCount)
-				renderListBox("td-lineage-prev-scroll-"+blk.ID, &st.Layout.PrevScroll, func() {
-					for i := 0; i < shown; i++ {
-						renderSubagentListRow(prevSubagents[i])
-					}
-				})
-				renderShowMoreBtn("td-lineage-prev-more-"+blk.ID, hidden, func() {
-					if st.Layout.PrevVisibleCount <= 0 {
-						st.Layout.PrevVisibleCount = LineageInitialCount
-					}
-					st.Layout.PrevVisibleCount += LineagePageCount
-				})
-			}
-		}
-	})
-}
-
-func (ctrl *Controller) renderSubagentListRow(c *ui.Context, tc *cardRenderCtx, sub agentproto.Session) {
-	if ctrl.host.IsWorkflowSession(sub) {
-		ctrl.host.RenderWorkflowLineageRow(c, WorkflowLineageRowArgs{
-			Palette: tc.p,
-			Tones:   tc.tones,
-			Surface: tc.surf,
-			Tx:      tc.tx,
-			BlockID: tc.blk.ID,
-			Session: sub,
-		})
-		return
-	}
-	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
-	blk, st := tc.blk, tc.st
-	subPath, subRole, subSt := "", "", ""
-	if sub.ProviderSubagent != nil {
-		subPath = sub.ProviderSubagent.AgentPath
-		subRole = sub.ProviderSubagent.Role
-		subSt = sub.ProviderSubagent.Status
-	}
-	subTitle := citation.PromptDisplayText(agentproto.FormatSubagentDisplayTitle(subPath, subRole, sub.Title, sub.ActiveNativeThreadID()))
-	subStatus := kit.FirstNonEmptyString(subSt, agentproto.SubagentStatusCompleted)
-	subBtn := ui.ButtonBase(c.Key("td-lineage-sub-" + blk.ID + "-" + sub.ID)).
-		FillWidth().Label(cleanAgentLabel(subTitle)).
-		Tooltip(tx.AgentSubagentOpenHint() + " · " + ctrl.host.SubagentStatusLabel(tx, subStatus))
-	ctrl.styleRow(c, subBtn, p, surf, false, false)
-	subBtn.Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(ctrl.host.SubagentStatusTone(p, tones, subStatus)).Shrink(0)
-		if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, subTitle, p.Text, kit.FontBody, kit.WeightMedium, 1); ok {
-			md.Grow(1).Shrink(1).MinWidth(0)
-		} else {
-			ui.Text(c, subTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		}
-		kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
-	})
-	subBtn.OnClick(func() {
-		st.DismissTransient()
-		ctrl.host.OpenSubagentPane(sub.ID, blk.ID)
-		c.Services().Invalidate()
 	})
 }
 
@@ -825,29 +609,13 @@ func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx,
 					ui.Column(c).FillWidth().Gap(2).Children(renderSideChatRows)
 				})
 			}
-			if hidden > 0 {
-				step := min(hidden, LineagePageCount)
-				lbl := tx.TdLineageShowMore(step)
-				moreBtn := ui.ButtonBase(c.Key("td-sc-more-" + blk.ID)).FillWidth().Label(lbl)
-				ctrl.styleRow(c, moreBtn, p, surf, false, false)
-				moreBtn.Children(func() {
-					kit.NewTabIcon.StandardView(c, tones.Tertiary).Shrink(0)
-					ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				})
-				moreBtn.OnClick(func() {
-					if st.Layout.SideChatsVisibleCount <= 0 {
-						st.Layout.SideChatsVisibleCount = LineageInitialCount
-					}
-					st.Layout.SideChatsVisibleCount += LineagePageCount
-					c.Services().Invalidate()
-				})
-			}
+			ctrl.renderShowMore(c, tc, "td-sc-more-"+blk.ID, hidden, &st.Layout.SideChatsVisibleCount)
 		}
 	})
 }
 
 func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRenderCtx, visUsageLimits, visContextWindow bool) {
-	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
+	p, tones, tx := tc.p, tc.tones, tc.tx
 	blk, sv := tc.blk, tc.sv
 	if visUsageLimits {
 		sec := tc.beginSection("td-sec-usage-" + blk.ID)
@@ -897,15 +665,13 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 							})
 						}
 						if showBar {
-							ui.Box(c).FillWidth().Height(4).Radius(2).Background(surf.SegmentTrackBg).Clip().Children(func() {
-								barColor := p.Accent
-								if reached, known := w.Spend.SpendCapReached(); (known && reached) || pct >= 90 {
-									barColor = p.Danger
-								} else if pct >= 75 {
-									barColor = p.Warning
-								}
-								ui.Box(c).WidthPercent(float32(pct)).FillHeight().Radius(2).Background(barColor)
-							})
+							barColor := p.Accent
+							if reached, known := w.Spend.SpendCapReached(); (known && reached) || pct >= 90 {
+								barColor = p.Danger
+							} else if pct >= 75 {
+								barColor = p.Warning
+							}
+							kit.RenderShareBar(c, "used", p, float32(pct)/100, barColor)
 						}
 					})
 				}
@@ -944,9 +710,7 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 					ui.Text(c, fmt.Sprintf("%.0f%%", math.Round(float64(pct)))).
 						FontSize(kit.FontLabel).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine()
 				})
-				ui.Box(c).FillWidth().Height(4).Radius(2).Background(surf.SegmentTrackBg).Clip().Children(func() {
-					ui.Box(c).WidthPercent(pct).FillHeight().Radius(2).Background(p.Accent)
-				})
+				kit.RenderShareBar(c, "used", p, pct/100, p.Accent)
 			})
 		})
 	}

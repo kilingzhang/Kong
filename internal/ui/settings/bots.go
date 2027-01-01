@@ -158,7 +158,7 @@ func (s *Controller) importMemoryDialog(c *ui.Context, p kit.Palette) {
 		st.ImportAnswer = ""
 		s.leaveSettings()
 	}
-	ui.DialogBase(c.Key("bots-import-memory"), &st.ImportOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("bots-import-memory"), &st.ImportOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha, borderAlpha := float32(.24), float32(.12)
 		if t.Dark {

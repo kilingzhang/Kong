@@ -4,6 +4,7 @@ package remotehostsvc
 
 import (
 	"context"
+	"errors"
 	"iter"
 
 	"kong/internal/remotehost"
@@ -211,6 +212,18 @@ func (l *linuxHostAdapter) WindowAction(ctx context.Context, pid int, windowID u
 
 func (l *linuxHostAdapter) WindowSnapshot(ctx context.Context, windowID uint32) ([]byte, error) {
 	return l.svc.WindowSnapshot(ctx, windowID)
+}
+
+func (l *linuxHostAdapter) TextField(context.Context, uint32) (remotehost.TextField, error) {
+	return remotehost.TextField{}, errors.ErrUnsupported
+}
+
+func (l *linuxHostAdapter) DropFiles(context.Context, []string, uint32, float64, float64) (remotehost.FileDrop, error) {
+	return remotehost.FileDrop{}, errors.ErrUnsupported
+}
+
+func (l *linuxHostAdapter) IdleSeconds(context.Context) (float64, error) {
+	return 0, errors.ErrUnsupported
 }
 
 func (l *linuxHostAdapter) RestoreWindows(ctx context.Context) error {

@@ -171,7 +171,7 @@ func TestAutoArchiveVisibleFamilyDeferralAndDetach(t *testing.T) {
 				case "settled_while_running":
 					expired := time.Now().Add(-4 * 24 * time.Hour).UnixMilli()
 					if _, _, err := svc.store.UpdateSession(child.ID, func(st *agentproto.Session) {
-						st.Lineage.SpawnedBySessionID = parent.ID
+						st.Lineage.SpawnedBySessionID, st.Lineage.ReportsBack = parent.ID, true
 						st.SettledAt = &expired
 					}); err != nil {
 						t.Fatal(err)

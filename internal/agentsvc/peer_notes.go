@@ -222,6 +222,8 @@ func (s *Service) peerNoteHandler(kind string) peerNoteHandler {
 		return noteHandler(s.applyActivityGone)
 	case agentproto.PeerNoteUserTrace:
 		return noteHandler(s.applyUserTrace)
+	case agentproto.PeerNoteInterests:
+		return noteHandler(s.applyInterests)
 	case agentproto.PeerNoteBotCard:
 		return noteHandler(s.applyBotCard)
 	case agentproto.PeerNoteBotChanged:

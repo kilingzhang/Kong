@@ -1,8 +1,8 @@
 package sidebar
 
 import (
+	"cmp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -442,7 +442,7 @@ func (s *Controller) collectQuickPaletteTerminals(pc paletteBuildCtx) []PaletteE
 
 func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []PaletteEntry {
 	tx, activeSess, hasActiveSess, q, ql := pc.tx, pc.activeSess, pc.hasActiveSess, pc.q, pc.ql
-	scope := s.h.SessionSearchScope()
+	scope, openedBy := s.h.SessionSearchScope(), s.h.SessionSearchOpenedBy()
 	// The sidebar's cached buckets: rebuilding them per keystroke regrouped
 	// every session the client knows. Recents and Older together are the
 	// recent shelf in its own order.
@@ -461,7 +461,7 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 		if sess.ID == "" || sess.IsHiddenChild() || seen[sess.ID] {
 			return
 		}
-		if !agentproto.SessionInSearchScope(*sess, scope) {
+		if !agentproto.SessionInSearchScope(*sess, scope) || ql != "" && !agentproto.WasOpenedBy(sess, openedBy) {
 			return
 		}
 		if s.h.IsRemoteHostConfirmedOffline(kit.AgentSessionServerID(*sess)) {
@@ -490,10 +490,18 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 	for _, bucket := range [][]agentproto.Session{working, pinned, recents, older, scheduled, settled} {
 		appendAll(bucket)
 	}
-	// Ensure sessions hidden behind an active sidebar project filter stay reachable in Cmd+K.
-	appendAll(s.h.IndexSessions())
+	// Ensure sessions hidden behind an active sidebar project filter stay
+	// reachable in Cmd+K, and with words to look for the helpers too.
+	appendSearched := func(archived bool) {
+		for sess := range s.h.SearchedSessions(archived) {
+			if ql != "" || agentproto.InUserList(sess) {
+				appendSession(sess)
+			}
+		}
+	}
+	appendSearched(false)
 	if scope == agentproto.SessionSearchScopeAll {
-		appendAll(s.h.IndexArchivedSessions())
+		appendSearched(true)
 	}
 	// Archived hits can be absent from the client index; the search RPC carries
 	// the sessions needed to open them.
@@ -505,13 +513,9 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 				ordered[i].score = ordered[i].hit.Score
 			}
 		}
-		sort.SliceStable(ordered, func(i, j int) bool {
-			si, sj := ordered[i].score, ordered[j].score
-			if si != sj {
-				return si > sj
-			}
-			a, b := ordered[i].sess, ordered[j].sess
-			return max(a.UpdatedAt, a.CreatedAt) > max(b.UpdatedAt, b.CreatedAt)
+		slices.SortStableFunc(ordered, func(x, y candidate) int {
+			return cmp.Or(agentproto.CompareInList(x.sess, y.sess), cmp.Compare(y.score, x.score),
+				cmp.Compare(max(y.sess.UpdatedAt, y.sess.CreatedAt), max(x.sess.UpdatedAt, x.sess.CreatedAt)))
 		})
 	}
 
@@ -555,6 +559,7 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 			Title:         title,
 			sess:          &sessCopy,
 			subtitle:      subtitle,
+			owner:         s.h.SessionOwnerName(tx, sess),
 			projectName:   projectName,
 			sessionCopyID: s.h.SessionCopyID(sess),
 			tag:           tag,

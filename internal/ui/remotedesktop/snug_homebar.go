@@ -126,7 +126,7 @@ func (r *Controller) renderSnugAllAppsAZList(c *ui.Context, sp rdAppModePalette,
 							ui.Text(c, sub).FontSize(kit.FontLabel).TextColor(sp.secondary).SingleLine()
 						})
 						if ap.Running {
-							ui.Box(c).Size(6, 6).Radius(3).Background(sp.green).Shrink(0)
+							kit.RenderStatusDot(c, 6, sp.green)
 						}
 					})
 				})
@@ -216,7 +216,7 @@ func (r *Controller) renderSnugAllAppsGrid(c *ui.Context, sp rdAppModePalette, s
 						ui.Text(c, appEntry.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(sp.label).
 							SingleLine().MaxWidth(tileW - 4).Ellipsis("…")
 						if appEntry.Running {
-							ui.Box(c).Size(5, 5).Radius(2.5).Background(sp.green)
+							kit.RenderStatusDot(c, 6, sp.green)
 						} else {
 							ui.Box(c).Size(5, 5)
 						}
@@ -238,130 +238,6 @@ func (r *Controller) renderSnugAllAppsGrid(c *ui.Context, sp rdAppModePalette, s
 	if botPadH > 0 {
 		ui.Box(c.Key("rd-sb-vpad-bot")).FillWidth().Height(botPadH).Shrink(0)
 	}
-}
-
-// renderRDAppModeHomeBar renders the docked bottom HomeBarView when viewing
-// a placed Mac app window on iPhone / iPad, following Kong's active theme palette.
-func (r *Controller) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, isMobile bool) {
-	st := r.remoteDesktopState()
-	sp := rdAppModeColors(p, c.Theme().Dark)
-	_, right, bottom, left := c.SafeArea()
-	botPad := max(float32(6), bottom)
-	sideLeft := max(float32(12), left+8)
-	sideRight := max(float32(12), right+8)
-	controlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.hasVisualFrameReady()
-
-	label := tx.RemoteDesktopAppBackToLibrary()
-	if st.appLib.activeAppWindow != nil && strings.TrimSpace(st.appLib.activeAppWindow.AppName) != "" {
-		label = strings.TrimSpace(st.appLib.activeAppWindow.AppName)
-	}
-
-	ui.Row(c.Key("rd-app-home-bar-wrap")).FillWidth().Shrink(0).
-		Height(40+botPad).Padding(4, sideRight, botPad, sideLeft).AlignItems(ui.Center).
-		Background(sp.homeBarBg).BorderWidth(0.5, 0, 0, 0).BorderColor(sp.sep).Children(func() {
-		// Left: Lossless Snapshot Camera button.
-		camBtn := ui.ButtonBase(c.Key("rd-snug-home-camera")).Size(34, 32).Radius(16).Center().
-			Label(tx.RemoteDesktopAppSnapshot()).Shrink(0)
-		if camBtn.Pressed() || camBtn.Hovered() {
-			camBtn.Background(sp.pillBg)
-		}
-		camBtn.Children(func() { kit.RDCameraIcon.StandardView(c, sp.secondary) })
-		camBtn.OnClick(func() {
-			kit.PlayTouchHapticLight(c)
-			r.remoteDesktopTakeLosslessSnapshot()
-		})
-
-		// Center: Grabber + App Name (tap OR swipe up >= 12pt returns to App Library, Snug HomeBarView).
-		centerBtn := ui.ButtonBase(c.Key("rd-app-home-bar")).Grow(1).Height(34).Radius(13).Center().
-			Label(tx.RemoteDesktopAppLibraryTitle())
-		if centerBtn.Pressed() || centerBtn.Hovered() {
-			centerBtn.Background(sp.pillBg)
-		}
-		centerBtn.Children(func() {
-			ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(36, 3.5).Radius(2).Background(sp.homeGrabber)
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					kit.RDChevronUpIcon.StandardView(c, sp.secondary).Shrink(0)
-					ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(sp.label).SingleLine().MaxWidth(170).Ellipsis("…")
-				})
-			})
-		})
-		openHomeLibrary := func() {
-			if st.appLib.appModeHome {
-				return
-			}
-			kit.PlayTouchHapticSelection(c)
-			r.remoteDesktopOpenAppLibrary(st)
-			r.syncRemoteDesktopNativeInteraction()
-			r.host.InvalidateAllWindows()
-		}
-		centerBtn.HandleInput(func(ev ui.InputEvent) bool {
-			switch ev.Kind {
-			case ui.InputPointerDown:
-				st.appStage.homeBarSwipeActive = true
-				st.appStage.homeBarSwipeStartX = ev.X
-				st.appStage.homeBarSwipeStartY = ev.Y
-				return true
-			case ui.InputPointerMove:
-				if !st.appStage.homeBarSwipeActive {
-					return false
-				}
-				if (ev.Y-st.appStage.homeBarSwipeStartY) > 18 || kit.AbsF(ev.X-st.appStage.homeBarSwipeStartX) > 44 {
-					st.appStage.homeBarSwipeActive = false
-					return false
-				}
-				if (st.appStage.homeBarSwipeStartY - ev.Y) >= 8 {
-					st.appStage.homeBarSwipeActive = false
-					openHomeLibrary()
-					return true
-				}
-				return true
-			case ui.InputPointerUp:
-				if st.appStage.homeBarSwipeActive {
-					st.appStage.homeBarSwipeActive = false
-					if ev.Canceled {
-						return true
-					}
-					openHomeLibrary()
-					return true
-				}
-				return false
-			}
-			return false
-		})
-		// Keep OnClick wired for keyboard/accessibility/ui.Tester activation.
-		centerBtn.OnClick(func() {
-			st.appStage.homeBarSwipeActive = false
-			openHomeLibrary()
-		})
-
-		// Right: Keyboard + More (⋯) buttons.
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-			kbBtn := ui.ButtonBase(c.Key("rd-snug-home-kb")).Size(34, 32).Radius(16).Center().
-				Label(tx.RemoteDesktopKeyboard()).Disabled(!controlling)
-			kbCol := sp.secondary
-			if !controlling {
-				kbCol = sp.tertiary
-			} else if kbBtn.Pressed() || kbBtn.Hovered() {
-				kbBtn.Background(sp.pillBg)
-			}
-			kbBtn.Children(func() { kit.RDKeyboardIcon.StandardView(c, kbCol) })
-			kbBtn.OnClick(func() {
-				r.toggleMobileSoftKeyboard(c, st)
-			})
-
-			moreBtn := ui.ButtonBase(c.Key("rd-snug-home-more")).Size(34, 32).Radius(16).Center().
-				Label(tx.RemoteDesktopMoreControls())
-			if moreBtn.Pressed() || moreBtn.Hovered() {
-				moreBtn.Background(sp.pillBg)
-			}
-			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
-			moreBtn.OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				r.toggleMobileControlSheet(c, st)
-			})
-		})
-	})
 }
 
 // MARK: - Desktop Mode WindowSpot & Bring / Put Back (Snug WindowSpot + Desk.bring)
@@ -464,7 +340,7 @@ func (r *Controller) rdDesktopWindowRow(c *ui.Context, o rdDesktopWindowRowOpts)
 					}
 				})
 				if selected {
-					ui.Box(c).Size(7, 7).Radius(3.5).Background(ch.emerald).Shrink(0)
+					kit.RenderStatusDot(c, 7, ch.emerald)
 				}
 			})
 		})

@@ -36,7 +36,7 @@ type agentSlashScope struct {
 	pv          *PaneView
 	engine      string
 	hasSession  bool
-	rootWork    bool // can run Goal or Orchestrator
+	rootWork    bool // can run Goal
 	hive        bool // can start a hive
 	workflow    bool // can start a Workflow
 	botChat     bool
@@ -137,28 +137,13 @@ func init() {
 				a.agentExecuteSlashRollback(args.Blk)
 			},
 		},
-		// A bot schedules its own work, so its chat offers no Goal,
-		// Orchestrator, or hive.
+		// A bot schedules its own work, so its chat offers no Goal or hive.
 		{
 			id:            AgentSlashGoal,
 			pairs:         AgentSlashHive,
 			desc:          locales.Messages.AgentSlashGoalDesc,
 			offered:       func(s agentSlashScope) bool { return s.rootWork },
 			takesArgument: true,
-		},
-		{
-			id:            AgentSlashOrchestrator,
-			alias:         "orc",
-			desc:          locales.Messages.AgentSlashOrchestratorDesc,
-			keywords:      "orc",
-			offered:       func(s agentSlashScope) bool { return s.rootWork },
-			takesArgument: true,
-			run: func(_ *Controller, c *ui.Context, args AgentComposerTriggerArgs) {
-				args.Pv.PickerUI.ModelPickerOpen = true
-				args.Pv.PickerUI.ModelListOpen = true
-				args.Pv.PickerUI.ModelPickerScope = ComposerScopeOrchestration
-				args.Pv.PickerUI.ModelPickerOpenedAt = c.Now()
-			},
 		},
 		{
 			id:            AgentSlashHive,

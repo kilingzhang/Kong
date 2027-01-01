@@ -196,28 +196,27 @@ func (s *Service) startElsewhere(ctx context.Context, at *SessionComputer, calle
 // effort go only with the caller's agent. Nothing is swapped: an agent or a
 // model that is not there is refused with what is.
 func (s *Service) agentFor(ctx context.Context, caller *agentproto.Session, in sessionStartMCPInput) (engine, model, effort string, err error) {
-	var own agentproto.ExecutionProfile
+	var own *agentproto.ExecutionProfile
+	callers := ""
 	if caller != nil {
-		own = caller.EffectiveUserSelection()
-		engine = agentproto.EngineForProfile(own)
-	}
-	model, effort = strings.TrimSpace(in.Model), strings.TrimSpace(in.ReasoningEffort)
-	named := strings.ToLower(strings.TrimSpace(in.Agent))
-	if known, ok := agentproto.ParseEngine(named); ok {
-		named = known
-	}
-	if named != "" && named != engine {
-		if agents := s.InstalledAgents(ctx); !slices.Contains(agents, named) {
-			return "", "", "", fmt.Errorf("%s is not installed on %s, which has %s", named, s.thisComputerName(), strings.Join(agents, ", "))
+		sel := caller.EffectiveUserSelection()
+		if callers = agentproto.EngineForProfile(sel); in.AgentBy != startedByPerson {
+			own = &sel
 		}
-		return named, model, effort, nil
 	}
-	if model != "" && named == "" && caller != nil && model != own.Model {
+	engine, model, effort = agentproto.StartsWith(own, in.Agent, in.Model, in.ReasoningEffort)
+	named := strings.TrimSpace(in.Agent) != ""
+	if named && engine != callers {
+		if agents := s.InstalledAgents(ctx); !slices.Contains(agents, engine) {
+			return "", "", "", fmt.Errorf("%s is not installed on %s, which has %s", engine, s.thisComputerName(), strings.Join(agents, ", "))
+		}
+	}
+	if !named && own != nil && model != own.Model {
 		if other := s.agentWithModel(ctx, engine, model); other != "" {
 			return "", "", "", fmt.Errorf("%s is a model of %s, and this chat would run %s. Name the agent too, with agent %q", model, other, engine, other)
 		}
 	}
-	return engine, firstNonEmptyString(model, own.Model), firstNonEmptyString(effort, own.Effort), nil
+	return engine, model, effort, nil
 }
 
 // agentWithModel is the agent on this computer that has a model which engine

@@ -64,7 +64,7 @@ type adaptiveDialogDragState struct {
 	lastPanelH float32
 }
 
-// bindAdaptiveSheetGesture attaches spring slide-up entrance, 1:1 downward
+// BindAdaptiveSheetGesture attaches spring slide-up entrance, 1:1 downward
 // velocity-preserving drag-to-dismiss, top rubber-banding, proportional scrim
 // fading, haptic feedback, and a dynamic top grabber pill to compact
 // bottom-sheet dialogs. It returns true when the sheet dismissed this frame so
@@ -85,8 +85,11 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 		st.prevOpen = false
 		return false
 	}
-	disableMotion := kit.MotionDisabled(w.host.Motion(), c) || c.Instant() || !w.UseTouchUI(c)
+	disableMotion := kit.MotionDisabled(w.host.Motion(), c) || c.Instant()
 	_, winH := c.Size()
+	if b := panel.LayoutBounds(); b.H > 80 {
+		kit.SheetLeaves(c, backdrop, max(b.H, winH-b.Y))
+	}
 	if h := panel.LayoutBounds().H; h > 80 {
 		st.lastPanelH = h
 	}
@@ -101,23 +104,10 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 		*panelMounted = true
 		st.prevOpen = false
 	}
+	away := kit.SheetComesUp(c, panel, !st.prevOpen, w.GestureSheetAnim(c))
 	if !st.prevOpen {
 		st.offset = ui.Point{}
 		st.prevOpen = true
-		if !disableMotion {
-			panel.Jump("sheet-enter-y", min(panelH, 320))
-		} else {
-			panel.Jump("sheet-enter-y", 0)
-		}
-	}
-	var enterY float32
-	if disableMotion {
-		enterY = panel.Jump("sheet-enter-y", 0)
-	} else {
-		enterY = panel.AnimateTo("sheet-enter-y", 0, w.GestureSheetAnim(c))
-	}
-	if enterY > 0.5 {
-		panel.Translate(0, enterY)
 	}
 
 	dragHdrH := args.DragHeaderHeight
@@ -156,8 +146,7 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 		}
 		st.offset = ui.Point{}
 		st.prevOpen = false
-		backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
-		panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
+		kit.SheetGone(backdrop, panel)
 		w.TouchHapticLight(c)
 		if onDismiss != nil {
 			onDismiss()
@@ -168,15 +157,12 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 		return true
 	}
 
-	enterFrac := float32(1)
-	if enterY > 0.5 {
-		enterFrac = max(0, min(1, 1-enterY/max(float32(1), min(panelH, 320))))
-	}
 	dragFrac := max(float32(0), min(float32(1), shown.Y/max(float32(1), dismissTargetY)))
 	if trackUnderlay {
-		kit.SetPhoneOverlayUnderlayProgress(c, "dlg:"+key, max(float32(0), min(float32(1), enterFrac*(1-dragFrac))))
+		kit.SetPhoneOverlayUnderlayProgress(c, "dlg:"+key, (1-away)*(1-dragFrac))
 	}
-	backdrop.Background(ui.RGBA(0, 0, 0, baseAlpha*enterFrac*(1-dragFrac)))
+	backdrop.Background(ui.Color{})
+	kit.DialogShade(backdrop).Background(ui.RGBA(0, 0, 0, baseAlpha*(1-away)*(1-dragFrac)))
 	kit.DrawSheetCrystalRim(panel, c.Theme().Dark, c.Preferences().HighContrast, borderColor)
 
 	grabW := float32(36)

@@ -178,6 +178,8 @@ type NavState struct {
 	// swipedBack is set once a swipe has taken the page away; the next
 	// frame goes back.
 	swipedBack bool
+	// pressedBack is set while the Back button, not a finger, takes the page away.
+	pressedBack bool
 	// peeking is set while the page Back goes to is drawn beneath the
 	// current one. What a page does when the user comes to it waits for
 	// the page itself.
@@ -228,11 +230,9 @@ type ArchiveFilterState struct {
 }
 
 type StackNavState struct {
-	primed       bool
-	lastDepth    int
-	dir          int // +1 push (slide in from right), -1 pop (slide out to right)
-	animating    bool
-	skipNextAnim bool
+	primed    bool
+	lastDepth int
+	animating bool // a page comes in from the right
 }
 
 // Controller owns the Settings shell state and renders core settings views
@@ -251,7 +251,6 @@ type Controller struct {
 	Worktrees              WorktreesUIState
 	TerminalCursorSeg      int
 	ThemeEditor            ThemeEditorState
-	Profiles               ExecutionProfilesState
 	SchedTasks             ScheduledTasksState
 	Bots                   BotsSettingsState
 	CLIRuntimes            CLIRuntimesUIState
@@ -300,7 +299,6 @@ func (s *Controller) ClearTransientDialogs() {
 	s.ArchiveCache.Valid = false
 	s.ResetConfirm.Open = false
 	s.ResetConfirm.Target = ""
-	s.Profiles.ClosePicker()
 	if s.schedulesInSettings() {
 		s.SchedTasks.clearTransient()
 	}
@@ -533,8 +531,6 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.PiBinTitle()
 	case "agent_opencode", "agent_grok", "agent_cursor", "agent_kimi":
 		return kit.ExternalCLIRuntimeName(tx, strings.TrimPrefix(subpage, agentPagePrefix))
-	case "agent_profiles":
-		return tx.SchedProfilesBuiltInHeading()
 	case "agent_ai_providers":
 		return tx.AiProvidersTitle()
 	case "agent_systemone":
@@ -616,16 +612,9 @@ func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics
 	}
 	rootRow.Children(func() {
 		if !stacked || s.Nav.ShowCategories {
-			catEl := s.renderCategorySidebar(c, sc, "", true)
-			if stacked && nav.animating && nav.dir < 0 {
-				catEl.Cache().Translate(-availBackW*0.22*navProgress, 0)
-			}
+			s.renderCategorySidebar(c, sc, "", true)
 		}
 		if stacked && s.Nav.ShowCategories {
-			if nav.animating && nav.dir < 0 && navProgress > 0.01 {
-				ui.Box(c.Key("settings-pop-scrim")).Absolute().Fill().IgnoreInput(true).
-					Background(ui.RGBA(0, 0, 0, 0.14*navProgress))
-			}
 			return
 		}
 		if !stacked {

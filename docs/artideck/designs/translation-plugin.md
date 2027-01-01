@@ -252,7 +252,7 @@ type TranslationPhrase struct {
   - **Sidechat（`sidechat_fleeting` / `sidechat_retained`）**：新建时继承父会话的显式 `SessionOverride`（若无则沿用 `AgentOverrides`），并支持在 Sidechat 内独立切换。
   - **Creation Mode（`IsCreation()`）**：按普通用户会话处理（遵循 Agent / Session 开关），方便用户在 Creation Mode 中用中文交互。
   - **子 Agent 与 Swarm Worker（`ProviderSubagent != nil` / `IsSwarmChild()`）**：排除在自动翻译之外，不自动改写或批量翻译内部协同消息。
-  - **调度器触发轮次（`IsSchedulerTurn == true`，如 Goal / Orchestrator / 定时任务 / Ryugi 评审唤醒）**：跳过输入 `TransformPrompt`（绝不篡改系统生成的调度指令），但若会话已启用翻译，仍保持英文回复引导并自动翻译 Agent 产出的 `assistant` / `commentary` 结果，方便用户双语阅读执行汇报。
+  - **调度器触发轮次（`IsSchedulerTurn == true`，如 Goal / 定时任务 / Ryugi 评审唤醒）**：跳过输入 `TransformPrompt`（绝不篡改系统生成的调度指令），但若会话已启用翻译，仍保持英文回复引导并自动翻译 Agent 产出的 `assistant` / `commentary` 结果，方便用户双语阅读执行汇报。
 - **超时控制**：回复翻译/分析超时 `60s`；对 DeepSeek 系列模型自动附带 `thinking: {"type": "disabled"}` 以降低延迟（与 Phrase 一致）。
 
 ### 6.4 网关配置、Keychain 密钥安全与诊断日志

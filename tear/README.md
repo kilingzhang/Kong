@@ -17,7 +17,7 @@ indexes the findings from the full repository scan.
 
 | Path | Purpose |
 |---|---|
-| `bridge/main.go` | Go bridge: `--target batcher`, `binop`, `screen`, `queue`, `stream`, `sysev`, `drafts`, `citation`, `sessionsearch`, `agentproto`, `portfwd`, `clientcache`, `profilesync`, `worktree`, `termsvc`, `gitpanel`, `orchestrator`, `goal`, `outbox` |
+| `bridge/main.go` | Go bridge: `--target batcher`, `binop`, `screen`, `queue`, `stream`, `sysev`, `drafts`, `citation`, `sessionsearch`, `agentproto`, `portfwd`, `clientcache`, `profilesync`, `worktree`, `termsvc`, `gitpanel`, `goal`, `outbox` |
 | `bridge/queue.go` | Hermetic `agentsvc.Service`, mock Claude driver, queue/dedup ops |
 | `bridge/stream.go` | Session event replay ring: emit, last seq, replay from a cursor |
 | `bridge/sysev.go` | System event channel, unified drain, failure/interleave hooks |
@@ -31,8 +31,7 @@ indexes the findings from the full repository scan.
 | `bridge/worktree.go` | Worktree leases over a throwaway git repository |
 | `bridge/termsvc.go` | Real terminal service with `/bin/sh` children and closed history |
 | `bridge/gitpanel.go` | Git changes controller with a scripted async host |
-| `bridge/schedhost.go` | Shared fake `SchedulerHost` for the orchestrator and goal targets |
-| `bridge/orchestrator.go` | Planner/executor phase module with fixed clock and scripted steps |
+| `bridge/schedhost.go` | Fake `SchedulerHost` for the goal target |
 | `bridge/goal.go` | Goal module with fixed clock, budgets, progress steps, and room state |
 | `bridge/outbox.go` | Outbox controller in synchronous mode with a file-backed fake host |
 | `lib/bridge.ts` | Spawns the bridge and speaks its request/reply protocol |
@@ -52,7 +51,6 @@ indexes the findings from the full repository scan.
 | `worktree.tear.ts` | Lease acquire/release, dirty protection, reclaim rules, reload |
 | `termsvc.tear.ts` | Create/resize/restart failures, binds, close counts, history ring |
 | `gitpanel.tear.ts` | Pane refresh, async branch/diff guards, invalidation, selection |
-| `orchestrator.tear.ts` | Phase machine, soft gates, plan handoffs, approvals, crash healing |
 | `goal.tear.ts` | Goal lifecycle, budgets, token accounting, transient retries, routing |
 | `outbox.tear.ts` | FIFO draining, retryable failures, gateway filters, disk reload |
 | `smoke.tear.ts` | Minimal in-process sanity test for the Tear setup |
@@ -79,12 +77,11 @@ npx tear test profilesync.tear.ts --runs 50
 npx tear test worktree.tear.ts --runs 30
 npx tear test termsvc.tear.ts --runs 30
 npx tear test gitpanel.tear.ts --runs 30
-npx tear test orchestrator.tear.ts --runs 50
 npx tear test goal.tear.ts --runs 50
 npx tear test outbox.tear.ts --runs 50
 ```
 
-`npm test` runs all nineteen. `--seed N` reruns a search; a failure prints its own
+`npm test` runs all eighteen. `--seed N` reruns a search; a failure prints its own
 `--replay tpbt1_…` command. Tear also supports `knownBug(...)` declarations,
 which mark a known finding without hiding the rest of the model; a normal run
 skips them and `--masks run` fails on them. No model currently uses
@@ -185,17 +182,6 @@ pane destroy/recreate, and `InvalidateRepo` clearing diffs before the forced
 refresh. The model owns the fake gateway counters and pending queues, so every
 fetch and invalidation is checked.
 
-The orchestrator target drives the real planner/executor module over a shared
-fake `SchedulerHost` with a fixed clock. It tracks the persisted session fields
-(phase, slots, active plan, invocation counts, consecutive command failures),
-the runtime gate/pending state, and the fake gateway's gate calls. Choices cover
-all slot combinations, `plan_exit`/`plan_enter` payloads (empty plans fail with
-`invalid_args`), step counting with excluded control and message items, command
-outcome dedup including probe commands and the two-failure escalation, review
-cadence gates, user interjections, force review, compaction re-anchoring for a
-non-Codex executor slot, interrupted and crashed turns, and approval
-interception for control tools, file changes, and user input.
-
 The goal target drives the real goal module with a fixed clock plus an
 `advance` op, so turn, token, and deadline budgets are exercised exactly. The
 model owns the tracker that production keeps in memory (per-turn token
@@ -203,8 +189,8 @@ watermarks, transient failure streak, `(goal, stateSeq)` fingerprint) and the
 session's goal state, and checks set/pause/resume/clear, budget aborts at turn
 start and after settlement, token deltas from both `TokensDelta` and
 `TotalTokens` steps, rate-limited versus transient versus hard failures, room
-deferral with `ResumeOnWake`, watermark dedup, orchestrator review routing, and
-`goal_complete` authorization and exposure.
+deferral with `ResumeOnWake`, watermark dedup, and `goal_complete`
+authorization and exposure.
 
 The outbox target runs the controller in its synchronous test mode
 (`RuntimeReady=false`, no send hook, one-hour retry delay) so a dispatch result
@@ -231,7 +217,7 @@ The 2026-12-12 coverage expansion (portfwd, clientcache, profilesync,
 worktree, termsvc, gitpanel) found no new product defects. Each new model
 passes at the trial counts recorded in [SCAN.md](SCAN.md#model-runs-2026-12-12-coverage-expansion).
 
-The later 2026-12-12 pass (orchestrator, goal, outbox) also found no new
+The later 2026-12-12 pass (goal, outbox) also found no new
 product defects at 100 trials each. Its three mismatches were in the throwaway
 bridge replies (a missing resume start prompt and two classification fields),
 which were fixed in `bridge/goal.go` and the models. Trial counts are in

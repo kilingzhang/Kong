@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 )
@@ -21,6 +22,7 @@ type PrivacyRecoveryRecord struct {
 	StateDir      string                          `json:"state_dir"`
 	Mode          kongproto.RemoteHostPrivacyMode `json:"mode"`
 	HostMuted     bool                            `json:"host_muted"`
+	FoundLocked   bool                            `json:"found_locked,omitempty"`
 	PrevHostMuted bool                            `json:"prev_host_muted,omitempty"`
 	UpdatedAt     time.Time                       `json:"updated_at"`
 }
@@ -75,11 +77,22 @@ type remoteHostPrivacyState struct {
 	guardPID        int
 	supportedModes  []kongproto.RemoteHostPrivacyMode
 	escapeWatched   bool
+	// foundLocked is a computer that Kong opened and has to lock again.
+	foundLocked bool
+	// leftAt is when the last viewer went, until one is back or the cover ended.
+	leftAt time.Time
+	// covered is mode, to read without opMu.
+	covered atomic.Bool
 }
 
-// privacyEscapePoll is how often the host is asked whether the person at the
-// computer ended the privacy screen with the escape keys.
-const privacyEscapePoll = 500 * time.Millisecond
+const (
+	// privacyEscapePoll is how often the host is asked whether the person at the
+	// computer ended the privacy screen with the escape keys.
+	privacyEscapePoll = 500 * time.Millisecond
+	// privacyEscapeIdlePoll is that for a cover nobody looks behind. No control
+	// is left to end then.
+	privacyEscapeIdlePoll = 10 * time.Second
+)
 
 func privacyStateFor(m *RemoteHostManager) *remoteHostPrivacyState {
 	if m == nil {
@@ -203,6 +216,7 @@ func (ps *remoteHostPrivacyState) applyLocked(
 	targetMode kongproto.RemoteHostPrivacyMode,
 	targetMuted bool,
 ) (kongproto.RemoteHostPrivacyState, error) {
+	defer func() { ps.covered.Store(ps.mode != kongproto.RemoteHostPrivacyOff) }()
 	if pb == nil {
 		return ps.snapshotLocked(nil), kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteHostUnsupported, "privacy mode is not supported on this host")
 	}
@@ -216,9 +230,10 @@ func (ps *remoteHostPrivacyState) applyLocked(
 			return ps.snapshotLocked(pb), kongproto.RemoteHostAPIError(kongproto.ErrCodeInternal, "privacy crash-recovery guard is unavailable")
 		}
 		rec := PrivacyRecoveryRecord{
-			StateDir:  stateDir,
-			Mode:      targetMode,
-			HostMuted: targetMuted,
+			StateDir:    stateDir,
+			Mode:        targetMode,
+			HostMuted:   targetMuted,
+			FoundLocked: ps.foundLocked,
 		}
 		pid, err := guard.EnsureArmed(rec)
 		if err != nil {
@@ -275,6 +290,12 @@ func (ps *remoteHostPrivacyState) applyLocked(
 	if firstErr != nil {
 		return ps.snapshotLocked(pb), asAPIError(firstErr)
 	}
+	if guard != nil && ps.foundLocked {
+		if pid, err := guard.EnsureArmed(PrivacyRecoveryRecord{StateDir: stateDir, Mode: targetMode, FoundLocked: true}); err == nil {
+			ps.guardActive, ps.guardPID = true, pid
+			return ps.snapshotLocked(pb), nil
+		}
+	}
 	if guard != nil && ps.guardActive {
 		if err := guard.Disarm(); err != nil {
 			return ps.snapshotLocked(pb), kongproto.RemoteHostAPIError(kongproto.ErrCodeInternal, "privacy guard failed to disarm: "+err.Error())
@@ -303,28 +324,27 @@ func (ps *remoteHostPrivacyState) rollbackFailedTransitionLocked(
 			}
 		}
 	}
-	if prevMode == kongproto.RemoteHostPrivacyOff && !prevMuted && ps.guard != nil && ps.guardActive {
+	if prevMode == kongproto.RemoteHostPrivacyOff && !prevMuted && !ps.foundLocked && ps.guard != nil && ps.guardActive {
 		if err := ps.guard.Disarm(); err == nil {
 			ps.guardActive = false
 			ps.guardPID = 0
 		}
 	} else if ps.guard != nil && ps.guardActive {
-		pid, err := ps.guard.EnsureArmed(PrivacyRecoveryRecord{Mode: prevMode, HostMuted: prevMuted})
+		pid, err := ps.guard.EnsureArmed(PrivacyRecoveryRecord{Mode: prevMode, HostMuted: prevMuted, FoundLocked: ps.foundLocked})
 		if err == nil {
 			ps.guardPID = pid
 		}
 	}
 }
 
-// reconcilePrivacyOnSessionChange enforces multi-viewer refcounting, auto privacy
-// on first connected viewer, and automatic full restoration when the last live
-// viewer disconnects or the manager shuts down.
+// reconcilePrivacyOnSessionChange follows who watches: the first viewer brings
+// the automatic cover and mute, and both end some time after the last one left,
+// or when the manager shuts down (remotehost_cover_end.go).
 func (m *RemoteHostManager) reconcilePrivacyOnSessionChange() {
 	if m == nil {
 		return
 	}
 	ps := privacyStateFor(m)
-	prov := currentPrivacyGuardProvider()
 	ps.opMu.Lock()
 	defer ps.opMu.Unlock()
 
@@ -332,111 +352,70 @@ func (m *RemoteHostManager) reconcilePrivacyOnSessionChange() {
 	closed := m.closed
 	vc := m.countLivePrivacyViewersLocked()
 	settings := m.settings
-	stateDir := m.stateDir
-	pb := privacyBackendOf(m.env.Backend)
 	m.mu.Unlock()
 
+	now := m.now()
 	prevVC := ps.lastViewerCount
 	ps.lastViewerCount = vc
-
-	if closed || (prevVC > 0 && vc == 0) {
-		ps.manualModeSet = false
-		ps.manualMuteSet = false
-		if ps.mode != kongproto.RemoteHostPrivacyOff || ps.hostMuted || ps.guardActive {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, err := ps.applyLocked(ctx, stateDir, pb, prov, kongproto.RemoteHostPrivacyOff, false)
-			cancel()
-			res := "ok"
-			detail := "last_viewer_disconnected"
-			if closed {
-				detail = "manager_closed"
-			}
-			if err != nil {
-				res = "error"
-				detail = err.Error()
-			}
-			m.audit.Write(kongproto.RemoteHostAuditRecord{
-				Event: "privacy.auto", PrincipalKind: "system", Target: string(kongproto.RemoteHostPrivacyOff),
-				Result: res, Detail: detail,
-			})
+	if closed {
+		m.endCoverLocked(ps, true)
+		return
+	}
+	if vc == 0 {
+		if prevVC > 0 {
+			ps.leftAt = now
+		}
+		if !ps.leftAt.IsZero() && now.Sub(ps.leftAt) >= remoteHostCoverLinger && !m.agentWorks() {
+			m.endCoverLocked(ps, false)
 		}
 		return
 	}
-
-	if prevVC == 0 && vc > 0 {
-		targetMode := ps.mode
-		targetMuted := ps.hostMuted
-		if autoMode, ok := normalizePrivacyMode(settings.PrivacyAutoMode); ok && !ps.manualModeSet && autoMode != kongproto.RemoteHostPrivacyOff {
-			targetMode = autoMode
-		}
-		if !ps.manualMuteSet && settings.MuteHostOnRemote {
-			targetMuted = true
-		}
-		if targetMode != ps.mode || targetMuted != ps.hostMuted {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, err := ps.applyLocked(ctx, stateDir, pb, prov, targetMode, targetMuted)
-			cancel()
-			m.watchPrivacyEscapeLocked(ps)
-			res := "ok"
-			detail := "first_viewer_connected"
-			if err != nil {
-				res = "error"
-				detail = err.Error()
-			}
-			m.audit.Write(kongproto.RemoteHostAuditRecord{
-				Event: "privacy.auto", PrincipalKind: "system", Target: string(targetMode),
-				Result: res, Detail: detail,
-			})
-		}
-	}
-}
-
-func (m *RemoteHostManager) restorePrivacyBeforeLock() {
-	if m == nil {
+	ps.leftAt = time.Time{}
+	if prevVC > 0 {
 		return
 	}
-	ps := privacyStateFor(m)
-	prov := currentPrivacyGuardProvider()
-	ps.opMu.Lock()
-	defer ps.opMu.Unlock()
 
-	if ps.mode == kongproto.RemoteHostPrivacyOff && !ps.hostMuted && !ps.guardActive {
+	targetMode := ps.mode
+	targetMuted := ps.hostMuted
+	if autoMode, ok := normalizePrivacyMode(settings.PrivacyAutoMode); ok && !ps.manualModeSet && autoMode != kongproto.RemoteHostPrivacyOff {
+		targetMode = autoMode
+	}
+	if !ps.manualMuteSet && settings.MuteHostOnRemote {
+		targetMuted = true
+	}
+	if targetMode == ps.mode && targetMuted == ps.hostMuted {
 		return
 	}
-	m.mu.Lock()
-	stateDir := m.stateDir
-	pb := privacyBackendOf(m.env.Backend)
-	m.mu.Unlock()
-
-	ps.manualModeSet = false
-	ps.manualMuteSet = false
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_, _ = ps.applyLocked(ctx, stateDir, pb, prov, kongproto.RemoteHostPrivacyOff, false)
-	cancel()
+	res, detail := "ok", "first_viewer_connected"
+	if err := m.applyPrivacyLocked(ps, targetMode, targetMuted); err != nil {
+		res, detail = "error", err.Error()
+	}
+	m.watchPrivacyEscapeLocked(ps)
+	m.audit.Write(kongproto.RemoteHostAuditRecord{
+		Event: "privacy.auto", PrincipalKind: "system", Target: string(targetMode),
+		Result: res, Detail: detail,
+	})
 }
 
 // watchPrivacyEscapeLocked follows the privacy screen while it is on. The
-// native side ends it by itself on the escape keys and tells nobody. The caller
-// holds ps.opMu.
+// native side locks the computer and ends it by itself on the escape keys, and
+// tells nobody. The caller holds ps.opMu.
 func (m *RemoteHostManager) watchPrivacyEscapeLocked(ps *remoteHostPrivacyState) {
 	if ps.escapeWatched || ps.mode == kongproto.RemoteHostPrivacyOff {
 		return
 	}
 	ps.escapeWatched = true
 	go func() {
-		ticker := time.NewTicker(privacyEscapePoll)
-		defer ticker.Stop()
-		for range ticker.C {
-			if !m.checkPrivacyEscape(ps) {
-				return
-			}
+		for wait := privacyEscapePoll; wait > 0; {
+			time.Sleep(wait)
+			wait = m.checkPrivacyEscape(ps)
 		}
 	}()
 }
 
-// checkPrivacyEscape reports whether the privacy screen still needs watching.
-// When the person at the computer ended it, control ends too.
-func (m *RemoteHostManager) checkPrivacyEscape(ps *remoteHostPrivacyState) bool {
+// checkPrivacyEscape returns when to look at the privacy screen again, or zero
+// once it is gone. When the person at the computer ended it, control ends too.
+func (m *RemoteHostManager) checkPrivacyEscape(ps *remoteHostPrivacyState) time.Duration {
 	ps.opMu.Lock()
 	defer ps.opMu.Unlock()
 
@@ -446,25 +425,28 @@ func (m *RemoteHostManager) checkPrivacyEscape(ps *remoteHostPrivacyState) bool 
 	m.mu.Unlock()
 	if closed || pb == nil || ps.mode == kongproto.RemoteHostPrivacyOff {
 		ps.escapeWatched = false
-		return false
+		return 0
+	}
+	next := privacyEscapePoll
+	if ps.lastViewerCount == 0 {
+		next = privacyEscapeIdlePoll
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	// An empty mode changes nothing and answers with the mode in force.
 	st, err := pb.SetPrivacyMode(ctx, "")
 	if err != nil || st.Mode != kongproto.RemoteHostPrivacyOff {
-		return true
+		return next
 	}
 	ps.escapeWatched = false
-	m.privacyEscapedLocked(ps, pb)
-	return false
+	m.privacyEscapedLocked(ps)
+	return 0
 }
 
 // privacyEscapedLocked ends remote control and clears what is left of the
 // privacy state. The caller holds ps.opMu.
-func (m *RemoteHostManager) privacyEscapedLocked(ps *remoteHostPrivacyState, pb kongproto.RemoteHostPrivacyBackend) {
+func (m *RemoteHostManager) privacyEscapedLocked(ps *remoteHostPrivacyState) {
 	m.mu.Lock()
-	stateDir := m.stateDir
 	for _, l := range m.leases {
 		m.releaseLeaseLocked(l, kongproto.RemoteHostReleasePrivacyEscape)
 	}
@@ -473,10 +455,9 @@ func (m *RemoteHostManager) privacyEscapedLocked(ps *remoteHostPrivacyState, pb 
 
 	ps.manualModeSet = false
 	ps.manualMuteSet = false
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ps.leftAt = time.Time{}
 	res, detail := "ok", ""
-	if _, err := ps.applyLocked(ctx, stateDir, pb, currentPrivacyGuardProvider(), kongproto.RemoteHostPrivacyOff, false); err != nil {
+	if err := m.applyPrivacyLocked(ps, kongproto.RemoteHostPrivacyOff, false); err != nil {
 		res, detail = "error", err.Error()
 	}
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
@@ -654,7 +635,7 @@ func (s *Server) remoteHostPrivacyStatus(_ context.Context, p kongproto.Principa
 	if err != nil {
 		return nil, asAPIError(err)
 	}
-	return state, nil
+	return s.remoteHost.withCoverEnd(state), nil
 }
 
 func (s *Server) remoteHostPrivacySet(ctx context.Context, p kongproto.Principal, raw json.RawMessage) (any, *kongproto.APIError) {
@@ -671,7 +652,7 @@ func (s *Server) remoteHostPrivacySet(ctx context.Context, p kongproto.Principal
 	if err != nil {
 		return nil, asAPIError(err)
 	}
-	return state, nil
+	return s.remoteHost.withCoverEnd(state), nil
 }
 
 func (s *Server) remoteHostAudioHostMute(ctx context.Context, p kongproto.Principal, raw json.RawMessage) (any, *kongproto.APIError) {
@@ -688,5 +669,5 @@ func (s *Server) remoteHostAudioHostMute(ctx context.Context, p kongproto.Princi
 	if err != nil {
 		return nil, asAPIError(err)
 	}
-	return state, nil
+	return s.remoteHost.withCoverEnd(state), nil
 }

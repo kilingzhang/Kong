@@ -204,7 +204,7 @@ func TestRemoteDesktopResetKeepsMonotonicGeneration(t *testing.T) {
 	}
 }
 
-func TestRemoteDesktopScaleAndThreeStateModifiersAndDockMode(t *testing.T) {
+func TestRemoteDesktopScaleAndThreeStateModifiers(t *testing.T) {
 	r, _ := newTestController(t)
 	st := r.remoteDesktopState()
 	st.decoder.frameW, st.decoder.frameH = 1920, 1080
@@ -242,16 +242,6 @@ func TestRemoteDesktopScaleAndThreeStateModifiersAndDockMode(t *testing.T) {
 	r.remoteDesktopTapModifier("cmd", "command", t0.Add(900*time.Millisecond))
 	if st.softKB.modifiers["cmd"] || st.softKB.modLocked["cmd"] {
 		t.Fatalf("tap while locked must unlock and release")
-	}
-
-	if mode, _, _ := remoteDesktopMobileDockMode(390, 844, 0, 0, 1920, 1080, 1); mode != rdDockTop {
-		t.Fatalf("iPhone portrait 16:9 should dock in top letterbox, got %v", mode)
-	}
-	if mode, _, _ := remoteDesktopMobileDockMode(844, 390, 0, 0, 1280, 1024, 1); mode != rdDockLeft {
-		t.Fatalf("wide landscape with pillarbox should dock in left letterbox, got %v", mode)
-	}
-	if mode, _, _ := remoteDesktopMobileDockMode(844, 390, 0, 0, 1920, 1080, 1.5); mode != rdDockOverlay {
-		t.Fatalf("zoomed edge-to-edge view should use pull-handle overlay, got %v", mode)
 	}
 
 	if got := remoteDesktopWindowLabel(kongproto.RemoteHostWindow{Title: "StatusIndicator"}, "Fallback"); got != "StatusIndicator" {
@@ -307,6 +297,7 @@ func TestRemoteDesktopCanvasInputDoesNotUseExpiredElement(t *testing.T) {
 }
 
 type fakeRemoteViewService struct {
+	lookedAt       [][3]float64
 	surf           remoteview.Surface
 	configured     int
 	decoded        int
@@ -322,6 +313,7 @@ type fakeRemoteViewService struct {
 	closed         int
 	visible        bool
 	interaction    remoteview.InteractionState
+	keyboard       []bool // each time it was asked for or put away
 }
 
 func (f *fakeRemoteViewService) Surface() (remoteview.Surface, error)       { return f.surf, nil }
@@ -333,7 +325,10 @@ func (f *fakeRemoteViewService) SetInteraction(st remoteview.InteractionState) e
 func (f *fakeRemoteViewService) SetRemoteCursor(float64, float64, string, bool) error { return nil }
 func (f *fakeRemoteViewService) SetScaleMode(bool) error                              { return nil }
 func (f *fakeRemoteViewService) StepZoom(float64) error                               { return nil }
-func (f *fakeRemoteViewService) SetKeyboardVisible(bool) error                        { return nil }
+func (f *fakeRemoteViewService) SetKeyboardVisible(on bool) error {
+	f.keyboard = append(f.keyboard, on)
+	return nil
+}
 func (f *fakeRemoteViewService) SetAudioEnabled(on bool) error {
 	f.audioEnabled = on
 	return nil
@@ -389,8 +384,12 @@ func (f *fakeRemoteViewService) SetVisible(v bool) error {
 	return nil
 }
 func (f *fakeRemoteViewService) SetViewport(float64, float64, float64) error { return nil }
-func (f *fakeRemoteViewService) Reset() error                                { return nil }
-func (f *fakeRemoteViewService) Stats() remoteview.FrameStats                { return remoteview.FrameStats{} }
+func (f *fakeRemoteViewService) LookAt(x, y, zoom float64) error {
+	f.lookedAt = append(f.lookedAt, [3]float64{x, y, zoom})
+	return nil
+}
+func (f *fakeRemoteViewService) Reset() error                 { return nil }
+func (f *fakeRemoteViewService) Stats() remoteview.FrameStats { return remoteview.FrameStats{} }
 func (f *fakeRemoteViewService) Close() error {
 	f.closed++
 	return nil

@@ -107,7 +107,7 @@ func (s *Controller) renderPhonePage(c *ui.Context, which kit.PhoneSessionPage, 
 func (s *Controller) renderPhoneSettled(c *ui.Context, args sidebarSessionListsArgs) {
 	sec := args.baseSec
 	if len(args.settled) == 0 {
-		s.renderPhoneSessionEmptyState(c, sec, "settled", sec.tx.AgentSettledEmpty(), sec.tx.MobileFilterSettledEmptyDesc(), kit.AgentSettleCheckIcon)
+		s.renderPhoneSessionEmptyState(c, sec, "settled", sec.tx.AgentSettledEmpty(), sec.tx.MobileFilterSettledEmptyDesc())
 		return
 	}
 	const rowGap = float32(6)
@@ -211,20 +211,17 @@ func (s *Controller) renderPhoneAllSessionLists(c *ui.Context, args sidebarSessi
 	if !rendered {
 		tx := base.tx
 		if len(s.h.IndexProjects()) == 0 && !s.h.HasRemoteHosts() {
-			s.renderPhoneSessionEmptyState(c, base, "all", tx.AgentNoSessionsHint(), tx.AgentNoProjectsHint(), kit.AgentSquarePenIcon)
+			s.renderPhoneSessionEmptyState(c, base, "all", tx.AgentNoSessionsHint(), tx.AgentNoProjectsHint())
 			return
 		}
-		s.renderPhoneSessionEmptyState(c, base, "all", tx.AgentNoSessionsHint(), tx.MobileFilterAllEmptyDesc(), kit.AgentSquarePenIcon)
+		s.renderPhoneSessionEmptyState(c, base, "all", tx.AgentNoSessionsHint(), tx.MobileFilterAllEmptyDesc())
 	}
 }
 
-func (s *Controller) renderPhoneSessionEmptyState(c *ui.Context, sec sidebarSectionArgs, name, title, desc string, icon kit.IconRef) {
+func (s *Controller) renderPhoneSessionEmptyState(c *ui.Context, sec sidebarSectionArgs, name, title, desc string) {
 	p, key := sec.p, "sidebar-empty-"+name
 	ui.Column(c.Key(key)).FillWidth().Grow(1).MinHeight(240).Center().Padding(24, 24).Gap(10).Children(func() {
-		ui.Box(c.Key(key+"-badge")).Size(52, 52).Radius(26).Center().
-			Background(p.SurfaceSubtle).Border(0.5, p.Border.Alpha(0.7)).Children(func() {
-			icon.DrawView(c, 22, p.Muted, 0, true)
-		})
+		kit.RenderEmptyMark(c, p)
 		ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
 		ui.Text(c, desc).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(280)
 	})

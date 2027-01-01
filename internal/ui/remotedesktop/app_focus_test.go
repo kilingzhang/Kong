@@ -438,9 +438,18 @@ func TestRemoteDesktopAppFocusAndOpenWithAsyncUIUpdates(t *testing.T) {
 			}
 		})
 
+		// The whole computer keeps the bar's apps fresh with it, a small window
+		// over the chat has no bar.
+		ah.syncUI(t, func() {
+			if st.appLib.appRefresh == nil {
+				t.Fatal("the bar of the whole computer is not kept fresh")
+			}
+			r.enterRDFloatingPiP(st)
+		})
 		waitUntilOnAsyncUI(t, ah, func() bool {
 			return st.appLib.appRefresh == nil
 		})
+		ah.syncUI(t, func() { r.exitRDFloatingPiP(st) })
 	})
 
 	t.Run("stale_stream_gen_attach_rejected", func(t *testing.T) {

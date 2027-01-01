@@ -58,7 +58,7 @@ func (u *Controller) renderUsageRedeemDialog(
 	}
 	popBg, popBorder := u.host.PopoverSurface(t, p)
 
-	ui.DialogBase(c.Key("usage-redeem-dialog"), &u.HostData.RedeemDialogOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("usage-redeem-dialog"), &u.HostData.RedeemDialogOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		sheet, _ := u.host.ConfigureAdaptiveDialog(c, backdrop, panel, 460)
 		panel.Clip().

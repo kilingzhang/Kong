@@ -12,6 +12,7 @@ import (
 	"kong/locales"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,12 +90,22 @@ func AgentMediaIsHTTPURL(raw string) bool {
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
+// agentMediaNamed reports whether Kong gave m a name that begins with one of
+// prefixes. An uploaded file has it as its name alone: its path begins with the
+// upload's own ID.
+func agentMediaNamed(m agentproto.MediaInput, prefixes ...string) bool {
+	base, name := kit.RemotePathBase(m.Path), strings.TrimSpace(m.Name)
+	return slices.ContainsFunc(prefixes, func(prefix string) bool {
+		return strings.HasPrefix(base, prefix) || strings.HasPrefix(name, prefix)
+	})
+}
+
 func AgentMediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string {
 	switch m.Kind {
 	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
 		if m.Path != "" {
 			base := kit.RemotePathBase(m.Path)
-			if strings.HasPrefix(base, "paste-") || strings.HasPrefix(base, "pasted-") {
+			if agentMediaNamed(m, "paste-", "pasted-") {
 				return tx.AgentPastedImageLabel()
 			}
 			return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), base)
@@ -110,10 +121,10 @@ func AgentMediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string 
 	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 		if m.Path != "" {
 			base := kit.RemotePathBase(m.Path)
-			if strings.HasPrefix(base, "voice-") {
+			if agentMediaNamed(m, "voice-") {
 				return tx.AgentVoiceNoteLabel()
 			}
-			if strings.HasPrefix(base, "pasted-") {
+			if agentMediaNamed(m, "pasted-") {
 				return tx.AgentPastedAudioLabel()
 			}
 			return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), base)

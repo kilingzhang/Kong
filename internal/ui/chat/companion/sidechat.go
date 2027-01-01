@@ -248,30 +248,6 @@ func (ctrl *Controller) RootCompanionParentID(sessionID string) string {
 	return cur
 }
 
-// SubagentsFor returns active child subagent sessions owned by parentID ordered by creation time.
-func (ctrl *Controller) SubagentsFor(parentID string) []agentproto.Session {
-	if ctrl == nil || parentID == "" {
-		return nil
-	}
-	var subs []agentproto.Session
-	for _, sess := range ctrl.host.AllSessions() {
-		if sess.IsSubagent() && sess.ArchivedAt == nil && sess.Lineage.ParentSessionID == parentID {
-			subs = append(subs, sess)
-		}
-	}
-	slices.SortStableFunc(subs, func(left, right agentproto.Session) int {
-		switch {
-		case left.CreatedAt < right.CreatedAt:
-			return -1
-		case left.CreatedAt > right.CreatedAt:
-			return 1
-		default:
-			return strings.Compare(left.ID, right.ID)
-		}
-	})
-	return subs
-}
-
 // ResolveSubagentSession locates an active subagent session by Kong session ID or provider thread ID.
 func (ctrl *Controller) ResolveSubagentSession(sessionID, threadID string) (agentproto.Session, bool) {
 	if ctrl == nil {
@@ -401,14 +377,31 @@ func (ctrl *Controller) OpenSubagentPane(sessionOrThreadID, preferredParentBlock
 	if !ok || sub.ArchivedAt != nil {
 		return ""
 	}
+	return ctrl.openBeside(sub.ID, ctrl.RootCompanionParentID(sub.ID), preferredParentBlockID)
+}
+
+// OpenHelperPane opens a chat that works for another one beside that chat, or
+// goes to it where it is open already.
+func (ctrl *Controller) OpenHelperPane(helperID, chatID, preferredParentBlockID string) string {
+	if ctrl == nil {
+		return ""
+	}
+	if sess, ok := ctrl.host.FindSession(helperID); !ok || sess.ArchivedAt != nil {
+		return ""
+	}
+	return ctrl.openBeside(helperID, chatID, preferredParentBlockID)
+}
+
+// openBeside opens the chat childID in the split beside the chat rootID, as a
+// tab when the split is there.
+func (ctrl *Controller) openBeside(childID, rootID, preferredParentBlockID string) string {
 	for _, blk := range ctrl.host.AllLayoutBlocks() {
-		if blk.SessionID == sub.ID || slices.Contains(blk.SideChatTabs, sub.ID) {
+		if blk.SessionID == childID || slices.Contains(blk.SideChatTabs, childID) {
 			if winID, _, found := ctrl.host.WindowContainingBlock(blk.ID); found {
-				return ctrl.ActivateSideChatTab(winID, blk.ID, sub.ID)
+				return ctrl.ActivateSideChatTab(winID, blk.ID, childID)
 			}
 		}
 	}
-	rootID := ctrl.RootCompanionParentID(sub.ID)
 	if rootID == "" {
 		return ""
 	}
@@ -438,6 +431,12 @@ func (ctrl *Controller) OpenSubagentPane(sessionOrThreadID, preferredParentBlock
 	if parentWinID == "" || rootBlockID == "" {
 		return ""
 	}
+	// What works for a chat that is itself beside another one joins it there.
+	if owner, _, beside, _ := ctrl.host.BlockOwnerSlot(rootBlockID); beside && owner != "" && owner != rootID {
+		if id := ctrl.host.ChatBlockForSessionInWindow(parentWinID, owner); id != "" {
+			rootID, rootBlockID = owner, id
+		}
+	}
 	if existingID := ctrl.FindCompanionSplitInWindow(parentWinID, rootBlockID, rootID); existingID != "" {
 		existing, _ := ctrl.host.BlockByID(existingID)
 		ctrl.host.MarkCompanionBlockOwner(existingID, rootID, rootBlockID)
@@ -445,13 +444,13 @@ func (ctrl *Controller) OpenSubagentPane(sessionOrThreadID, preferredParentBlock
 		if len(tabs) == 0 && existing.SessionID != "" {
 			tabs = []string{existing.SessionID}
 		}
-		if !slices.Contains(tabs, sub.ID) {
-			tabs = append(tabs, sub.ID)
+		if !slices.Contains(tabs, childID) {
+			tabs = append(tabs, childID)
 		}
 		ctrl.host.SetBlockSideChatTabs(existingID, tabs)
-		return ctrl.ActivateSideChatTab(parentWinID, existingID, sub.ID)
+		return ctrl.ActivateSideChatTab(parentWinID, existingID, childID)
 	}
-	return ctrl.OpenCompanionChatSplit(parentWinID, rootBlockID, rootID, sub.ID)
+	return ctrl.OpenCompanionChatSplit(parentWinID, rootBlockID, rootID, childID)
 }
 
 // ActivateSideChatTab focuses blockID, switches its displayed companion session if needed, and focuses composer.
@@ -506,7 +505,7 @@ func (ctrl *Controller) PruneSideChatTabs(blockID string) bool {
 	index := slices.Index(blk.SideChatTabs, blk.SessionID)
 	kept := slices.DeleteFunc(slices.Clone(blk.SideChatTabs), func(id string) bool {
 		sess, found := ctrl.host.FindSession(id)
-		return !found || sess.ArchivedAt != nil || !sess.IsHiddenChild()
+		return !found || sess.ArchivedAt != nil || !agentproto.WorksForChat(&sess)
 	})
 	if len(kept) == len(blk.SideChatTabs) {
 		return false

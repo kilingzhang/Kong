@@ -41,12 +41,6 @@ default-session-exposure -> yes
 		t.Fatalf("legacy extension parse failed: ok=%v got=%+v", ok, extEv)
 	}
 
-	// Legacy [plan review] normalizes into scheduler_relay.
-	prEv, ok := ParseSystemEventPrompt("[plan review] Review the executor report.\nAll tests passed.")
-	if !ok || prEv.Kind != TurnItemSourceSchedulerRelay || prEv.Detail != "orchestrator" {
-		t.Fatalf("legacy plan review parse failed: ok=%v got=%+v", ok, prEv)
-	}
-
 	// Ordinary human messages are never misclassified.
 	for _, human := range []string{
 		"帮我看一下这个报错",

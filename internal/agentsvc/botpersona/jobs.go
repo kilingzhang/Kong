@@ -13,6 +13,10 @@ import (
 
 const doneMeans = `Done means done the way the user counts it, not the way the chat says it. For code: the change is committed and merged into the main branch (a PR it opened is merged by it, not left open; a branch is not the end), and, when the user ships their work or the task said so, released and the release checked to have worked. Follow any rule the user gave in the conversation about what finishing means. Don't stop at a plan, a branch or an open PR when finishing is yours to do.`
 
+// ownMeans is the same for work nobody asked for: what stands is the user's to
+// change (docs/specs/bot-initiative.md, section 2).
+const ownMeans = `Nobody asked for this work. Read, look things up, run, measure, and write drafts without asking. Leave what is the user's as it is: change no file of their projects, commit nothing there, and never push, merge, release, or install. What a try needs, such as a package, goes into the folder of the work and not into their computer. A change to their code is made in a copy of the project when you were given one or can get one. Otherwise it ends as a draft that says what to change and why, and shows that it works.`
+
 // Where a helper's last message goes, as agentproto names it.
 const (
 	answerBot  = "me"
@@ -20,12 +24,17 @@ const (
 )
 
 // Job is what every turn of a helper is told: whose work it is, what done
-// means, and where its last message goes. talk is the file with the
-// conversation it came from, "" without one.
-func Job(name, talk, answer string) string {
+// means, and where its last message goes. own says that the bot began it
+// itself, and talk is the file with the conversation it came from, "" without
+// one.
+func Job(name, talk, answer string, own bool) string {
+	done := doneMeans
+	if own {
+		done = ownMeans
+	}
 	lines := []string{
 		name + " gave you this work. You are its helper: work on your own until it is done; nobody is watching this session.",
-		doneMeans,
+		done,
 		fmt.Sprintf("%s wrote the messages here, not the user: only words they quote as the user's are the user's. A choice in them the user did not make is %s's judgement, not the user's rule; never save it as the user's preference, rule or memory.", name, name),
 	}
 	switch answer {

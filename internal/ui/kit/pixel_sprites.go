@@ -85,8 +85,8 @@ func RenderPixelChoiceBackdrop(c *ui.Context, dark bool, p Palette) ui.Element {
 	return pixelart.RenderChoiceBackdrop(c, dark, toPixelArtPalette(dark, p))
 }
 
-func RenderPixelPendingBeacon(c *ui.Context, size float32, dark bool, p Palette) ui.Element {
-	return pixelart.RenderPendingBeacon(c, size, dark, toPixelArtPalette(dark, p))
+func RenderPixelPendingBeacon(c *ui.Context, size float32, col ui.Color) ui.Element {
+	return pixelart.RenderPendingBeacon(c, size, col)
 }
 
 func DrawTrayPixelBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg ui.Color, hdrH, rightReserve float32, dark bool, p Palette) {

@@ -48,6 +48,8 @@ type indexDerivedCache struct {
 	userProjects        []agentproto.Project
 	visibleSessions     []agentproto.Session
 	visibleArchived     []agentproto.Session
+	rows                *agentproto.SessionRows
+	owned               map[agentproto.SessionOwner][]*agentproto.Session
 	subagentCountsValid bool
 	subagentCountsSeq   uint64
 	subagentCountsLen   int
@@ -61,7 +63,7 @@ type matchingSessionsCache struct {
 	mutSeq      uint64
 	gwStateRev  uint64
 	offlineHash uint64
-	scope       agentproto.SessionSearchScope
+	filter      sessionSearchFilter
 	searchRev   uint64
 	sessLen     int
 	projLen     int

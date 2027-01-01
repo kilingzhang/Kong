@@ -40,6 +40,7 @@ const (
 	ErrCodeControlLeaseRequired   = "control_lease_required"
 	ErrCodeControlLeaseConflict   = "control_lease_conflict"
 	ErrCodeTargetNotFound         = "target_not_found"
+	ErrCodePasswordWrong          = "password_wrong"
 	ErrCodeRemoteHostUnsupported  = "unsupported"
 )
 
@@ -48,7 +49,7 @@ func RemoteHostErrorStatus(code string) int {
 	switch code {
 	case ErrCodePermissionRequired, ErrCodePermissionDenied, ErrCodeLocalActionRequired,
 		ErrCodeRemoteDisabled, ErrCodeNotInDevices, ErrCodeInvalidTicket,
-		ErrCodeControlLeaseRequired:
+		ErrCodeControlLeaseRequired, ErrCodePasswordWrong:
 		return 403
 	case ErrCodePermissionNeedsRestart, ErrCodeScreenLocked, ErrCodeSecureInputActive,
 		ErrCodeIndicatorUnavailable, ErrCodeTargetReadOnly, ErrCodeControlLeaseConflict:
@@ -399,15 +400,17 @@ type RemoteHostUnlockConfig struct {
 type RemoteHostUnlockRequest struct {
 	Password string `json:"password,omitempty"`
 	Save     bool   `json:"save,omitempty"`
+	// Cover hides the computer's own screen before it opens, for a viewer who
+	// is not at it.
+	Cover bool `json:"cover,omitempty"`
 }
 
 // Why an unlock attempt left the host locked, sent in
 // RemoteHostUnlockResult.Detail. Any other Detail is the host's own error text.
 const (
-	RemoteHostUnlockNoPassword       = "no_password"
-	RemoteHostUnlockRejected         = "rejected"
-	RemoteHostUnlockStillLocked      = "still_locked"
-	RemoteHostUnlockScreenSharingOff = "screen_sharing_off"
+	RemoteHostUnlockNoPassword  = "no_password"
+	RemoteHostUnlockRejected    = "rejected"
+	RemoteHostUnlockStillLocked = "still_locked"
 )
 
 // RemoteHostUnlockResult reports the outcome of an automatic or explicit unlock attempt.
@@ -479,7 +482,6 @@ type RemoteHostStatus struct {
 	AutoUnlockPasswordSet bool                      `json:"auto_unlock_password_set"`
 	AutoLockOnDisconnect  bool                      `json:"auto_lock_on_disconnect"`
 	KeepAwake             bool                      `json:"keep_awake"`
-	ScreenSharingEnabled  bool                      `json:"screen_sharing_enabled"`
 	PreLoginInstalled     bool                      `json:"prelogin_installed"`
 	ActiveSessions        int                       `json:"active_sessions"`
 	// RemoteDesktopControl reports whether the caller may view and control
@@ -522,6 +524,66 @@ type RemoteHostPrivacyState struct {
 	GuardActive    bool                    `json:"guard_active"`
 	GuardPID       int                     `json:"guard_pid,omitempty"`
 	SupportedModes []RemoteHostPrivacyMode `json:"supported_modes,omitempty"`
+	// Ends is what becomes of the cover after the last viewer left. An earlier
+	// version says nothing here.
+	Ends RemoteHostCoverEnd `json:"ends,omitempty"`
+}
+
+// RemoteHostCoverEnd is how the cover over a computer's screen ends by itself.
+type RemoteHostCoverEnd string
+
+const (
+	// RemoteHostCoverLocks is a computer that locks before the cover comes off.
+	RemoteHostCoverLocks RemoteHostCoverEnd = "locks"
+	// RemoteHostCoverStays is one that nobody could unlock again from afar. It
+	// stays covered until somebody presses Escape three times on it.
+	RemoteHostCoverStays RemoteHostCoverEnd = "stays"
+)
+
+// RemoteHostPreviewInput asks for a small picture of a window, or of a whole
+// display when WindowID is zero.
+type RemoteHostPreviewInput struct {
+	WindowID  uint32 `json:"window_id,omitempty"`
+	DisplayID uint32 `json:"display_id,omitempty"`
+	// Width is the most pixels the picture may be wide.
+	Width int `json:"width,omitempty"`
+}
+
+type RemoteHostPreview struct {
+	JPEG []byte `json:"jpeg"`
+}
+
+// RemoteHostTextFieldInput names the display RemoteHostTextField's place is on.
+type RemoteHostTextFieldInput struct {
+	DisplayID uint32 `json:"display_id"`
+}
+
+// RemoteHostTextField says whether typed text goes into a text field now, and
+// where its next letter shows.
+type RemoteHostTextField struct {
+	Editable bool `json:"editable"`
+	// HasSpot is set when X and Y are known: the place of the next letter, as a
+	// part of the display.
+	HasSpot bool    `json:"has_spot,omitempty"`
+	X       float64 `json:"x,omitempty"`
+	Y       float64 `json:"y,omitempty"`
+}
+
+// RemoteHostFileDropInput drops files on a place of the screen that the session
+// controls. X and Y are parts of the display.
+type RemoteHostFileDropInput struct {
+	SessionID string   `json:"session_id"`
+	LeaseID   string   `json:"lease_id"`
+	Paths     []string `json:"paths"`
+	X         float64  `json:"x"`
+	Y         float64  `json:"y"`
+}
+
+// RemoteHostFileDrop tells what became of files dropped on a place of the
+// screen: the app there, empty for the bare desktop, and whether it took them.
+type RemoteHostFileDrop struct {
+	App   string `json:"app,omitempty"`
+	Taken bool   `json:"taken"`
 }
 
 // PortForwardSpec defines one local-to-remote TCP port forwarding rule.
@@ -596,4 +658,60 @@ type RemoteHostDoctorReport struct {
 	GuardHealthy     bool                    `json:"guard_healthy"`
 	ActiveSessions   int                     `json:"active_sessions"`
 	ActiveLeases     int                     `json:"active_leases"`
+}
+
+// RemoteHostAgentInput is one step an agent takes on this computer's screen:
+// what the remote_control tool asks for, with the text of a password that the
+// agent itself never has.
+type RemoteHostAgentInput struct {
+	// Chat and Title name the chat the agent works in, for the record and for
+	// the person at the computer.
+	Chat  string `json:"chat"`
+	Title string `json:"title,omitempty"`
+	// Action is one of agentproto's RemoteControl actions.
+	Action string `json:"action"`
+	// Display counts the screens from 1, the main one first. 0 is the main one.
+	Display int `json:"display,omitempty"`
+	// X, Y, ToX and ToY are parts of the screen, from 0 to 1.
+	X         float64 `json:"x,omitempty"`
+	Y         float64 `json:"y,omitempty"`
+	ToX       float64 `json:"to_x,omitempty"`
+	ToY       float64 `json:"to_y,omitempty"`
+	Button    string  `json:"button,omitempty"`
+	Times     int     `json:"times,omitempty"`
+	Text      string  `json:"text,omitempty"`
+	Key       string  `json:"key,omitempty"`
+	Direction string  `json:"direction,omitempty"`
+	Enter     bool    `json:"enter,omitempty"`
+	Seconds   int     `json:"seconds,omitempty"`
+	// Password is the one the user just entered for this computer. Without it
+	// the saved one is used.
+	Password string `json:"password,omitempty"`
+}
+
+// Why a step waits for the user's password.
+const (
+	RemoteHostNeedsPassword       = "password"
+	RemoteHostNeedsUnlockPassword = "unlock"
+	// RemoteHostNeedsProgramPassword is for a window that passes the password on
+	// to the program that brought it up.
+	RemoteHostNeedsProgramPassword = "program"
+)
+
+// RemoteHostAgentResult is what the screen shows after a step.
+type RemoteHostAgentResult struct {
+	JPEG []byte `json:"jpeg,omitempty"`
+	// Width and Height are the size of the picture.
+	Width    int `json:"width,omitempty"`
+	Height   int `json:"height,omitempty"`
+	Display  int `json:"display,omitempty"`
+	Displays int `json:"displays,omitempty"`
+	// Unlocked is set when the screen was locked and Kong opened it. The step
+	// itself was not done then: it was chosen from another picture.
+	Unlocked bool `json:"unlocked,omitempty"`
+	// Needs is set when nothing was done, because the user's password for this
+	// computer is not known: for a password window, or to unlock the screen.
+	Needs string `json:"needs,omitempty"`
+	// Refused is set with Needs when the computer turned the last one down.
+	Refused bool `json:"refused,omitempty"`
 }

@@ -24,6 +24,10 @@ type Service interface {
 	SetHostAudioMute(ctx context.Context, muted bool) error
 	VerifyPeerProcess(ctx context.Context, pid int, bundleID, teamID string) (bool, error)
 	SendInput(ctx context.Context, events []InputEvent) error
+	// DropFiles drags files of this computer to a place of a display and lets
+	// go, as a hand would with the mouse. The files stay where they are when
+	// nothing there takes them.
+	DropFiles(ctx context.Context, paths []string, displayID uint32, x, y float64) (FileDrop, error)
 	Diagnostics(ctx context.Context, encoderID string) (Diagnostics, error)
 	ReleaseInput() error
 	GetClipboard(ctx context.Context, lastChangeCount int64) (ClipboardSnapshot, error)
@@ -31,6 +35,12 @@ type Service interface {
 	SetClipboardImage(ctx context.Context, png []byte) error
 	CursorShape(ctx context.Context) (string, error)
 	CursorState(ctx context.Context, displayID uint32) (CursorState, error)
+	// TextField tells whether typed text goes into a text field now, and where
+	// on the display its next letter shows.
+	TextField(ctx context.Context, displayID uint32) (TextField, error)
+	// IdleSeconds is how long this computer's keyboard and pointer have been
+	// quiet. Input that Kong sends may count as well.
+	IdleSeconds(ctx context.Context) (float64, error)
 	DisplayModes(ctx context.Context, displayID uint32) ([]DisplayMode, error)
 	SetDisplayMode(ctx context.Context, displayID uint32, width, height int, hidpi bool) error
 	RestoreDisplayModes(ctx context.Context) error
@@ -60,4 +70,5 @@ var (
 	ErrSecureInputActive  = native.NewError("secure_input_active")
 	ErrTargetReadOnly     = native.NewError("target_read_only")
 	ErrTargetNotFound     = native.NewError("target_not_found")
+	ErrPasswordWrong      = native.NewError("password_wrong")
 )

@@ -83,9 +83,11 @@ type LayoutState struct {
 	ActiveVisibleCount    int
 	PrevVisibleCount      int
 	SideChatsVisibleCount int
+	RunsVisibleCount      int
 	ActiveScroll          ui.ScrollState
 	PrevScroll            ui.ScrollState
 	SideChatsScroll       ui.ScrollState
+	RunsScroll            ui.ScrollState
 	WorkflowExpanded      map[string]bool
 	WorkflowPhaseOpen     map[string]bool
 }
@@ -221,9 +223,7 @@ type BlockRef struct {
 // SessionViewInfo exposes session render state needed by thread-details sections.
 type SessionViewInfo struct {
 	Status          string
-	HasItems        bool
 	ForceRefreshing bool
-	Orchestrator    *agentproto.OrchestratorState
 	TokenUsage      *agentproto.TokenUsageSnapshot
 }
 
@@ -383,7 +383,7 @@ func ItemLabel(tx locales.Messages, id string) string {
 	case "automations":
 		return tx.TdItemAutomations()
 	case "lineage":
-		return tx.TdItemLineage()
+		return tx.HelpersTitle()
 	case "sideChats":
 		return tx.TdItemSideChats()
 	case "usageLimits":

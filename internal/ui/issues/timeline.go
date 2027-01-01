@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 )
 
@@ -248,11 +249,7 @@ func (v *view) eventMark(c *ui.Context, h happened) {
 	case agentproto.IssueRecordEdit:
 		switch h.Field {
 		case agentproto.IssueFieldStage:
-			svg := ringNew
-			if h.Now != "" {
-				svg = stageRing(h.Now, v.ctl.stagesOf(v.t.Project))
-			}
-			ui.Image(c, svg).Size(14, 14).TextColor(tone)
+			stageMarkOf(h.Now, v.ctl.stagesOf(v.t.Project)).draw(c, markSide, tone)
 		case agentproto.IssueFieldPriority:
 			v.bars(c, "bars", h.Now)
 		case agentproto.IssueFieldLabels:
@@ -287,7 +284,7 @@ func (v *view) eventMark(c *ui.Context, h happened) {
 	case agentproto.IssueRecordClose:
 		v.actMark(c, "mark", h.Now)
 	case agentproto.IssueRecordReopen:
-		ui.Image(c, ringOpen).Size(14, 14).TextColor(tone)
+		mark{kind: pixelart.RingOpen}.draw(c, markSide, tone)
 	case agentproto.IssueRecordDelete, agentproto.IssueRecordRestore:
 		draw(trashIcon, 12)
 	case agentproto.IssueRecordMoved:
@@ -573,7 +570,7 @@ func (v *view) commentText(c *ui.Context, card ui.Element, cm agentproto.IssueCo
 		st.folds[cm.ID] = f
 	}
 	long := f.Render(c, "text", commentLow, v.p.SurfaceRaised, v.still, func() {
-		v.ctl.host.RenderMarkdown(c, MarkdownOpts{Key: v.a.Place + "/" + v.t.ID + "/" + cm.ID, Source: cm.Text, FontSize: kit.FontBody, Tone: v.p.Text})
+		v.ctl.host.RenderMarkdown(c, MarkdownOpts{Key: v.a.Place + "/" + v.t.ID + "/" + cm.ID, Source: kit.KeepLines(cm.Text, nil), FontSize: kit.FontBody, Tone: v.p.Text})
 	})
 	if !long {
 		return
@@ -649,14 +646,18 @@ func (v *view) commentMenu(cm agentproto.IssueCommentView, mine bool) []item {
 	}
 	out = append(out, item{label: word, do: change(agentproto.IssueComment{Decision: &next})})
 	if mine {
-		out = append(out, item{label: tx.IssueEditComment(), do: func() { st.changing, st.changed, st.focus = cm.ID, cm.Text, true }})
+		out = append(out, item{label: tx.IssueEditComment(), do: func() {
+			st.changing, st.changed = cm.ID, cm.Text
+			st.change.Reset()
+			st.change.FocusEnd(cm.Text)
+		}})
 	}
 	return append(out, item{line: true}, item{label: tx.IssueDelete(), danger: true, do: change(agentproto.IssueComment{Removed: true})})
 }
 
 // commentField changes a comment where it stands.
 func (v *view) commentField(c *ui.Context, cm agentproto.IssueCommentView) {
-	p, tx, st := v.p, v.tx, v.st
+	tx, st := v.tx, v.st
 	end := func() {
 		st.changing, st.changed = "", ""
 		st.rest.Focus(c)
@@ -671,24 +672,20 @@ func (v *view) commentField(c *ui.Context, cm agentproto.IssueCommentView) {
 		}
 		end()
 	}
-	area := ui.TextAreaBase(c.Key("change"), &st.changed).Bind(&st.editor).FillWidth().Lines(1, 4000).FontSize(kit.FontBody).LineHeight(1.55).
-		TextColor(p.Text).Label(tx.IssueEditComment()).FocusRing(false)
-	if st.focus {
-		st.focus = false
-		st.editor.Focus(c)
-	}
-	area.OnTextKey(func(k ui.TextKey) bool {
-		switch {
-		case k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
-			keep()
-			return true
-		case k.Key == ui.KeyEscape && k.Mods == 0:
-			if st.changed == cm.Text {
-				end()
+	ui.Column(c.Key("change")).FillWidth().Children(func() {
+		st.change.Render(c, &st.changed, kit.MarkdownFieldOpts{Theme: v.markdown(c), Label: tx.IssueEditComment(), Key: func(k ui.InputEvent) bool {
+			switch {
+			case k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
+				keep()
+				return true
+			case k.Key == ui.KeyEscape && k.Mods == 0:
+				if st.changed == cm.Text {
+					end()
+				}
+				return true
 			}
-			return true
-		}
-		return false
+			return false
+		}})
 	})
 	ui.Row(c.Key("change-foot")).FillWidth().Gap(6).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
 		v.word(c, "cancel", tx.IssueCancel()).OnClick(end)
@@ -765,9 +762,8 @@ func (v *view) dock(c *ui.Context, left, w float32) {
 		hint = tx.IssueCommentHintChats()
 	}
 	box.Children(func() {
-		ui.TextAreaBase(c.Key("text"), &st.comment).Bind(&st.box).Grow(1).Basis(0).MinWidth(0).Lines(1, 8).Padding(5, 0).FontSize(kit.FontReading).LineHeight(1.35).
-			TextColor(p.Text).Placeholder(hint).PlaceholderColor(v.tones.Tertiary).Label(tx.IssueCommentHint()).FocusRing(false).
-			OnTextKey(func(k ui.TextKey) bool {
+		ui.Column(c.Key("text")).Grow(1).Basis(0).MinWidth(0).Padding(4, 0).Children(func() {
+			st.box.Render(c, &st.comment, kit.MarkdownFieldOpts{Theme: v.markdown(c), Label: tx.IssueCommentHint(), Hint: hint, HintColor: v.tones.Tertiary, MaxLines: 8, Key: func(k ui.InputEvent) bool {
 				switch {
 				case k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
 					send()
@@ -777,7 +773,8 @@ func (v *view) dock(c *ui.Context, left, w float32) {
 					return true
 				}
 				return false
-			})
+			}})
+		})
 		full := strings.TrimSpace(st.comment) != ""
 		back, fg := p.Text.Alpha(.06), v.tones.Tertiary
 		if full {
@@ -786,5 +783,5 @@ func (v *view) dock(c *ui.Context, left, w float32) {
 		b := ui.ButtonBase(c.Key("send")).Size(30, 30).Radius(15).Center().Shrink(0).KeepFocus().Label(tx.IssueSendComment()).Tooltip(tx.IssueSendComment()).Background(back).Disabled(!full)
 		b.Children(func() { kit.AgentSendIcon.StandardView(c, fg) }).OnClick(send)
 	})
-	box.OnClick(func() { st.box.Focus(c) })
+	box.OnClick(func() { st.box.Focus() })
 }

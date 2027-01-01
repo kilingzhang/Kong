@@ -46,7 +46,6 @@ type indexLog struct {
 	Since uint64 `json:"since,omitempty"`
 
 	ProjectsAt uint64      `json:"projects_at,omitempty"`
-	ProfilesAt uint64      `json:"profiles_at,omitempty"`
 	Sessions   indexStamps `json:"sessions_at,omitzero"`
 	Archived   indexStamps `json:"archived_at,omitzero"`
 
@@ -158,9 +157,6 @@ func (l *indexLog) record(delta agentproto.IndexDelta) agentproto.IndexDelta {
 	if delta.ProjectsReplaced {
 		l.ProjectsAt = at
 	}
-	if delta.ProfilesReplaced {
-		l.ProfilesAt = at
-	}
 	l.Sessions.record(delta.UpsertedSessions, delta.RemovedSessionIDs, at)
 	l.Archived.record(delta.UpsertedArchivedSessions, delta.RemovedArchivedSessionIDs, at)
 	l.forgetRemovals()
@@ -214,9 +210,6 @@ func (l *indexLog) catchUp(known kongproto.PeerIndexCursor, omitArchived bool) (
 	delta = agentproto.IndexDelta{BaseRevision: known.Revision, BaseMaxRevision: l.Latest, Revision: l.Latest}
 	if l.ProjectsAt > known.Revision {
 		delta.Projects, delta.ProjectRefs, delta.ProjectsReplaced = l.Index.Projects, l.Index.ProjectRefs, true
-	}
-	if l.ProfilesAt > known.Revision {
-		delta.Profiles, delta.ProfilesReplaced = l.Index.Profiles, true
 	}
 	delta.UpsertedSessions, delta.RemovedSessionIDs = l.Sessions.after(known.Revision, l.Index.Sessions)
 	if !omitArchived {

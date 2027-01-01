@@ -144,7 +144,7 @@ func (m *Module) take(ctx context.Context, n agentproto.RoomNews) error {
 		}
 	}
 	if n.Wake != "" {
-		return m.host.WakeSession(ctx, n.SessionID, n.Wake, nil, nil)
+		return m.host.WakeSession(ctx, n.SessionID, n.Wake)
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package workspace
 import (
 	"strings"
 
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 )
 
@@ -143,7 +144,8 @@ func (w *Controller) PruneParkedSideChatPanes(ownerKey string, stash *kit.Sessio
 			continue
 		}
 		sess, found := w.host.FindSession(block.SessionID)
-		if !found || !sess.IsHiddenChild() || w.host.RootCompanionParentID(sess.ID) != parentID || sess.ArchivedAt != nil {
+		owner, _, _, _ := w.BlockOwnerSlot(block)
+		if !found || !agentproto.WorksForChat(&sess) || owner != parentID || sess.ArchivedAt != nil {
 			w.RemoveStashedPane(ownerKey, stash, id)
 		}
 	}

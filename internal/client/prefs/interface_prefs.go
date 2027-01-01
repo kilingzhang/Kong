@@ -65,7 +65,6 @@ type InterfacePreferences struct {
 	IconLocation                  string            `json:"iconLocation"`
 	ShowOnLaunch                  bool              `json:"showOnLaunch"`
 	FavoriteModels                []string          `json:"favoriteModels,omitempty"`
-	FastMode                      bool              `json:"fastMode,omitempty"`
 	OnboardingCompleted           bool              `json:"onboardingCompleted,omitempty"`
 	ScreensaverIdle               string            `json:"screensaverIdle"`
 	HideModelServiceTierWarnings  bool              `json:"hideModelServiceTierWarnings,omitempty"`

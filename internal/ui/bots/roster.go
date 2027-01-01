@@ -261,9 +261,6 @@ func (r *roster) renderList(c *ui.Context) {
 			r.renderTile(c, e, tiles)
 		}
 	})
-	if m := r.ctl.meet; m != nil && !m.main {
-		r.renderMeetRow(c, m)
-	}
 	for _, e := range rows {
 		r.renderRow(c, e, rows)
 	}

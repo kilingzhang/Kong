@@ -271,12 +271,6 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 	tt := testpreview.NewTester(t, a.settingsView, 893, 900)
 	tt.Frame()
 
-	absDiff := func(x, y float32) float32 {
-		if x > y {
-			return x - y
-		}
-		return y - x
-	}
 	scrollUntilVisible := func(target string) ui.Rect {
 		for range 12 {
 			if r, ok := tt.Find(target); ok && r.Y >= 56 && r.Y+r.H <= 880 {
@@ -294,25 +288,7 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 
 	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 	tt.Frame()
-	autoUpdateTitle := scrollUntilVisible(tx.AgentsKeepUpdated())
-	a.settings.NavigateSubpage("agent_profiles")
-	tt.Frame()
-	scrollUntilVisible(tx.SchedProfilesBuiltInHeading())
-	if _, ok := tt.Find("Execution Profiles"); ok {
-		t.Fatal("unexpected redundant \"Execution Profiles\" heading above built-in slots")
-	}
-	if _, ok := tt.Find("Map built-in role slots and custom profiles to a provider, model, reasoning effort, and failover chain. All slots inherit the parent session permission mode (Full Access by default)."); ok {
-		t.Fatal("unexpected redundant Execution Profiles subtitle above built-in slots")
-	}
-	if _, ok := tt.Find(tx.SchedProfilesSlotInherit()); ok {
-		t.Fatalf("unexpected read-only %q slot row in Execution Profiles", tx.SchedProfilesSlotInherit())
-	}
-	plannerTitle := scrollUntilVisible(tx.SchedProfilesSlotPlanner())
-	if absDiff(plannerTitle.X, autoUpdateTitle.X) > 1.5 {
-		t.Fatalf("expected profile row title X (%.1f) to align with standard settingsRow title X (%.1f)",
-			plannerTitle.X, autoUpdateTitle.X)
-	}
-
+	scrollUntilVisible(tx.AgentsKeepUpdated())
 	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
 	tt.Frame()
 	importDesc := scrollUntilVisible(tx.SessionsImportHistoryDesc())

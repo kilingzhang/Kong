@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -663,7 +664,7 @@ func (d *pen) autoDone(c *ui.Context, a *ChatArgs, st *autoState) {
 	ctl.tasks(tx)
 	ui.Column(c.Key("done")).FillWidth().Grow(1).MinHeight(0).Padding(18, 16).Gap(6).Children(func() {
 		ui.Row(c.Key("title")).Gap(8).AlignItems(ui.Center).Margin(0, 0, 6, 0).Children(func() {
-			ui.Image(c, discDone).Size(16, 16).TextColor(p.Success).Shrink(0)
+			mark{kind: pixelart.RingDone}.draw(c, 16, p.Success)
 			d.line(c, tx.IssueAutoDone(), kit.FontHeading, kit.WeightStrong, p.Text)
 		})
 		for _, ref := range st.linked {

@@ -9,13 +9,14 @@ import (
 // What a talker's conversation begins with, in tokens, and when it ends
 // (docs/specs/bot-runtime.md, sections 4.1 and 4.2).
 const (
-	BudgetCharacter = 3000 // character, voice, and a line for each ability
+	BudgetCharacter = 2400 // character, voice, and a line for each ability
 	BudgetTools     = 4000 // descriptions of its tools
 	BudgetFiles     = 3000 // USER.md, IDENTITY.md, and the bot's own rules
 	BudgetMemory    = 2000 // MEMORY.md and the memories that fit
+	BudgetInterests = 600  // what the user cares about, a line each
 	BudgetDesk      = 1500 // what is under way and what waits
 	BudgetTalk      = 2500 // the summary of the last conversation and its last messages
-	BudgetStart     = BudgetCharacter + BudgetTools + BudgetFiles + BudgetMemory + BudgetDesk + BudgetTalk
+	BudgetStart     = BudgetCharacter + BudgetTools + BudgetFiles + BudgetMemory + BudgetInterests + BudgetDesk + BudgetTalk
 
 	// RenewAtTokens ends a conversation once a turn is over, and QuietFor ends
 	// one that rested.

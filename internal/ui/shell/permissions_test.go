@@ -14,6 +14,9 @@ func TestPermissionFlowStatusMappingAndProbe(t *testing.T) {
 	if got := permissionFlowStatusString(permissionflow.Denied); got != "denied" {
 		t.Fatalf("Denied -> %q", got)
 	}
+	if got := permissionFlowStatusString(permissionflow.Restricted); got != "denied" {
+		t.Fatalf("Restricted -> %q", got)
+	}
 	if got := permissionFlowStatusString(permissionflow.NotDetermined); got != "not_determined" {
 		t.Fatalf("NotDetermined -> %q", got)
 	}

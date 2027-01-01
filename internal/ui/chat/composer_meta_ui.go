@@ -20,7 +20,6 @@ type composerModelEffortControlArgs struct {
 	Tx            locales.Messages
 	Blk           *kit.UIBlock
 	Pv            *PaneView
-	Sv            *SessionView
 	metaSID       string
 	effEngine     string
 	EffModel      string
@@ -54,7 +53,7 @@ func (a *Controller) agentComposerModelDisplayLabel(tx locales.Messages, serverI
 
 func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args composerModelEffortControlArgs) {
 	t, p, tones, surf, tx := args.T, args.P, args.Tones, args.Surf, args.Tx
-	blk, pv, sv, metaSID := args.Blk, args.Pv, args.Sv, args.metaSID
+	blk, pv, metaSID := args.Blk, args.Pv, args.metaSID
 	effEngine, effModel, shownEffort := args.effEngine, args.EffModel, args.ShownEffort
 	compactDocked, compactSideChat := args.compactDocked, args.compactSide
 	desktopRow := !a.Host.Viewport().DockedComposer
@@ -96,16 +95,11 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 			meMaxW = 180
 		}
 	}
-	activeOrchID, _ := a.ActivePaneOrchestration(blk, pv, sv)
-	orchActive := activeOrchID != ""
 	ultraActive := a.Host.ProviderCapabilitiesForServer(metaSID, effEngine).SupportsPromptUltrathink && (strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || pv.cachedPromptUltrathink() != "none")
 	meBtn := ui.ButtonBase(c.Key("composer-model-effort-"+blk.ID)).
 		Height(args.metaCtrlH).Padding(0, mePadX).Radius(8).Gap(meGap).
 		MinWidth(kit.WorkspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center).KeepFocus()
-	if orchActive {
-		combinedLabel = tx.SchedOrcCapsuleLabel()
-	}
-	meBtn.Label(combinedLabel).AccessSelected(pv.PickerUI.ModelPickerOpen || orchActive)
+	meBtn.Label(combinedLabel).AccessSelected(pv.PickerUI.ModelPickerOpen)
 	if desktopRow {
 		meBtn.Tooltip(combinedLabel)
 	}
@@ -115,8 +109,6 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 		meBtn.Background(surf.RowSelected)
 	} else if meBtn.Hovered() {
 		meBtn.Background(surf.RowHover)
-	} else if orchActive {
-		meBtn.Background(p.Accent.Alpha(0.10)).Border(1, p.Accent.Alpha(0.30))
 	} else if ultraActive {
 		meBtn.Background(p.AccentContainer.Alpha(0.75)).Border(0.75, p.Accent.Alpha(0.38))
 	} else if compactDocked {
@@ -125,11 +117,6 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 	kit.ApplySmoothWidthTransition(c, meBtn)
 	kit.ApplyTouchPressScale(c, meBtn, 0.97, disableMotion)
 	meBtn.Children(func() {
-		if orchActive {
-			kit.AgentPlanRunIcon.StandardView(c, p.Accent).Shrink(0)
-			ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
-			return
-		}
 		iconCol := tones.Secondary
 		if ultraActive {
 			iconCol = p.Accent
@@ -159,15 +146,11 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 	meBtn.OnClick(func() {
 		a.Host.TouchHapticSelection(c)
 		pv.PickerUI.ModelPickerOpen = !pv.PickerUI.ModelPickerOpen
-		pv.PickerUI.ModelListOpen = orchActive && pv.PickerUI.ModelPickerOpen
+		pv.PickerUI.ModelListOpen = false
 		pv.PickerUI.ModelPickerQuery = ""
 		if pv.PickerUI.ModelPickerOpen {
 			if kit.IsPhoneWorkspace(c) {
 				a.Host.BlurFocusedInputs(c)
-			}
-			if orchActive {
-				pv.PickerUI.ModelPickerScope = ComposerScopeOrchestration
-				pv.PickerUI.modelPickerFavOnly = false
 			}
 			pv.PickerUI.ModelPickerOpenedAt = c.Now()
 			a.EnsureModelCatalogsForServerAsync(metaSID)
@@ -194,7 +177,7 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 	columnWidth, sideChatRow := args.columnWidth, args.sideChatRow
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	surf := a.Host.AgentSurfaces(t, p)
-	isFast := a.AgentPaneFastMode(pv)
+	isFast := a.AgentPaneFastMode(blk, pv)
 	branch, isRepo := a.AgentGitBranchForProject(proj)
 	isSideChat := false
 	if blk != nil && blk.SessionID != "" {
@@ -376,7 +359,7 @@ func (a *Controller) renderComposerMetaRightCluster(c *ui.Context, args composer
 	if !args.NewHive {
 		a.renderComposerModelEffortControl(c, composerModelEffortControlArgs{
 			T: t, P: p, Tones: tones, Surf: surf, Tx: tx,
-			Blk: blk, Pv: pv, Sv: sv, metaSID: args.MetaSID,
+			Blk: blk, Pv: pv, metaSID: args.MetaSID,
 			effEngine: args.EffEngine, EffModel: args.EffModel, ShownEffort: args.ShownEffort,
 			metaCtrlH: args.MetaCtrlH, isFast: args.IsFast,
 			compactDocked: args.CompactDocked, compactSide: args.CompactSideChat,
@@ -453,9 +436,6 @@ type ModelEffortPickerProps struct {
 	HasOverride              bool
 	State                    ModelEffortPickerState
 	extraAgents              []ComposerAgentSpec
-	orchestrations           []composerModelRowItem
-	activeOrchestrationID    string
-	onConfigureOrchestration func()
 	agentModelsFn            func(engine string) []composerModelRowItem
 	EffortOptionsFn          func(engine, model string) []kit.SelectOption
 	RecEffortFn              func(engine, model string) string
@@ -481,11 +461,6 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 	effEngine := a.effectivePaneEngine(blk, pv)
 	canSwitchEngine := a.CanSwitchPaneEngine(blk)
 	popSID := a.paneExecutionServerID(blk, pv)
-	var sv *SessionView
-	if blk != nil && blk.SessionID != "" {
-		sv = a.State.Sessions[blk.SessionID]
-	}
-	activeOrchID, _ := a.ActivePaneOrchestration(blk, pv, sv)
 	ctxWin, alwaysThink, ultra, provInstID := a.agentResolvePaneClaudeExtras(blk, pv)
 	promptUltrathink := ""
 	if a.Host.ProviderCapabilitiesForServer(popSID, effEngine).SupportsPromptUltrathink {
@@ -493,26 +468,21 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 	}
 
 	a.RenderModelEffortPopoverCore(c, t, p, tones, tx, anchor, ModelEffortPickerProps{
-		KeyID:                 blk.ID,
-		AttachFrom:            ui.AnchorTopEnd,
-		AttachTo:              ui.AnchorBottomEnd,
-		ServerID:              popSID,
-		Engine:                effEngine,
-		CanSwitchEngine:       canSwitchEngine,
-		Model:                 effModel,
-		ShownEffort:           shownEffort,
-		promptUltrathink:      promptUltrathink,
-		FastMode:              a.AgentPaneFastMode(pv),
-		ContextWindow:         ctxWin,
-		AlwaysThinking:        alwaysThink,
-		Ultracode:             ultra,
-		ProviderInstanceID:    provInstID,
-		HasOverride:           pv.PickerUI.EngineOverride != "" || pv.PickerUI.ModelOverride != "" || pv.PickerUI.EffortOverride != "" || pv.PickerUI.ContextWindowOverride != "" || pv.AlwaysThinkingOverride != nil || pv.UltracodeOverride != nil || pv.ProviderInstanceOverride != "",
-		orchestrations:        a.availableComposerOrchestrations(blk, tx),
-		activeOrchestrationID: activeOrchID,
-		onConfigureOrchestration: func() {
-			a.Host.OpenDeviceSettingsForHost(popSID, "agents")
-		},
+		KeyID:              blk.ID,
+		AttachFrom:         ui.AnchorTopEnd,
+		AttachTo:           ui.AnchorBottomEnd,
+		ServerID:           popSID,
+		Engine:             effEngine,
+		CanSwitchEngine:    canSwitchEngine,
+		Model:              effModel,
+		ShownEffort:        shownEffort,
+		promptUltrathink:   promptUltrathink,
+		FastMode:           a.AgentPaneFastMode(blk, pv),
+		ContextWindow:      ctxWin,
+		AlwaysThinking:     alwaysThink,
+		Ultracode:          ultra,
+		ProviderInstanceID: provInstID,
+		HasOverride:        pv.PickerUI.EngineOverride != "" || pv.PickerUI.ModelOverride != "" || pv.PickerUI.EffortOverride != "" || pv.PickerUI.ServiceTierOverride != "" || pv.PickerUI.ContextWindowOverride != "" || pv.AlwaysThinkingOverride != nil || pv.UltracodeOverride != nil || pv.ProviderInstanceOverride != "",
 		State: ModelEffortPickerState{
 			Open:           &pv.PickerUI.ModelPickerOpen,
 			ListOpen:       &pv.PickerUI.ModelListOpen,
@@ -533,7 +503,8 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 			a.agentSyncSessionSelectionIfEligible(blk, pv)
 		},
 		OnToggleFast: func(nextFast bool) {
-			a.AgentSetPaneFastMode(pv, nextFast)
+			a.AgentSetPaneFastMode(blk, pv, nextFast)
+			a.AgentRememberComposerSelection(blk, pv)
 			a.agentSyncSessionSelectionIfEligible(blk, pv)
 		},
 		OnToggleContextWindow: func(next string) {
@@ -561,7 +532,7 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 			if a.requestAgentResetConfirm(blk, pv) {
 				return
 			}
-			a.applyComposerSelectionReset(blk, pv)
+			a.applyComposerSelectionReset(blk, pv, false)
 		},
 	})
 }

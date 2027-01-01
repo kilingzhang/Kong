@@ -32,7 +32,6 @@ type SidebarSessionColors struct {
 	Running           ui.Color
 	Pending           ui.Color
 	PendingBackground ui.Color
-	AwaitingInput     ui.Color
 	PlanReady         ui.Color
 }
 
@@ -186,7 +185,6 @@ func SidebarSessionStatusColors(dark bool) SidebarSessionColors {
 			Running:           ui.Hex("#60a5fa"),
 			Pending:           ui.Hex("#fbbf24"),
 			PendingBackground: ui.Hex("#35270f"),
-			AwaitingInput:     ui.Hex("#a5b4fc"),
 			PlanReady:         ui.Hex("#c4b5fd"),
 		}
 	}
@@ -196,7 +194,6 @@ func SidebarSessionStatusColors(dark bool) SidebarSessionColors {
 		Running:           ui.Hex("#1d5ebd"),
 		Pending:           ui.Hex("#8a560d"),
 		PendingBackground: ui.Hex("#fff1ce"),
-		AwaitingInput:     ui.Hex("#4f46e5"),
 		PlanReady:         ui.Hex("#7c3aed"),
 	}
 }

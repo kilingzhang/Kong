@@ -171,7 +171,6 @@ type Service struct {
 	turnRT            turnRuntimeState
 	dismissedWarnings map[string]bool
 	hooks             hookRegistryState
-	profiles          *ProfileRegistry
 	providers         providerSessionPool
 	sched             schedCoordinatorState
 	reqs              pendingRequestStore
@@ -225,7 +224,6 @@ func New(opts Options) (*Service, error) {
 		dismissedWarnings: dismissedWarnings,
 		httpClient:        opts.HTTPClient,
 		aiProviders:       opts.AIProviders,
-		profiles:          NewProfileRegistry(store.Profiles()...),
 		callbacks: serviceEventCallbacks{
 			onIndexChanged:          opts.OnIndexChanged,
 			onSessionIndexChanged:   opts.OnSessionIndexChanged,
@@ -562,15 +560,33 @@ func (s *Service) SetSessionPinned(sessionID string, pinned bool) (agentproto.Se
 	return sess, snap, nil
 }
 
-// SetSessionShowInSessions moves a bot work session into or out of the user's
-// Sessions list and broadcasts the updated snapshot.
+// SetSessionShowInSessions takes a chat that something else owns into the user's
+// list or out of it, and broadcasts the updated snapshot.
 func (s *Service) SetSessionShowInSessions(sessionID string, show bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sess, snap, err := s.store.SetSessionShowInSessions(sessionID, show)
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
+	s.rescheduleAutoArchive()
 	s.notifyIndexChanged(snap)
+	if !show {
+		s.settleHelper(sess.ID) // it may have been done for long
+	}
 	return sess, snap, nil
+}
+
+// NoteUserWrote takes a chat into the user's list in which they wrote: it is
+// a conversation of theirs from then on. Work of a Bot stays with the Bot until
+// they move it (docs/specs/bots.md 5).
+func (s *Service) NoteUserWrote(sessionID, prompt string) {
+	sess, _, ok := s.store.FindSession(strings.TrimSpace(sessionID))
+	if !ok || sess.BotID != "" || agentproto.InUserList(&sess) || !agentproto.MayShowInList(&sess) ||
+		turnOriginForPrompt(prompt, false) != TurnOriginUser {
+		return
+	}
+	if _, snap, err := s.store.SetSessionShowInSessions(sess.ID, true); err == nil {
+		s.notifyIndexChanged(snap)
+	}
 }
 
 // SetSessionsSettled marks or clears settled state across sessionIDs atomically and broadcasts one snapshot.

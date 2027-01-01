@@ -142,7 +142,7 @@ func permissionFlowStatusString(st permissionflow.Status) string {
 	switch st {
 	case permissionflow.Granted:
 		return "granted"
-	case permissionflow.Denied:
+	case permissionflow.Denied, permissionflow.Restricted: // by the user, or by the organization
 		return "denied"
 	case permissionflow.NotDetermined:
 		return "not_determined"

@@ -26,9 +26,46 @@ func who(n agentproto.FlowNode) string {
 	return out
 }
 
-// Who does a node is picked in its panel: the agent of the run, one of its
-// own with its model, the chat of a node before it, and with more agents a
-// hive.
+// card opens what the line of an agent opens, and returns the choices in it
+// with a star at those that are picked.
+func (s *screen) card(name string) string {
+	s.t.Helper()
+	s.press(name)
+	var out []string
+	for _, n := range s.AccessAll() {
+		if n.Role == ui.RoleRadio && n.Bounds.W > 0 {
+			word := n.Name
+			if n.Checked {
+				word += "*"
+			}
+			out = append(out, word)
+		}
+	}
+	return strings.Join(out, " | ")
+}
+
+// choice takes one of the choices in the open card and shuts it.
+func (s *screen) choice(label string) {
+	s.t.Helper()
+	for _, n := range s.AccessAll() {
+		if n.Role == ui.RoleRadio && n.Name == label && !n.Disabled && n.Bounds.W > 0 {
+			s.ClickAt(n.Bounds.X+n.Bounds.W/2, n.Bounds.Y+n.Bounds.H/2)
+			s.settle()
+			s.shut()
+			return
+		}
+	}
+	s.t.Fatalf("the card has no choice %q, texts=%q", label, s.Texts())
+}
+
+func (s *screen) shut() {
+	s.Key(0, ui.KeyEscape)
+	s.settle()
+}
+
+// Who does a node is picked in its panel, in the card of the line that says
+// it: the agent of the run, one of its own with its model, the chat of a node
+// before it, and with more agents a hive.
 func TestWhoDoesANodeIsPickedInItsPanel(t *testing.T) {
 	a := newFakeApp()
 	s := showOwn(t, a, flow.BuiltInDevelopment, 1280, 900)
@@ -46,84 +83,121 @@ func TestWhoDoesANodeIsPickedInItsPanel(t *testing.T) {
 			t.Fatalf("it was kept as %q", got)
 		}
 	}
+	same := tx.FlowWhoSame(tx.FlowWordPlan())
 	s.pressNode("build")
 	s.has(tx.FlowPanelWho(), tx.FlowWhoRunAgent(), tx.FlowWhoHiveAdd())
 	if got := strings.Join(a.loaded, " "); got != devRemote {
 		t.Fatalf("the agents of %q were asked for", got)
 	}
 
-	// The menu has the agent of the run, the agents of the computer, and the
+	// The card has the agent of the run, the agents of the computer, and the
 	// chats of the nodes before this one: Merge comes after it.
-	if got, want := a.offers("flow-who-build"), strings.Join([]string{tx.FlowWhoRunAgent() + "*", "Codex", "Claude", "Grok", tx.FlowWhoSame(tx.FlowWordPlan())}, " | "); got != want {
-		t.Fatalf("the menu offers %q, not %q", got, want)
+	agents := strings.Join([]string{tx.FlowWhoRunAgent() + "*", "Codex", "Claude", "Grok", same}, " | ")
+	if got := s.card(tx.FlowWhoRunAgent()); !strings.HasPrefix(got, agents+" | "+tx.FlowOnRuns()+"*") {
+		t.Fatalf("the card offers %q, not %q", got, agents)
 	}
-	a.pick(t, "flow-who-build", tx.FlowWhoSame(tx.FlowWordPlan()))
+	s.has(tx.FlowWhoAboutAlone())
+	s.shot("card-who")
+	s.choice(same)
 	kept("=plan")
-	s.has(tx.FlowWhoSame(tx.FlowWordPlan()))
-	a.pick(t, "flow-who-build", "Grok")
+	if got := s.card(same); strings.Contains(got, tx.FlowOnRuns()) {
+		t.Fatalf("that chat could work elsewhere: %q", got)
+	}
+	s.choice("Grok")
 	kept("grok")
 
-	// Its model is picked beside it: the picker's agent counts once it is
+	// Its model is picked there too: the picker's agent counts once it is
 	// closed.
+	s.card("Grok")
 	s.press("flow-who:build")
 	kept("codex")
+	s.shut()
 
-	// More agents make it a hive, that the first one leads.
-	a.pick(t, "flow-hive-build", tx.FlowWhoHiveSame())
+	// More agents make it a hive. Everybody gets a name, and keeps it whoever
+	// comes and goes.
+	names := agentproto.RoomMemberNames("build")
+	s.press(tx.FlowWhoHiveAdd())
+	s.has(tx.RoomStartAddHint())
+	s.shot("card-more")
+	s.press(tx.FlowWhoHiveSame())
 	kept("codex+")
-	s.has(tx.FlowWhoHiveAlso(), tx.FlowWhoHiveHint(), tx.FlowWhoHiveMore())
-	a.pick(t, "flow-hive-build", "Grok")
+	s.has(names[0], names[1], tx.RoomLeadTag(), tx.FlowWhoHiveMore())
+	s.press(tx.FlowWhoHiveMore())
+	s.press("Grok")
 	kept("codex++grok")
-	s.has(tx.FlowWhoLeads("Codex", 3))
+	s.has(tx.FlowWhoLeads(names[0], 3))
 	s.shot("who-hive")
-	if !s.opens("flow-who-build") {
-		t.Fatal("who does it opens no menu")
+	for range 2 {
+		s.press(tx.FlowWhoHiveMore())
+		s.press("Claude")
 	}
-	s.shot("menu-who")
-	s.Key(0, ui.KeyEscape)
-	s.settle()
-	a.pick(t, "flow-hive-build", "Claude")
-	a.pick(t, "flow-hive-build", "Claude")
 	s.settle()
 	a.takeCalls()
 	s.shot("who-hive-of-five")
-	s.press("flow-hive-1:build")
+	s.card(names[2])
+	s.has(tx.FlowWhoAboutMate(), tx.RoomStartLeadsFmt(names[2]))
+	s.shot("card-mate")
+	s.press("flow-mate:build:" + names[2])
+	s.shut()
 	kept("codex++codex+claude+claude")
-	for range 2 {
-		s.pressLast(tx.FlowFieldRemove() + ": Claude")
-		s.settle()
+	for _, name := range []string{names[4], names[3]} {
+		s.press(tx.RoomStartLeaveFmt(name))
 	}
 	a.takeCalls()
-	s.press(tx.FlowFieldRemove() + ": " + tx.FlowWhoHiveAlso())
-	kept("codex+codex")
-	s.press(tx.FlowFieldRemove() + ": Codex")
-	kept("codex")
-	a.pick(t, "flow-who-build", tx.FlowWhoRunAgent())
+
+	// One of them is another agent now, without leaving.
+	if got, want := s.card(names[1]), tx.FlowWhoHiveAlso()+"* | "+tx.FlowWhoRunAgent()+" | Codex | Claude | Grok"; !strings.HasPrefix(got, want) {
+		t.Fatalf("one of the team can be %q, not %q", got, want)
+	}
+	s.choice("Grok")
+	kept("codex+grok+codex")
+
+	// Or leads the others, with its own name.
+	s.card(names[1])
+	s.press(tx.RoomStartLeadsFmt(names[1]))
+	kept("grok+codex+codex")
+	s.has(tx.FlowWhoLeads(names[1], 3))
+	s.hasNot(tx.RoomStartLeaveFmt(names[1]))
+	s.press(tx.RoomStartLeaveFmt(names[0]))
+	kept("grok+codex")
+	s.has(names[1], names[2])
+	s.hasNot(names[0])
+	s.press(tx.RoomStartLeaveFmt(names[2]))
+	kept("grok")
+	s.hasNot(names[1])
+	s.card("Grok")
+	s.choice(tx.FlowWhoRunAgent())
 	kept("run")
 
-	// The agent of the run can lead one too.
-	a.pick(t, "flow-hive-build", "Grok")
+	// The agent of the run can lead one too, and step back.
+	s.press(tx.FlowWhoHiveAdd())
+	s.press("Grok")
 	kept("+grok")
-	s.press(tx.FlowFieldRemove() + ": Grok")
-	kept("run")
+	s.card(names[1])
+	s.press(tx.RoomStartLeadsFmt(names[1]))
+	kept("grok+" + agentproto.FlowRunAgent)
+	s.has(tx.FlowWhoRunAgent())
+	s.press(tx.RoomStartLeaveFmt(names[0]))
+	kept("grok")
 
 	// While the picker is open nothing is kept; going to another node with it
 	// open keeps what it held.
-	a.pick(t, "flow-who-build", "Grok")
-	kept("grok")
 	a.picking = true
+	s.card("Grok")
 	s.press("flow-who:build")
 	if got := build(); got != "grok" {
 		t.Fatalf("with the picker open the node is done by %q", got)
 	}
+	s.shut()
 	s.pressNode("review")
 	kept("codex")
 	a.picking = false
 
 	// A judge is another chat than the one it judges, and no hive.
-	if got := a.offers("flow-who-review"); strings.Contains(got, tx.FlowWordBuild()) {
+	if got := s.card(tx.FlowWhoRunAgent()); strings.Contains(got, tx.FlowWordBuild()) {
 		t.Errorf("the judge can be %q", got)
 	}
+	s.shut()
 	s.has(tx.FlowPanelWho())
 	s.hasNot(tx.FlowWhoHiveAdd())
 	s.pressNode("check")
@@ -154,7 +228,11 @@ func TestANodeOfARunShowsItsHive(t *testing.T) {
 	s := showPage(t, a, 1280, 800)
 	s.shot("run-hive")
 	s.pressNode("build")
-	s.has(tx.FlowWhoLeads("Codex", 3), tx.FlowPanelWho(), "Grok · grok-5", tx.FlowOpenHive())
+	names := agentproto.RoomMemberNames("build")
+	s.has(tx.FlowWhoLeads(names[0], 3), tx.FlowPanelWho(), names[0], names[1], names[2], tx.RoomLeadTag(), "Grok · grok-5", tx.FlowOpenHive())
+	if s.offered(names[1]) || s.offered(tx.RoomStartLeaveFmt(names[1])) {
+		t.Error("the team of a run that began can be changed")
+	}
 	s.hasNot(tx.FlowOpenSession())
 	s.shot("run-hive-panel")
 	s.press(tx.FlowOpenHive())

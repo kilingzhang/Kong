@@ -133,7 +133,7 @@ func (ctrl *Controller) RenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 
 	root := ui.Column(c.Key("term-root-" + meta.BlockID)).Grow(1).MinHeight(0).MinWidth(0)
 	if fadeContent {
-		root.Opacity(0.68)
+		kit.DimPane(c, root, 0.68)
 	}
 
 	root.Children(func() {
@@ -312,7 +312,7 @@ func (ctrl *Controller) renderExitedStrip(c *ui.Context, p kit.Palette, tx local
 		Background(p.SurfaceSubtle).Border(0.5, p.Border)
 
 	bar.Children(func() {
-		ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Muted).Shrink(0)
+		kit.RenderStatusDot(c, 7, p.Muted)
 		ui.Text(c, statusText).FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		kit.SettingsButton(c, "term-restart-"+blockID, p, tx.TerminalRestartButton()).
 			OnClick(func() { ctrl.RestartBlock(blockID) })

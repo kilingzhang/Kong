@@ -24,8 +24,8 @@ type SidesHost interface {
 	SetSideColumnHidden(hidden bool)
 }
 
-// SideColumnWidth is the width of the column. On the desktop it starts under the
-// title bar, whose buttons are wider than it.
+// SideColumnWidth is the width of the column. Where the title bar has the
+// window's buttons, which are wider than the column, it starts under them.
 const SideColumnWidth = float32(48)
 
 // sideTileRadius is the corners of the square an icon of the column stands in.
@@ -39,6 +39,13 @@ func (w *Controller) windowButtonsWidth(c *ui.Context) float32 {
 		return max(72, left-2)
 	}
 	return 0
+}
+
+// cornerFree reports whether the window's top left corner has none of its
+// buttons: in full screen, and on systems that have them at the right. The
+// column is as high as the window then, and the title bar starts beside it.
+func (w *Controller) cornerFree(c *ui.Context) bool {
+	return w.IsDesktopPlatform() && w.windowButtonsWidth(c) == 0
 }
 
 // SideWidth is what the column and the session list take of a window.
@@ -75,10 +82,19 @@ func (w *Controller) ToggleSideColumn() {
 	w.host.RefreshMain()
 }
 
-// sideColumnToggleLeft is where Kong's mark starts in the title bar while the
-// column is folded.
-func (w *Controller) sideColumnToggleLeft(c *ui.Context, progress float32) float32 {
-	return max(SideColumnWidth*progress, w.windowButtonsWidth(c)) + 8
+// sideColumnTogglePlace is where Kong's mark starts in the title bar while the
+// column does not have it, and how much of it there is.
+func (w *Controller) sideColumnTogglePlace(c *ui.Context, barH, progress float32) (left, shown float32) {
+	left = max(SideColumnWidth*progress, w.windowButtonsWidth(c)) + 8
+	switch {
+	case !w.columnHasMark(c, barH):
+		return left, 1
+	case w.cornerFree(c):
+		// The column goes over this place with its own mark, so this one comes
+		// when that has left.
+		return 8, max(0, 1-SideColumnWidth*progress/8)
+	}
+	return left, 1 - progress
 }
 
 // renderSidePeek slides the folded column over the list while the pointer is at
@@ -133,7 +149,8 @@ const (
 	titleBarMark = float32(14)
 )
 
-// sideColumnTop is the free room at the top of the column.
+// sideColumnTop is the free room at the top of the column under a title bar of
+// barH, 0 for none.
 func (w *Controller) sideColumnTop(barH float32) float32 {
 	if w.IsDesktopPlatform() {
 		return barH + 8
@@ -145,6 +162,9 @@ func (w *Controller) sideColumnTop(barH float32) float32 {
 // its five sides and its buttons, seven at most, all at the standard size. In a
 // lower window the mark is in the title bar.
 func (w *Controller) columnHasMark(c *ui.Context, barH float32) bool {
+	if w.cornerFree(c) {
+		barH = 0
+	}
 	tile := kit.WorkspaceControlSize(c, kit.SideColumnTileSize)
 	return w.host.Viewport().UsableH >= w.sideColumnTop(barH)+6*(tile+4)+7*(tile+2)+8
 }
@@ -240,7 +260,7 @@ func (w *Controller) sideColumnToggle(c *ui.Context, t *ui.Theme, p kit.Palette,
 		ui.Box(c.Key("mark")).Size(mark, mark).Shrink(0).Children(func() {
 			w.kongMark(c, t, p, b, titleBarMark, true)
 			if hidden && !w.sidePeek && w.EnsureLayout().Side() != kit.WindowKindBots && w.host.BotsWaiting() {
-				ui.Box(c.Key("news")).Absolute().Top(-3).Right(-4).Size(7, 7).Radius(3.5).Background(p.Info).IgnoreInput(true).Label(tx.BotsSideNew())
+				kit.RenderStatusDot(c.Key("news"), 7, p.Info).Absolute().Top(-3).Right(-4).IgnoreInput(true).Label(tx.BotsSideNew())
 			}
 		})
 		if name > 0 {
@@ -268,6 +288,9 @@ type sideColumnArgs struct {
 // renderSideColumn draws the column.
 func (w *Controller) renderSideColumn(c *ui.Context, t *ui.Theme, p kit.Palette, a sideColumnArgs) {
 	barH, over, under := a.barH, a.over, a.under
+	if w.cornerFree(c) {
+		barH = 0
+	}
 	tx := w.host.Tx(c)
 	surface, _, _, _ := w.host.MainSurfaces(t, p)
 	col := ui.Column(c.Key("side-column")).Width(a.width).FillHeight().Shrink(0).AlignItems(ui.Center).Padding(over, 0, under+8, 0)
@@ -348,10 +371,7 @@ func (w *Controller) renderSide(c *ui.Context, p kit.Palette, it sideItem) {
 		w.renderSideButton(c, p, it)
 		if it.news {
 			// Over the icon's top right corner.
-			ui.Box(c.Key("news")).Absolute().Top(3).Right(3).Size(10, 10).Radius(5).Background(it.behind).Center().
-				IgnoreInput(true).Label(w.host.Tx(c).BotsSideNew()).Children(func() {
-				ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Background(p.Info)
-			})
+			kit.RenderBadgeDot(c.Key("news"), 6, 2, p.Info, it.behind).Absolute().Top(3).Right(3).Label(w.host.Tx(c).BotsSideNew())
 		}
 	})
 }

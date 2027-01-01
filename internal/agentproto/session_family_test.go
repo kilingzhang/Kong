@@ -14,22 +14,22 @@ func TestResolveSessionFamilySettleIDs(t *testing.T) {
 
 	sessions := []Session{
 		{ID: "parent", Status: "idle"},
-		{ID: "ch-spawn", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "parent"}},
+		{ID: "ch-copy", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "parent"}},
 		{ID: "ch-fork", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "parent"}},
-		{ID: "ch-wake", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, WakeParentSessionID: "parent"}},
-		{ID: "grandchild", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "ch-spawn"}},
+		{ID: "ch-asked", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "parent", WakeParentSessionID: "parent"}},
+		{ID: "grandchild", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "ch-copy"}},
 		{ID: "sidechat", Status: "idle", Lineage: SessionLineage{Kind: LineageKindSideChatFleeting, ParentSessionID: "parent"}},
 		{ID: "promoted-via-side", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "sidechat"}},
 		{ID: "@host:game/remote-manual", Status: "idle"},
 		{ID: "ch-detached", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "parent"}},
 		{ID: "ch-reparented", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "parent"}},
 		{ID: "ch-pinned", Status: "idle", PinnedAt: &pinnedAt, Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "parent"}},
-		{ID: "ch-pinned-grand", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "ch-pinned"}},
-		{ID: "ch-settled", Status: "idle", SettledAt: &settledAt, Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "parent"}},
-		{ID: "ch-archived", Status: "archived", ArchivedAt: &archivedAt, Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "parent"}},
+		{ID: "ch-pinned-grand", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "ch-pinned"}},
+		{ID: "ch-settled", Status: "idle", SettledAt: &settledAt, Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "parent"}},
+		{ID: "ch-archived", Status: "archived", ArchivedAt: &archivedAt, Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "parent"}},
 		{ID: "other-parent", Status: "idle"},
 		{ID: "pinned-parent", Status: "idle", PinnedAt: &pinnedAt},
-		{ID: "pinned-parent-running-child", Status: "running", Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "pinned-parent"}},
+		{ID: "pinned-parent-running-child", Status: "running", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "pinned-parent"}},
 		{ID: "@host:remote/r-parent", Status: "idle"},
 		{ID: "local-under-remote", Status: "idle"},
 		{ID: "cyc-1", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "cyc-2"}},
@@ -46,9 +46,8 @@ func TestResolveSessionFamilySettleIDs(t *testing.T) {
 	gotParent := ResolveSessionFamilySettleIDs(sessions, overrides, "parent")
 	wantParent := []string{
 		"parent",
-		"ch-spawn",
+		"ch-copy",
 		"ch-fork",
-		"ch-wake",
 		"grandchild",
 		"promoted-via-side",
 		"@host:game/remote-manual",
@@ -76,9 +75,9 @@ func TestResolveSessionFamilySettleIDs(t *testing.T) {
 	}
 
 	// Settling an individual child inside an active parent folder settles only that child.
-	gotChildOnly := ResolveSessionFamilySettleIDs(sessions, overrides, "ch-spawn")
-	if !slices.Equal(gotChildOnly, []string{"ch-spawn"}) {
-		t.Fatalf("child-only settle IDs = %v, want [ch-spawn]", gotChildOnly)
+	gotChildOnly := ResolveSessionFamilySettleIDs(sessions, overrides, "ch-copy")
+	if !slices.Equal(gotChildOnly, []string{"ch-copy"}) {
+		t.Fatalf("child-only settle IDs = %v, want [ch-copy]", gotChildOnly)
 	}
 
 	// Reparented child settles under its new parent.
@@ -113,7 +112,7 @@ func TestResolveSessionFamilyArchiveUnreadUnarchiveAndActiveChildren(t *testing.
 	sessions := []Session{
 		// Active family
 		{ID: "act-parent", Status: "idle", HasUnread: false},
-		{ID: "act-ch1", Status: "idle", HasUnread: true, Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "act-parent"}},
+		{ID: "act-ch1", Status: "idle", HasUnread: true, Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "act-parent"}},
 		{ID: "act-ch2", Status: "running", HasUnread: false, Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "act-parent"}},
 		{ID: "act-grand", Status: "idle", HasUnread: true, Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "act-ch1"}},
 		{ID: "act-manual", Status: "idle", HasUnread: true},
@@ -122,11 +121,11 @@ func TestResolveSessionFamilyArchiveUnreadUnarchiveAndActiveChildren(t *testing.
 
 		// Settled family
 		{ID: "set-parent", Status: "idle", SettledAt: &settledAt, HasUnread: true},
-		{ID: "set-ch1", Status: "running", SettledAt: &settledAt, Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "set-parent"}},
+		{ID: "set-ch1", Status: "running", SettledAt: &settledAt, Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "set-parent"}},
 		{ID: "set-ch2-reopened", Status: "running", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "set-parent"}},
 		{ID: "set-ch1-grand", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "set-ch1"}},
-		{ID: "set-detached", Status: "running", SettledAt: &settledAt, Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "set-parent"}},
-		{ID: "set-pinned-child", Status: "running", PinnedAt: &pinnedAt, Lineage: SessionLineage{Kind: LineageKindRoot, SpawnedBySessionID: "set-parent"}},
+		{ID: "set-detached", Status: "running", SettledAt: &settledAt, Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "set-parent"}},
+		{ID: "set-pinned-child", Status: "running", PinnedAt: &pinnedAt, Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "set-parent"}},
 
 		// Cycle
 		{ID: "c1", Status: "idle", Lineage: SessionLineage{Kind: LineageKindRoot, ForkedFromID: "c2"}},

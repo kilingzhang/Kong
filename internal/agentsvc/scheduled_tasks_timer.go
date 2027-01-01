@@ -431,7 +431,7 @@ func (s *Service) DeleteScheduledTaskWebhookDeliveries(input agentproto.Schedule
 const ScheduledSessionAutoSettleAfter = 24 * time.Hour
 
 func isAutoSettleScheduledCandidate(sess agentproto.Session) bool {
-	if strings.TrimSpace(sess.ScheduledTaskID) == "" {
+	if agentproto.OwnerOf(&sess).Kind != agentproto.OwnerSchedule {
 		return false
 	}
 	if sess.ArchivedAt != nil || sess.SettledAt != nil {
@@ -440,8 +440,8 @@ func isAutoSettleScheduledCandidate(sess agentproto.Session) bool {
 	if sess.IsHiddenChild() || sess.IsCreation() {
 		return false
 	}
-	if sess.PinnedAt != nil {
-		return false
+	if agentproto.InUserList(&sess) {
+		return false // the user made it a chat of theirs
 	}
 	if sess.HasActiveWork() || sess.AwaitingInput {
 		return false
@@ -462,7 +462,7 @@ func (s *Service) canAutoSettleScheduledSession(sessionID string, cutoffMs int64
 	if !isAutoSettleScheduledCandidate(sess) {
 		return false
 	}
-	if s.hasActiveOrStartingTurn(sessionID) {
+	if s.hasActiveOrStartingTurn(sessionID) || sess.Lineage.Kind == agentproto.LineageKindFlowNode && !s.runIsOver(sess.Schedulers.Flow) {
 		return false
 	}
 	return max(sess.UpdatedAt, sess.CreatedAt) <= cutoffMs

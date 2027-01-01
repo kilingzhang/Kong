@@ -21,7 +21,8 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 		barShownH = max(1, fc.barHeight*fc.composerMorph)
 		barOpacity = max(float32(0), min(float32(1), (fc.composerMorph-0.35)/0.65))
 	}
-	barRow := ui.Row(c.Key("composer-bar-" + blk.ID)).FillWidth().Height(barShownH).Shrink(0).Gap(6).
+	gap := a.composerRowGap(c)
+	barRow := ui.Row(c.Key("composer-bar-" + blk.ID)).FillWidth().Height(barShownH).Shrink(0).Gap(gap).
 		AlignItems(ui.Center).MinWidth(0).Clip()
 	if barOpacity < 0.999 {
 		barRow.Opacity(barOpacity)
@@ -36,16 +37,32 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			return
 		}
 
+		showExpandToggle := !fc.isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() &&
+			(pv.CompFocus.ComposerExpanded || fc.chatMenu(a) == nil) && // the menu has its room
+			(pv.CompFocus.ComposerExpanded || strings.Count(pv.Draft, "\n") >= 2 || utf8.RuneCountInString(pv.Draft) >= 72)
+		// On a computer the button records a file to attach.
+		showVoice := a.composerRecords() && (!fc.hive.on || !a.Host.IsDesktopPlatform())
+		icons := 2
+		if fc.hive.on {
+			icons = 0
+		}
+		for _, more := range []bool{showExpandToggle, showVoice, fc.vpFlags.shortKB} {
+			if more {
+				icons++
+			}
+		}
+		fc.row = a.fitComposerRow(c, fc, barRow, gap, icons)
+		roomy := a.composerRoomy(c)
+
 		if fc.hive.on {
 			a.renderComposerHiveNoFiles(c, fc)
 		} else {
 			a.renderComposerTouchPlusButton(c, fc, fc.iconTarget)
-			a.renderComposerAttachButton(c, fc, fc.iconTarget)
+			if !fc.row.attachAway {
+				a.renderComposerAttachButton(c, fc, fc.iconTarget)
+			}
 		}
 
-		showExpandToggle := !fc.isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() &&
-			(pv.CompFocus.ComposerExpanded || fc.chatMenu(a) == nil) && // the menu has its room
-			(pv.CompFocus.ComposerExpanded || strings.Count(pv.Draft, "\n") >= 2 || utf8.RuneCountInString(pv.Draft) >= 72)
 		if showExpandToggle {
 			expLabel := tx.AgentComposerExpandInput()
 			if pv.CompFocus.ComposerExpanded {
@@ -86,8 +103,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			})
 		}
 
-		// On a computer the button records a file to attach.
-		if a.composerRecords() && (!fc.hive.on || !a.Host.IsDesktopPlatform()) {
+		if showVoice && !fc.row.voiceAway {
 			voiceLbl := tx.AgentVoiceRecord()
 			if !a.Host.IsDesktopPlatform() {
 				voiceLbl = a.Host.Voice().MobileVoiceLabel(tx)
@@ -115,7 +131,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			})
 		}
 
-		if a.Host.IsDesktopPlatform() {
+		if roomy {
 			a.renderComposerHiveToggle(c, fc)
 			a.renderComposerFlowToggle(c, fc)
 		}
@@ -123,9 +139,9 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			a.Host.HiveStart().RenderHiveWays(c, fc.hiveBox())
 		}
 
-		ui.Box(c).Grow(1).MinWidth(4)
+		ui.Box(c).Grow(1).MinWidth(0)
 
-		if !a.Host.IsDesktopPlatform() {
+		if !roomy && !fc.row.startersAway {
 			// A phone has no room for the buttons a hive does not use, so what
 			// is on the left moves. Here the toggle stays under the finger.
 			// A Workflow that is on has the room of the hive's button, or its
@@ -193,6 +209,7 @@ func (a *Controller) renderComposerInputRow(
 		if r := pv.TriggerUI.PendingTextReplace; r != nil && r.HasPre && pv.Draft == r.PostText {
 			pv.Draft = r.PreText
 		}
+		var field ui.Element
 		inSlot := ui.Row(c.Key("composer-in-slot-" + blk.ID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Clip()
 		if a.Host.UseTouchUI(c) {
 			inSlot.OnClick(func() {
@@ -224,7 +241,7 @@ func (a *Controller) renderComposerInputRow(
 				fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, fc.Sv, fc.Running || fc.takesOver() || fc.answers(), fc.isDraft)
 			}
 			if !voiceLocked {
-				autoSpaceComposerMarkerInput(in, pv)
+				pv.Format.typing.Space(in, &pv.Draft)
 			}
 			if !voiceLocked && (in.Focused() || pv.TriggerUI.ComposerSelTracked) {
 				anchor, caret := in.TextAnchorCaret()
@@ -280,6 +297,9 @@ func (a *Controller) renderComposerInputRow(
 				a.renderAgentComposerSkillPreview(c, in, inSlot, agentComposerSkillPreviewArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: fc.Proj, HasProj: fc.HasProj, popupOpen: popupOpen, local: fc.local})
 			}
 
+			field = in
+			a.formatComposer(c, fc, inSlot, in, chips, tokenChips)
+
 			in.OnTextKey(func(k ui.TextKey) bool {
 				if len(chips) > 0 && handleComposerCitationKey(k, citationDraft, chips) {
 					return true
@@ -287,12 +307,17 @@ func (a *Controller) renderComposerInputRow(
 				if len(tokenChips) > 0 && a.handleComposerTokenChipKey(k, tokenChipDraft, tokenChips, tokenChipArgs) {
 					return true
 				}
+				if !voiceLocked && pv.Format.ink.Key(k) {
+					return true
+				}
 				if a.handleComposerTextKey(c, fc, k, popupOpen, trig, trigItems) {
 					return true
 				}
-				return a.handleComposerMarkdownNewline(k, fc)
+				// Return sends on a keyboard, and breaks the line on a phone.
+				return k.Key == ui.KeyEnter && (k.Mods == ui.Shift || k.Mods == 0 && fc.vpFlags.touchTargets) && kit.ContinueList(k)
 			})
 		})
+		pv.Format.ink.Layer(c, field)
 
 		if pill {
 			a.renderComposerPillAction(c, fc, popupOpen)
@@ -337,13 +362,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 	touchTargets := kit.UsesTouchControls(c)
 	shortKB := a.Host.Viewport().DockedComposer && a.Host.Viewport().IsShort() && a.Host.Viewport().KeyboardOpen
 	compactKB := a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact() && a.Host.Viewport().KeyboardOpen
-	barHeight := kit.WorkspaceControlSize(c, 30)
-	iconTarget := kit.WorkspaceControlSize(c, 28)
-	if shortKB {
-		barHeight, iconTarget = 32, 34
-	} else if compactKB {
-		barHeight, iconTarget = 40, 40
-	}
+	barHeight, iconTarget := composerButtonSizes(c, shortKB, compactKB)
 	if !pv.CompFocus.ComposerFocused && strings.TrimSpace(pv.Draft) == "" {
 		pv.CompFocus.ComposerExpanded = false
 	}

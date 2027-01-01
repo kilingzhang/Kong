@@ -25,7 +25,7 @@ func TestAHiveRowEndsLikeAnyChatRow(t *testing.T) {
 	}
 	home := sentSession("sess-hive", "proj-site", "Ledger CLI", "")
 	member := func(sess agentproto.Session) agentproto.Session {
-		sess.Lineage.Kind = agentproto.LineageKindRoomMember
+		sess.Lineage.Kind, sess.Lineage.SpawnedBySessionID = agentproto.LineageKindRoomMember, "sess-hive"
 		return sess
 	}
 	index := func(rev uint64, sessions ...agentproto.Session) {

@@ -196,7 +196,7 @@ func (ctl *Controller) RenderChip(c *ui.Context, a ChatArgs) {
 		kit.TaskIcon.DrawView(c, 12, tone, sfsymbols.Medium, true).Shrink(0)
 		d.line(c, label, kit.FontLabel, kit.WeightMedium, tone).FontFeatures("tnum").Shrink(1).MinWidth(0)
 		if loose {
-			ui.Box(c.Key("loose")).Size(5, 5).Radius(2.5).Shrink(0).Background(d.p.Warning)
+			kit.RenderStatusDot(c.Key("loose"), 6, d.p.Warning)
 		}
 		if has && others > 0 && (a.W <= 0 || a.W >= chipMore) {
 			ui.Box(c.Key("more")).Height(15).MinWidth(15).Padding(0, 5).Radius(7.5).Center().Shrink(0).Background(d.p.Text.Alpha(.08)).Children(func() {

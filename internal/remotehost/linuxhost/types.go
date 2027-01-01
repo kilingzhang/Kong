@@ -123,6 +123,12 @@ type PrivacyState struct {
 type SecurityState struct {
 	ScreenLocked bool
 	SecureInput  bool
+	// PasswordFor is the program that takes a password typed now, by its path.
+	// It is empty when none does, or when that is not known.
+	PasswordFor string
+	// PasswordOpen is true while the program that took a password last still
+	// shows a window. It lets go of the keyboard while it checks one.
+	PasswordOpen bool
 }
 
 type ClipboardSnapshot struct {

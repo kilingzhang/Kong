@@ -43,7 +43,13 @@ final class RemoteSurface: NativeView, Surface {
         localIME: false,
         showCursorOverlay: false,
         cursorScale: 1.0,
-        miniMonitor: false
+        miniMonitor: false,
+        lookMode: false,
+        coveredBottom: 0,
+        keysHeight: 0,
+        typingKnown: false,
+        typingX: 0,
+        typingY: 0
     )
     private var surfaceVisible = false
     private var lastOccluded = false
@@ -221,6 +227,11 @@ final class RemoteSurface: NativeView, Surface {
         viewport.setViewport(zoom: newZoom, panX: panX, panY: panY, viewSize: bounds.size, remoteSize: remoteSize, screenScale: backingScale)
         layoutDisplay()
         reportViewportIfChanged(force: false)
+    }
+
+    /// Two pictures of one computer are for an upright phone.
+    func lookAt(x: Double, y: Double, zoom: Double) {
+        _ = (x, y, zoom)
     }
 
     func setKeyboardVisible(_ visible: Bool) {
@@ -1497,9 +1508,10 @@ extension RemoteSurface {
               let jsonStr = String(data: data, encoding: .utf8) else {
             return false
         }
+        let place = normalizedPoint(for: convert(sender.draggingLocation, from: nil), clamped: true)
         emit(InputAction.remoteEvent(
             kind: "drop_files",
-            point: lastPointer,
+            point: place ?? lastPointer,
             text: jsonStr,
             viewport: viewport,
             viewSize: bounds.size,

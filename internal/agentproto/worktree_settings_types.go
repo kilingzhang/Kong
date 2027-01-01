@@ -10,6 +10,9 @@ const (
 	WorktreeOriginRoom = "room"
 	// WorktreeOriginFlow is the folder of a Workflow run (docs/specs/workflows.md 5).
 	WorktreeOriginFlow = "flow"
+	// WorktreeOriginOwnWork is the copy a Bot changes code in of its own accord
+	// (docs/specs/bot-initiative.md 5).
+	WorktreeOriginOwnWork = "own_work"
 
 	BranchNamingSemantic = "semantic"
 	BranchNamingStatic   = "static"

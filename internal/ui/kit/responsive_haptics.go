@@ -147,9 +147,27 @@ func IsPhoneWorkspace(c *ui.Context) bool {
 
 func WorkspaceControlSize(c *ui.Context, standard float32) float32 {
 	if UsesTouchControls(c) {
-		return max(standard, MinTouchTarget)
+		return TouchTarget(c, standard)
 	}
 	return standard
+}
+
+// TouchTarget is the size of a button for fingers that a pointer needs standard
+// for. On a ScaledUpPhone the scale makes it as large under the finger as
+// MinTouchTarget is elsewhere.
+func TouchTarget(c *ui.Context, standard float32) float32 {
+	const scaledUp = 34
+	if c != nil && ScaledUpPhone(c) {
+		return max(standard, scaledUp)
+	}
+	return max(standard, MinTouchTarget)
+}
+
+// ScaledUpPhone reports a phone whose interface is scaled up so far that little
+// fits side by side. Every phone is wider than this without a scale.
+func ScaledUpPhone(c *ui.Context) bool {
+	w, _ := c.Size()
+	return w < 300 && IsPhoneWorkspace(c)
 }
 
 // TraceRowTouchHeight is the minimum height of a row in the work timeline

@@ -237,7 +237,7 @@ func (s *Server) runProjectHook(ctx context.Context, caller remoteExecCaller, ru
 		Stdin:          run.input,
 		Timeout:        time.Duration(run.hook.Seconds(hookSeconds) * float64(time.Second)),
 		MaxOutputBytes: hookMaxBytes,
-	})
+	}, nil)
 	if apiErr != nil {
 		// The agent gets it as from a hook that did not start.
 		if ctx.Err() != nil {

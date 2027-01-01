@@ -267,6 +267,16 @@ func (r *Controller) remoteDesktopStepFocusMinWidth(
 	return finalW, placement, true
 }
 
+// appDidNotOpen ends the wait for an app. A phone that has no other app to show
+// goes back to the whole computer, where the app was asked for.
+func (r *Controller) appDidNotOpen(st *remoteDesktopState) {
+	remoteDesktopClearAppBusy(st)
+	if r.isActiveSession(st) && !r.host.IsDesktopPlatform() && r.remoteDesktopIsAppMode(st) &&
+		!st.appLib.appModeHome && st.appLib.activeAppWindow == nil {
+		r.remoteDesktopSetViewMode(rdViewModeDesktop)
+	}
+}
+
 func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow) {
 	st := r.remoteDesktopState()
 	st.appLib.appConfirmKind = ""
@@ -276,6 +286,7 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 	st.appStage.appReplaceKnown = nil
 	st.appStage.appReplaceUntil = time.Time{}
 	remoteDesktopClearAppNotice(st)
+	st.phone.useDockApp(rdAppKey(win.BundleID, win.PID), win.AppName, win.ID, time.Now())
 	if st.client == nil || win.PID <= 0 {
 		winCopy := win
 		st.appLib.activeAppWindow = &winCopy
@@ -321,7 +332,7 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 			}
 			r.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
 				if cur.appStage.appOpGen == plan.opGen {
-					remoteDesktopClearAppBusy(cur)
+					r.appDidNotOpen(cur)
 				}
 			})
 		}()
@@ -335,7 +346,7 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 				if cur.appStage.appOpGen != plan.opGen {
 					return
 				}
-				remoteDesktopClearAppBusy(cur)
+				r.appDidNotOpen(cur)
 				remoteDesktopSetAppNotice(cur, "error", tx.RemoteDesktopAppNoticeVirtualDisplayFailed(), tx.RemoteDesktopAppNoticeAccessibility(), 0, "")
 			})
 			completed = true
@@ -358,7 +369,7 @@ func (r *Controller) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow)
 				if cur.appStage.appOpGen != plan.opGen {
 					return
 				}
-				remoteDesktopClearAppBusy(cur)
+				r.appDidNotOpen(cur)
 				head, det := rdFormatAppErrorNotice(tx, win.AppName, err)
 				remoteDesktopSetAppNotice(cur, "error", head, det, 0, "")
 			})

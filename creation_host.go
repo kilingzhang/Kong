@@ -21,7 +21,6 @@ import (
 	companionui "kong/internal/ui/chat/companion"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
-	orchestratorui "kong/internal/ui/orchestrator"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	"kong/internal/workshopslot"
@@ -279,13 +278,14 @@ func (h *creationHost) RenderPopoverActionButton(c *ui.Context, o creationui.Pop
 }
 
 type uiContinuityPaneDraft struct {
-	SessionID       string `json:"session_id,omitempty"`
-	Draft           string `json:"draft,omitempty"`
-	EngineOverride  string `json:"engine_override,omitempty"`
-	ModelOverride   string `json:"model_override,omitempty"`
-	EffortOverride  string `json:"effort_override,omitempty"`
-	SandboxOverride string `json:"sandbox_override,omitempty"`
-	TargetProjectID string `json:"target_project_id,omitempty"`
+	SessionID           string `json:"session_id,omitempty"`
+	Draft               string `json:"draft,omitempty"`
+	EngineOverride      string `json:"engine_override,omitempty"`
+	ModelOverride       string `json:"model_override,omitempty"`
+	EffortOverride      string `json:"effort_override,omitempty"`
+	ServiceTierOverride string `json:"service_tier_override,omitempty"`
+	SandboxOverride     string `json:"sandbox_override,omitempty"`
+	TargetProjectID     string `json:"target_project_id,omitempty"`
 	// DeviceID is the computer picked to run the agent, which the overrides
 	// were chosen for.
 	DeviceID string `json:"device_id,omitempty"`
@@ -318,7 +318,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		if pv == nil {
 			continue
 		}
-		if pv.Draft == "" && pv.PickerUI.EngineOverride == "" && pv.PickerUI.ModelOverride == "" && pv.PickerUI.EffortOverride == "" && pv.PickerUI.SandboxOverride == "" && pv.TargetProjectID == "" && pv.DevicePlacement.Target() == "" {
+		if pv.Draft == "" && pv.PickerUI.EngineOverride == "" && pv.PickerUI.ModelOverride == "" && pv.PickerUI.EffortOverride == "" && pv.PickerUI.ServiceTierOverride == "" && pv.PickerUI.SandboxOverride == "" && pv.TargetProjectID == "" && pv.DevicePlacement.Target() == "" {
 			continue
 		}
 		var sessID string
@@ -326,14 +326,15 @@ func (a *app) saveCreationUISnapshot(path string) error {
 			sessID = blk.SessionID
 		}
 		drafts[blockID] = uiContinuityPaneDraft{
-			SessionID:       sessID,
-			Draft:           pv.Draft,
-			EngineOverride:  pv.PickerUI.EngineOverride,
-			ModelOverride:   pv.PickerUI.ModelOverride,
-			EffortOverride:  pv.PickerUI.EffortOverride,
-			SandboxOverride: pv.PickerUI.SandboxOverride,
-			TargetProjectID: pv.TargetProjectID,
-			DeviceID:        pv.DevicePlacement.Target(),
+			SessionID:           sessID,
+			Draft:               pv.Draft,
+			EngineOverride:      pv.PickerUI.EngineOverride,
+			ModelOverride:       pv.PickerUI.ModelOverride,
+			EffortOverride:      pv.PickerUI.EffortOverride,
+			ServiceTierOverride: pv.PickerUI.ServiceTierOverride,
+			SandboxOverride:     pv.PickerUI.SandboxOverride,
+			TargetProjectID:     pv.TargetProjectID,
+			DeviceID:            pv.DevicePlacement.Target(),
 		}
 	}
 	snap := uiContinuitySnapshot{
@@ -420,6 +421,7 @@ func (a *app) restoreCreationUISnapshot(path string) {
 		pv.PickerUI.EngineOverride = d.EngineOverride
 		pv.PickerUI.ModelOverride = d.ModelOverride
 		pv.PickerUI.EffortOverride = d.EffortOverride
+		pv.PickerUI.ServiceTierOverride = d.ServiceTierOverride
 		pv.PickerUI.SandboxOverride = d.SandboxOverride
 		pv.TargetProjectID = d.TargetProjectID
 		if d.SessionID == "" {
@@ -581,189 +583,6 @@ func (a *app) scheduledTasks() *agentchat.ScheduledTasksController {
 		a.chatCtrl().State.ScheduledTasks = agentchat.NewScheduledTasksController(&scheduledTasksHost{a: a})
 	}
 	return a.chatCtrl().State.ScheduledTasks
-}
-
-func (a *app) orchestratorPaneArgs(c *ui.Context, t *ui.Theme, p kit.Palette, blk *UIBlock) orchestratorui.PaneBlockArgs {
-	tx := a.msg()
-	sessID := blk.OwnerSessionID
-	if sessID == "" {
-		sessID = blk.SessionID
-	}
-	var sv *chat.SessionView
-	var sess agentproto.Session
-	var orc *agentproto.OrchestratorState
-	var st *orchestratorui.PaneUIState
-	var hasItems bool
-	var softGate string
-	var events []agentproto.SchedulerEventMeta
-	var renderPlan func()
-	if sessID != "" {
-		sv = a.chatCtrl().State.EnsureSessionView(sessID)
-		sess, _ = a.chatCtrl().AgentFindSession(sessID)
-		orc = a.chatCtrl().EffectiveSessionOrchestrator(sv, sess)
-		st = a.ensureOrchestratorPaneUIState(sessID)
-		hasItems = len(sv.Items) > 0 || len(sv.Sched.SchedulerEvents) > 0
-		softGate = sv.Sched.OrchestratorSoftGateNotice
-		events = sv.Sched.SchedulerEvents
-		if orc != nil && orc.Enabled && strings.TrimSpace(orc.ActivePlan) != "" {
-			pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-			projectRoot := ""
-			if proj, ok := a.chatCtrl().AgentFindProject(sess.ProjectID); ok {
-				projectRoot = proj.RootPath
-			}
-			planText := strings.TrimSpace(orc.ActivePlan)
-			renderPlan = func() {
-				a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
-					T: t, Pv: pv, BlockID: blk.ID, ProjectRoot: projectRoot, Tx: tx,
-					Source: planText, Style: chat.AgentMarkdownChatStyle,
-				})
-			}
-		}
-	}
-	viewStatus := ""
-	if sv != nil {
-		viewStatus = sv.Status
-	}
-	return orchestratorui.PaneBlockArgs{
-		Palette: p, BlockID: blk.ID, OwnerSessionID: blk.OwnerSessionID, SessionID: blk.SessionID,
-		ViewStatus: viewStatus, SessStatus: sess.Status, HasItemsOrEvents: hasItems, MessageCount: sess.MessageCount,
-		SoftGateNotice: softGate, SchedulerEvents: events, Orc: orc, State: st, RenderPlan: renderPlan,
-	}
-}
-
-func (a *app) findOrchestratorBlockInWindow(win *WorkspaceWindow, sessionID string) *UIBlock {
-	return a.findCompanionBlockByKind(win, blockKindOrchestrator, sessionID)
-}
-
-func (a *app) findCompanionBlockByKind(win *WorkspaceWindow, kind, sessionID string) *UIBlock {
-	if win == nil || sessionID == "" {
-		return nil
-	}
-	wl := a.wsCtrl().EnsureLayout()
-	var ids []string
-	for _, layer := range win.Layers {
-		kit.CollectLeafBlockIDs(layer.Layout, &ids)
-	}
-	for _, id := range ids {
-		if blk := wl.Blocks[id]; blk != nil && blk.Kind == kind && (blk.OwnerSessionID == sessionID || blk.SessionID == sessionID) {
-			return blk
-		}
-	}
-	return nil
-}
-
-func (a *app) ensureCompanionSplitOpen(
-	chatBlockID, sessionID, kind string, splitPct float32,
-	findExisting func(*WorkspaceWindow, string) *UIBlock, focusExisting bool, onOpened func(),
-) string {
-	if strings.TrimSpace(sessionID) == "" {
-		return ""
-	}
-	wl := a.wsCtrl().EnsureLayout()
-	win := wl.ActiveWindow()
-	if chatBlockID != "" {
-		for _, w := range wl.Windows {
-			var wIDs []string
-			for _, l := range w.Layers {
-				kit.CollectLeafBlockIDs(l.Layout, &wIDs)
-			}
-			for _, id := range wIDs {
-				if id == chatBlockID {
-					win = w
-					break
-				}
-			}
-		}
-	}
-	if win == nil {
-		return ""
-	}
-	if existing := findExisting(win, sessionID); existing != nil {
-		if onOpened != nil {
-			onOpened()
-		}
-		if focusExisting {
-			win.FocusedBlockID = existing.ID
-		}
-		a.invalidateAllWindows()
-		return existing.ID
-	}
-	targetChatID := chatBlockID
-	if targetChatID == "" {
-		var ids []string
-		for _, layer := range win.Layers {
-			kit.CollectLeafBlockIDs(layer.Layout, &ids)
-		}
-		for _, id := range ids {
-			if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
-				targetChatID = blk.ID
-				break
-			}
-		}
-	}
-	if targetChatID == "" {
-		return ""
-	}
-	newID := wl.SplitBlockSideWithPercent(targetChatID, "right", kind, splitPct)
-	if newID == "" {
-		return ""
-	}
-	if newBlk := wl.Blocks[newID]; newBlk != nil {
-		newBlk.Companion = true
-		newBlk.SessionID = sessionID
-		newBlk.OwnerSessionID = sessionID
-		newBlk.OwnerChatBlockID = targetChatID
-		if chatBlk := wl.Blocks[targetChatID]; chatBlk != nil {
-			newBlk.ServerID = chatBlk.ServerID
-			newBlk.ProjectID = chatBlk.ProjectID
-		}
-	}
-	if onOpened != nil {
-		onOpened()
-	}
-	a.invalidateAllWindows()
-	return newID
-}
-
-func (a *app) ensureOrchestratorSplitOpen(chatBlockID, sessionID string) string {
-	return a.ensureCompanionSplitOpen(chatBlockID, sessionID, blockKindOrchestrator, orchestratorui.OrchestratorSplitPct, a.findOrchestratorBlockInWindow, true, func() {
-		a.ensureOrchestratorPaneUIState(sessionID).Dismissed = false
-	})
-}
-
-func (a *app) maybeAutoOpenOrchestratorSplit(sessionID string) {
-	if strings.TrimSpace(sessionID) == "" || a.ensureOrchestratorPaneUIState(sessionID).Dismissed {
-		return
-	}
-	a.autoOpenCompanionSplit(sessionID, blockKindOrchestrator, a.findOrchestratorBlockInWindow, a.ensureOrchestratorSplitOpen)
-}
-
-func (a *app) closeOrchestratorPaneBlock(blk *UIBlock) {
-	if blk == nil || blk.Kind != blockKindOrchestrator {
-		return
-	}
-	if sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID); sessID != "" {
-		a.ensureOrchestratorPaneUIState(sessID).Dismissed = true
-	}
-}
-
-func (a *app) autoOpenCompanionSplit(sessionID, _ string, find func(*WorkspaceWindow, string) *UIBlock, open func(string, string) string) {
-	wl := a.wsCtrl().EnsureLayout()
-	for _, win := range wl.Windows {
-		if find(win, sessionID) != nil {
-			return
-		}
-		var ids []string
-		for _, layer := range win.Layers {
-			kit.CollectLeafBlockIDs(layer.Layout, &ids)
-		}
-		for _, id := range ids {
-			if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && !blk.Companion && blk.SessionID == sessionID {
-				open(blk.ID, sessionID)
-				return
-			}
-		}
-	}
 }
 
 func toCompanionBlockRef(blk *UIBlock) companionui.BlockRef {

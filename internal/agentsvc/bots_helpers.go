@@ -68,8 +68,9 @@ type botWaitingHelper struct {
 
 const (
 	// helperStartRetryFor is how long Kong keeps trying to start the work of a
-	// routine while the agent does not start, and helperStartRetryEvery how
-	// often. Work the user asked for fails at once, so they hear of it.
+	// routine, or a step of the bot's own work, while the agent does not start,
+	// and helperStartRetryEvery how often. Work the user asked for fails at
+	// once, so they hear of it.
 	helperStartRetryFor   = 10 * time.Minute
 	helperStartRetryEvery = time.Minute
 )
@@ -105,6 +106,9 @@ func (s *Service) HandleBotWork(ctx context.Context, sessionID string, args json
 	switch in.Action {
 	case "list":
 		out := map[string]any{"helpers": s.BotHelpers(b.ID)}
+		if own := s.ownWorkLines(b, s.botNow()); len(own) > 0 {
+			out["own_work"] = own
+		}
 		if runs, workflows := s.botFlowList(ctx, b.ID); len(workflows) > 0 {
 			out["runs"], out["workflows"] = runs, workflows
 		}
@@ -345,8 +349,8 @@ func (s *Service) setOwnEffort(ctx context.Context, b agentproto.Bot, chat agent
 }
 
 // helperFirstMessage is what a helper begins with: its task, the message of
-// the user it came from, where the user is, and the answers of the helpers it
-// came after. Everything else it finds with its tools.
+// the user it came from, the answers of the helpers it came after, what the
+// user cares about, and where they are. Everything else it finds with its tools.
 func (s *Service) helperFirstMessage(b agentproto.Bot, w *botWaitingHelper) string {
 	var sb strings.Builder
 	sb.WriteString(strings.TrimSpace(w.In.Prompt))
@@ -360,6 +364,9 @@ func (s *Service) helperFirstMessage(b agentproto.Bot, w *botWaitingHelper) stri
 				sb.WriteString("\n\nThe answer of the helper before you (" + id + "):\n" + answers[i])
 			}
 		}
+	}
+	if part := s.interestsPart(b.ID, botHelperInterestsPart).Text(); part != "" {
+		sb.WriteString("\n\n" + part)
 	}
 	sb.WriteString("\n\n" + s.userSituationText(s.botNow()))
 	sb.WriteString("\n" + botNowLine(s.botNow()))
@@ -461,8 +468,8 @@ func (s *Service) startWaitingHelpers() {
 		if _, err := s.launchHelper(s.bots.ctx, b, chat, next); err != nil {
 			s.diagEvent("agent", "bots.helper_start_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
 			h := next.In.Helper
-			if h != nil && h.RunID != "" && nowMs-next.AtMs < helperStartRetryFor.Milliseconds() {
-				// The agent may be back in a moment: the run waits for it.
+			if h != nil && (h.RunID != "" || h.WorkID != "") && nowMs-next.AtMs < helperStartRetryFor.Milliseconds() {
+				// The agent may be back in a moment: the work waits for it.
 				next.TryAtMs = nowMs + helperStartRetryEvery.Milliseconds()
 				m.mu.Lock()
 				m.meta.Waiting = append(m.meta.Waiting, next)
@@ -475,22 +482,29 @@ func (s *Service) startWaitingHelpers() {
 			if h != nil && h.RunID != "" {
 				s.finishBotRuns([]string{h.RunID}, agentproto.BotRunFailed, firstLine(err.Error()), "")
 			}
+			if h != nil && h.WorkID != "" { // nobody waits for it, and it is tried again
+				s.ownStepEnded(b, agentproto.WorkEnded{Status: "failed", Summary: err.Error()}, botJob{WorkID: h.WorkID}, false)
+				continue
+			}
 			s.queueBotPost(b, botPost{BotID: b.ID, Title: next.In.Title, Status: "failed", Text: locFailedHelper(b, next.In.Title, err), Quote: next.Quote})
 		}
 	}
 }
 
 // helperStartsAgain reports whether a helper that just failed is tried again
-// later instead: one that works for a routine and whose first message never
-// reached its agent. The agent may be back in a moment, and nobody sits
+// later instead: one that works for a routine, or takes a step of the bot's own
+// work, and whose first message never reached its agent. The agent may be back in a moment, and nobody sits
 // there to press Retry. After helperStartRetryFor the failure counts.
 func (s *Service) helperStartsAgain(ended agentproto.WorkEnded) bool {
 	sess, _, here := s.store.FindSessionAny(ended.SessionID)
-	if !here || sess.Helper == nil || sess.Helper.RunID == "" || ended.Status != "failed" || !s.hasQueuedTurns(sess.ID) {
+	if !here || sess.Helper == nil || sess.Helper.RunID == "" && sess.Helper.WorkID == "" || ended.Status != "failed" || !s.hasQueuedTurns(sess.ID) {
 		return false
 	}
 	nowMs := s.currentTime().UnixMilli()
 	began := s.botRunStartedMs(sess.Helper.RunID)
+	if own, ok := s.ownPiece(sess.Helper.WorkID); ok {
+		began = own.StepMs
+	}
 	if began == 0 || nowMs-began >= helperStartRetryFor.Milliseconds() {
 		return false
 	}
@@ -547,6 +561,9 @@ func (s *Service) tellHelperFromBot(ctx context.Context, b agentproto.Bot, chat 
 	if id == "" || text == "" {
 		return nil, &agentproto.BotInvalidError{Field: "id", Reason: "give the helper's id, and in task what to tell it"}
 	}
+	if s.isOwnWork(b.ID, id) {
+		return s.tellOwnWork(ctx, b, chat, id, text)
+	}
 	m := s.bots
 	m.mu.Lock()
 	for _, w := range m.meta.Waiting {
@@ -586,7 +603,7 @@ func (s *Service) markHelperJob(sessionID, botID, quote string) {
 		job.Quote = quote
 	}
 	if sess, _, ok := s.store.FindSessionAny(sessionID); ok && sess.Helper != nil {
-		job.Answer, job.About, job.RoutineID, job.RunID = sess.Helper.Answer, sess.Helper.About, sess.Helper.RoutineID, ""
+		job.Answer, job.About, job.RoutineID, job.RunID, job.WorkID = sess.Helper.Answer, sess.Helper.About, sess.Helper.RoutineID, "", sess.Helper.WorkID
 	}
 	s.saveBotsNoteLocked("helper")
 }
@@ -629,11 +646,17 @@ func (s *Service) tellBotHelper(sessionID, text string) error {
 
 // stopBotHelper ends a helper, or takes one out of the line.
 func (s *Service) stopBotHelper(ctx context.Context, b agentproto.Bot, chat agentproto.Session, id string) (json.RawMessage, error) {
+	if s.isOwnWork(b.ID, id) {
+		return s.stopOwnWork(chat, id)
+	}
 	// A helper that is being started right now is stopped once it stands:
 	// otherwise its start would write its job down again after the stop.
 	s.bots.helpers.settle()
-	if s.dropWaitingHelper(id) {
+	if own := s.waitingStepOf(id); s.dropWaitingHelper(id) {
 		s.keepHelperAnswer([]string{id}, "It was stopped before it started.")
+		if own != "" {
+			s.ownStepEnded(b, agentproto.WorkEnded{Status: "interrupted"}, botJob{WorkID: own}, false)
+		}
 		s.notifyBotsChanged()
 		return json.RawMessage(`{"ok":true}`), nil
 	}
@@ -874,8 +897,8 @@ func locFailedHelper(b agentproto.Bot, title string, err error) string {
 }
 
 // helperEnded runs what follows from the end of a helper besides its answer:
-// what it read counts as read when it ended well, and the run of a routine
-// it worked for ends.
+// what it read counts as read when it ended well, the run of a routine it
+// worked for ends, and the bot's own work it took a step of goes on.
 func (s *Service) helperEnded(b agentproto.Bot, ended agentproto.WorkEnded, job botJob, well bool) {
 	s.settleHelperPlaces(b, ended.SessionID, job, well)
 	if job.RunID != "" {
@@ -888,5 +911,8 @@ func (s *Service) helperEnded(b agentproto.Bot, ended agentproto.WorkEnded, job 
 			status, errText = agentproto.BotRunFailed, firstNonEmptyString(firstLine(ended.Summary), agentproto.BotRunErrStopped)
 		}
 		s.finishBotRuns([]string{job.RunID}, status, errText, ended.SessionID)
+	}
+	if job.WorkID != "" {
+		s.ownStepEnded(b, ended, job, well)
 	}
 }

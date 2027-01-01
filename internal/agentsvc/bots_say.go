@@ -47,7 +47,9 @@ type botSaying struct {
 	// Helper names the helper's work, for the user.
 	Helper    string `json:"helper,omitempty"`
 	RoutineID string `json:"routine_id,omitempty"`
-	SaidMs    int64  `json:"said_ms,omitempty"`
+	// For is what the user cares about that the bot's own work was for.
+	For    string `json:"for,omitempty"`
+	SaidMs int64  `json:"said_ms,omitempty"`
 	// Taken is how the user took it, one of the BotTaken values.
 	Taken   string `json:"taken,omitempty"`
 	TakenMs int64  `json:"taken_ms,omitempty"`
@@ -87,13 +89,22 @@ func (s *Service) HandleBotSay(ctx context.Context, sessionID string, args json.
 	if err != nil {
 		return nil, &agentproto.BotInvalidError{Field: "say", Reason: err.Error()}
 	}
+	var own agentproto.OwnWork
+	if sess.Helper != nil && sess.Helper.WorkID != "" {
+		if own, err = s.mayTellOwnWork(sess.Helper.WorkID, say.Decision); err != nil {
+			return nil, err
+		}
+	}
 	now := s.currentTime().UnixMilli()
 	row := kongdb.BotSayingRow{ID: newID(sayingID), BotID: b.ID, AtMs: now, Subject: say.Subject}
-	data := botSaying{Decision: say.Decision, Text: say.Text, Reason: say.Reason, Moment: say.Moment, DueMs: dueMs, NeedsYou: say.NeedsYou, SessionID: sess.ID}
+	data := botSaying{Decision: say.Decision, Text: say.Text, Reason: say.Reason, Moment: say.Moment, DueMs: dueMs, NeedsYou: say.NeedsYou, SessionID: sess.ID, For: own.For}
 	if sess.Helper != nil {
 		data.Helper, data.RoutineID = firstNonEmptyString(sess.Helper.About, sess.Title), sess.Helper.RoutineID
 	}
 	s.noteSaid(sess, args, say.Decision)
+	if own.ID != "" && say.Decision != agentproto.BotSayNothing {
+		defer s.changeOwnWork(own.ID, func(w *agentproto.OwnWork) bool { w.Saying, w.How = row.ID, ""; return true })
+	}
 	out := map[string]any{"ok": true, "id": row.ID}
 	switch say.Decision {
 	case agentproto.BotSayNothing:
@@ -145,7 +156,7 @@ func (s *Service) countHeldSayings(botID string) int {
 func (s *Service) speakSaying(b agentproto.Bot, row kongdb.BotSayingRow, data botSaying) {
 	row.State, data.SaidMs = agentproto.BotSayingSaid, s.currentTime().UnixMilli()
 	s.putBotSaying(row, data)
-	s.queueBotPost(b, botPost{BotID: b.ID, SessionID: data.SessionID, Title: data.Helper, Status: botPostSaid, Text: data.Text, NeedsYou: data.NeedsYou, Saying: row.ID, Why: shownReason(b, data.Reason), RoutineID: data.RoutineID})
+	s.queueBotPost(b, botPost{BotID: b.ID, SessionID: data.SessionID, Title: data.Helper, Status: botPostSaid, Text: data.Text, NeedsYou: data.NeedsYou, Saying: row.ID, Why: shownReason(b, data.Reason), For: data.For, RoutineID: data.RoutineID})
 }
 
 // reasonEndedWith is the reason Kong records when work a bot began itself
@@ -302,6 +313,32 @@ func (s *Service) heldForCheckIn(b agentproto.Bot) []string {
 		lines = append(lines, "- "+strings.ReplaceAll(data.Text, "\n", " "))
 	}
 	return lines
+}
+
+// goesAfterAnswer reports whether a held message goes out right after the
+// bot's next answer to the user. Whoever writes to a bot has the break it waits
+// for. What the bot put off since they wrote waits for the next one: it had
+// the choice to say it in that answer.
+func (s *Service) goesAfterAnswer(b agentproto.Bot, row kongdb.BotSayingRow, data botSaying) bool {
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.meta.Activity[b.ID]
+	return data.DueMs == 0 && data.Moment == agentproto.BotMomentBreak && a != nil && row.AtMs < a.WroteAtMs
+}
+
+// sayAfterAnswer sends what a bot held until a break, once it answered the
+// user.
+func (s *Service) sayAfterAnswer(b agentproto.Bot) {
+	if s.db == nil {
+		return
+	}
+	rows, _ := s.db.ListBotSayings(b.ID, agentproto.BotSayingHeld, 0, maxHeldSayings)
+	for _, row := range rows {
+		if data := readBotSaying(row); s.goesAfterAnswer(b, row, data) && !s.returnIfSeen(b, row, data) {
+			s.speakSaying(b, row, data)
+		}
+	}
 }
 
 // momentIsNow reports whether a moment a message waits for has come. No model

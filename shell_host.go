@@ -303,14 +303,16 @@ func (h *shellHost) ShortcutBindingFor(id string) (ui.Modifiers, ui.Key, bool) {
 }
 
 // ScreensaverSessionSummary counts the working chats as the session list does.
-// What waits for the user counts in side chats and subagents as well.
+// What waits for the user counts in side chats, helpers and subagents as well.
 func (h *shellHost) ScreensaverSessionSummary() shellui.ScreensaverSummary {
 	var runningCount, pendingTotal int
 	var firstPendingID, fallbackPendingID string
-	for _, sess := range h.a.chatCtrl().AgentVisibleSessions() {
-		if sess.HasActiveWork() && !sess.IsHiddenChild() {
+	for sess := range h.a.chatCtrl().AgentRowSessions() {
+		if h.a.sidebarUI().RowWorks(*sess) {
 			runningCount++
 		}
+	}
+	for _, sess := range h.a.chatCtrl().AgentVisibleSessions() {
 		pc := sess.PendingCount
 		if sv := h.a.chatCtrl().State.Sessions[sess.ID]; sv != nil && len(sv.PendingRequests) > pc {
 			pc = len(sv.PendingRequests)
@@ -384,8 +386,9 @@ func (h *shellHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 
 func (h *shellHost) SessionNotifyTarget(sessionID string) (string, bool) {
 	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
-	// Unmoved bot sessions stay in the background; only the bot's messages notify (bot_notices.go).
-	if !ok || sess.IsHiddenChild() || sess.IsHiddenBotSession() {
+	// What a helper did is told by what it works for: its chat, its run, or its
+	// Bot (bot_notices.go).
+	if !ok || !h.a.chatCtrl().AgentSessionRows().Has(&sess) {
 		return "", false
 	}
 	// The members of a hive wake each other all the time; the hive's own row

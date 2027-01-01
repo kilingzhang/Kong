@@ -319,7 +319,7 @@ func renderPendingSystemEventRow(
 	}
 	card.Children(func() {
 		ui.Row(c.Key("sys-ev-hdr-" + rowKey)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(companionui.SubagentStatusTone(p, tones, status)).Shrink(0)
+			kit.RenderStatusDot(c, 6, companionui.SubagentStatusTone(p, tones, status))
 			if opts.RenderLabelMarkdown != nil {
 				opts.RenderLabelMarkdown(c, label, tones.Secondary).Grow(1).Shrink(1).MinWidth(0)
 			} else {

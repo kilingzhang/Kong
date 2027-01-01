@@ -92,7 +92,8 @@ func (s *Service) SearchSessions(ctx context.Context, in agentproto.SessionSearc
 	}
 
 	snap := s.store.Snapshot()
-	metas := sessionSearchMetas(snap, scope, in.SessionIDs)
+	openedBy := agentproto.NormalizeOpenedBy(in.OpenedBy)
+	metas := sessionSearchMetas(snap, scope, openedBy, in.SessionIDs)
 	s.sessionSearch.index.Warm(metas)
 
 	evaluator, semanticAvailable, semanticCooldown := s.sessionSearchEvaluator(s.currentTime())
@@ -106,13 +107,21 @@ func (s *Service) SearchSessions(ctx context.Context, in agentproto.SessionSearc
 		return result, nil
 	}
 
-	cacheKey := sessionSearchCacheKey(query, scope, limit, in.Semantic, in.SessionIDs) +
+	cacheKey := sessionSearchCacheKey(query, scope, openedBy, limit, in.Semantic, in.SessionIDs) +
 		"|r" + strconv.FormatUint(s.sessionSearch.index.Revision(), 10)
 	if cached, ok := s.loadSessionSearchCache(cacheKey); ok {
 		return cached, nil
 	}
 
-	literal, _ := s.sessionSearch.index.Search(query, metas, limit)
+	// The user's own chats come first, also when there are more helpers than
+	// the answer takes.
+	helpers := map[string]bool{}
+	for _, meta := range metas {
+		if meta.Helper {
+			helpers[meta.ID] = true
+		}
+	}
+	literal, _ := s.sessionSearch.index.Search(query, metas, len(metas))
 	hitByID := make(map[string]agentproto.SessionSearchHit, len(literal))
 	for _, hit := range literal {
 		hitByID[hit.SessionID] = agentproto.SessionSearchHit{
@@ -157,6 +166,9 @@ func (s *Service) SearchSessions(ctx context.Context, in agentproto.SessionSearc
 		hits = append(hits, hit)
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
+		if a, b := helpers[hits[i].SessionID], helpers[hits[j].SessionID]; a != b {
+			return b
+		}
 		if hits[i].Score != hits[j].Score {
 			return hits[i].Score > hits[j].Score
 		}
@@ -358,6 +370,9 @@ func semanticCandidates(
 		})
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
+		if a, b := candidates[i].meta.Helper, candidates[j].meta.Helper; a != b {
+			return b
+		}
 		if candidates[i].literal != candidates[j].literal {
 			return candidates[i].literal > candidates[j].literal
 		}
@@ -369,7 +384,7 @@ func semanticCandidates(
 	return candidates
 }
 
-func sessionSearchMetas(snap agentproto.IndexSnapshot, scope agentproto.SessionSearchScope, only []string) []sessionsearch.Meta {
+func sessionSearchMetas(snap agentproto.IndexSnapshot, scope agentproto.SessionSearchScope, openedBy string, only []string) []sessionsearch.Meta {
 	projects := make(map[string]agentproto.Project, len(snap.Projects)+len(snap.ProjectRefs))
 	for _, project := range slices.Concat(snap.ProjectRefs, snap.Projects) {
 		projects[project.ID] = project
@@ -389,7 +404,7 @@ func sessionSearchMetas(snap agentproto.IndexSnapshot, scope agentproto.SessionS
 		if len(allow) > 0 && !allow[sess.ID] {
 			return
 		}
-		if !agentproto.SessionInSearchScope(sess, scope) {
+		if !agentproto.SessionInSearchScope(sess, scope) || !agentproto.WasOpenedBy(&sess, openedBy) {
 			return
 		}
 		seen[sess.ID] = true
@@ -415,6 +430,7 @@ func sessionSearchMetas(snap agentproto.IndexSnapshot, scope agentproto.SessionS
 			UpdatedAt:      sess.UpdatedAt,
 			Archived:       sess.ArchivedAt != nil || sess.Status == "archived",
 			Settled:        sess.SettledAt != nil,
+			Helper:         sess.IsHelper(),
 		})
 	}
 	for _, sess := range snap.Sessions {
@@ -456,8 +472,8 @@ func sessionUpdatedAt(snap agentproto.IndexSnapshot, sessionID string) int64 {
 	return 0
 }
 
-func sessionSearchCacheKey(query string, scope agentproto.SessionSearchScope, limit int, semantic bool, ids []string) string {
-	key := strings.ToLower(query) + "|" + string(scope) + "|" + fmt.Sprintf("%d", limit)
+func sessionSearchCacheKey(query string, scope agentproto.SessionSearchScope, openedBy string, limit int, semantic bool, ids []string) string {
+	key := strings.ToLower(query) + "|" + string(scope) + "|" + openedBy + "|" + fmt.Sprintf("%d", limit)
 	if semantic {
 		key += "|semantic"
 	}
@@ -508,6 +524,8 @@ type sessionSearchHit struct {
 	UpdatedAtMs int64    `json:"updated_at_ms"`
 	Snippets    []string `json:"snippets,omitempty"`
 	Computer    string   `json:"computer,omitempty"` // another of the user's computers
+	// Owner is what the chat works for, when it is not one of the user's own.
+	Owner *sessionOwnerEntry `json:"owner,omitempty"`
 }
 
 // HandleSessionSearchMCP implements `session_search` / `kong session search`.
@@ -517,6 +535,7 @@ func (s *Service) HandleSessionSearchMCP(ctx context.Context, _ string, rawArgs 
 		Query           string `json:"query"`
 		ProjectID       string `json:"project_id"`
 		IncludeArchived bool   `json:"include_archived"`
+		OpenedBy        string `json:"opened_by"`
 		Limit           int    `json:"limit"`
 	}
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
@@ -544,7 +563,7 @@ func (s *Service) HandleSessionSearchMCP(ctx context.Context, _ string, rawArgs 
 
 	hits := make([]sessionSearchHit, 0, limit)
 	for _, sess := range sessions {
-		if sess.IsHiddenChild() {
+		if sess.IsHiddenChild() || !agentproto.WasOpenedBy(&sess, in.OpenedBy) {
 			continue
 		}
 		if projectFilter != "" && sess.ProjectID != projectFilter {
@@ -579,6 +598,7 @@ func (s *Service) HandleSessionSearchMCP(ctx context.Context, _ string, rawArgs 
 				Archived:    isArchived,
 				UpdatedAtMs: sess.UpdatedAt,
 				Snippets:    snippets,
+				Owner:       ownerEntry(&sess),
 			})
 			if len(hits) >= limit {
 				break

@@ -40,6 +40,8 @@ type NodeChat struct {
 	// the Bot the run belongs to, which lives on BotHost, "" for here.
 	Under        agentproto.SessionRef
 	Bot, BotHost string
+	// Schedule is the scheduled task that started the run, if one did.
+	Schedule string
 	// Issue is the task the run belongs to.
 	Issue *agentproto.IssueRef
 }
@@ -213,6 +215,10 @@ type NodeHive struct {
 	Title, Goal string
 	// With are the agents beside the lead's.
 	With []agentproto.FlowAgent
+	// Names are what they are called, the lead first, and NamesFrom what they
+	// and the characters are picked from.
+	Names     []string
+	NamesFrom string
 	// Shared has them work in the run's folder itself; else each gets a copy
 	// where the project can have them.
 	Shared bool

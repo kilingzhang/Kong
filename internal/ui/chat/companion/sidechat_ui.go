@@ -485,7 +485,7 @@ func (ctrl *Controller) RenderSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, 
 			ctrl.host.DeleteSession(targetID)
 		}
 	}
-	ui.DialogBase(c.Key("sidechat-delete-confirm"), &state.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("sidechat-delete-confirm"), &state.Open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 		sheet := ctrl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 380)
 		panel.Column().
@@ -534,7 +534,7 @@ func (ctrl *Controller) RenderMergeBackNotice(c *ui.Context, p kit.Palette, tone
 		Padding(0, 10).Gap(7).AlignItems(ui.Center).
 		Radius(8).Background(p.Accent.Alpha(0.08)).Border(0.5, p.Accent.Alpha(0.18))
 	row.Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Shrink(0)
+		kit.RenderStatusDot(c, 6, p.Accent)
 		ui.Text(c, tx.AgentSideChatPendingMerge()).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		sourceID := strings.TrimSpace(sess.SideChat.MergeBackSourceSessionID)
 		undo := ui.ButtonBase(c.Key("sidechat-mergeback-undo-"+blockID)).MinHeight(22).Padding(0, 8).Radius(6).Center().Shrink(0).

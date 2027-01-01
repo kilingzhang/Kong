@@ -135,7 +135,7 @@ func (d *pen) moveRow(c *ui.Context, dev Device) {
 	row.Children(func() {
 		ui.Box(c.Key("radio")).Size(16, 16).Radius(8).Center().Shrink(0).Border(1.5, edge).Children(func() {
 			if on {
-				ui.Box(c.Key("in")).Size(8, 8).Radius(4).Background(p.Accent)
+				kit.RenderStatusDot(c.Key("in"), 8, p.Accent)
 			}
 		})
 		computerIcon.DrawView(c, 14, d.tones.Secondary, sfsymbols.Medium, true).Shrink(0)

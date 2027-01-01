@@ -38,8 +38,6 @@ type claudeMCPSessionState struct {
 	mcpCapabilities         map[string]bool
 	mcpElicitationGrants    map[string]map[string]any
 	checkMCPSignIns         bool
-	allowedTools            []string
-	disallowedTools         []string
 	requestedPermissionMode string
 	openedPermissionMode    string
 	activePermissionMode    string

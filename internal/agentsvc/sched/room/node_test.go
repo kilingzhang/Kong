@@ -267,3 +267,43 @@ func TestMembersShareTheFolderOfTheChatThatOpensARoom(t *testing.T) {
 		t.Fatalf("a member that only looks sees the same folder: %q", got)
 	}
 }
+
+// The team that a node shows in its drawing is the one in its hive, in every
+// round of it.
+func TestAHiveForANodeHasTheTeamOfTheNode(t *testing.T) {
+	ctx := context.Background()
+	h := newFakeHost(t, "node")
+	h.sessions["node"].ProjectID = "p1"
+	m := moduleWith(t, h, Options{Copies: newGitCopies(t, h)})
+	m.startMember = (&starts{h: h}).start
+	names := agentproto.RoomMemberNames("build")
+	open := func(after string, with ...With) agentproto.Room {
+		t.Helper()
+		r, err := m.OpenForNode(ctx, NodeOpen{Lead: "node", Title: "Build", Goal: "Build it", After: after, With: with, Name: names[0], NamesFrom: "build"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.NameSeed() != "build" {
+			t.Fatalf("characters come from %q", r.NameSeed())
+		}
+		if err := m.End(ctx, r.ID); err != nil {
+			t.Fatal(err)
+		}
+		drain(h)
+		return r
+	}
+	first := open("", With{Agent: "claude", Name: names[1]}, With{Agent: "codex", Name: names[2]})
+	for i, mem := range first.Members {
+		if mem.Name != names[i] {
+			t.Fatalf("member %d is called %s, not %s", i, mem.Name, names[i])
+		}
+	}
+	// One was taken out of the drawing meanwhile and another one came.
+	second := open(first.ID, With{Agent: "codex", Name: names[2]}, With{Agent: "codex", Name: names[4]})
+	if got := second.Members[1]; got.Name != names[2] || got.SessionID != first.Members[2].SessionID {
+		t.Fatalf("%s came as %+v", names[2], got)
+	}
+	if got := second.Members[2]; got.Name != names[4] || got.SessionID == first.Members[1].SessionID || got.SessionID == first.Members[2].SessionID {
+		t.Fatalf("somebody new came as %+v", got)
+	}
+}

@@ -136,7 +136,7 @@ func (ctrl *Controller) renderMeta(c *ui.Context, t *ui.Theme, opts RenderOpts, 
 		case StateFailed:
 			ctrl.renderFailedMeta(c, opts, item, disableMotion)
 		default:
-			ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
+			kit.RenderStatusDot(c, 6, p.Warning)
 			ui.Text(c, tx.MobileOutboxWaiting()).FontSize(kit.FontLabel).TextColor(opts.SecondaryColor).SingleLine()
 		}
 
@@ -169,7 +169,7 @@ func (ctrl *Controller) renderMeta(c *ui.Context, t *ui.Theme, opts RenderOpts, 
 func (ctrl *Controller) renderFailedMeta(c *ui.Context, opts RenderOpts, item Entry, disableMotion bool) {
 	p := opts.Palette
 	tx := opts.Tx
-	ui.Box(c).Size(6, 6).Radius(3).Background(p.Danger).Shrink(0)
+	kit.RenderStatusDot(c, 6, p.Danger)
 	errLbl := tx.MobileOutboxFailed()
 	if item.LastError != "" {
 		errLbl = item.LastError

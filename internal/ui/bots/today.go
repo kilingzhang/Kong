@@ -209,10 +209,9 @@ func (ctl *Controller) openTodayRow(c *ui.Context, e agentchat.BotEntry, st *pag
 		}
 		st.showRoutine("") // it is gone; the chat still has what it said
 	}
-	if kit.IsPhoneWorkspace(c) {
-		ctl.SetProfileOpen(false) // it covers the chat
-	}
 	if row.SessionID != "" {
-		ctl.host.OpenSessionAnywhere(row.SessionID)
+		ctl.openChatAnywhere(c, row.SessionID)
+	} else if kit.IsPhoneWorkspace(c) {
+		ctl.SetProfileOpen(false) // it covers the chat
 	}
 }

@@ -62,6 +62,11 @@ func (s *Service) steerTurn(ctx context.Context, opts agentproto.StartTurnOption
 	// into it finds nothing changed.
 	target := s.talkingSelection(sess, steerTargetSelection(sess, opts))
 	live := s.liveProviderSelection(sess)
+	if opts.ForceSelectionSwitch {
+		s.keepTurnSelection(sess.ID, false)
+	} else if live.available && s.turnKeepsSelection(sess.ID) {
+		target = live.profile
+	}
 	liveEngine := sess.EffectiveEngine()
 	if live.available {
 		liveEngine = live.engine
@@ -90,7 +95,6 @@ func (s *Service) steerTurn(ctx context.Context, opts agentproto.StartTurnOption
 	steerOpts.Ultracode = target.Ultracode
 	if turnID := s.activeTurn(sess.ID); sess.Status == "running" && !selectionSwitch && s.holdBotMessage(sess, turnID, steerOpts) {
 		s.rememberSteeredMessage(sess.ID, opts.ClientMessageID, turnID)
-		s.NotifyUserInterjection(sess.ID, opts.Prompt)
 		return sess, turnID, true, nil
 	}
 	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, steerOpts, nil); handled {
@@ -105,7 +109,6 @@ func (s *Service) steerTurn(ctx context.Context, opts agentproto.StartTurnOption
 				s.markTurnUserSteered(sess.ID)
 			}
 			s.rememberSteeredMessage(sess.ID, opts.ClientMessageID, psTurnID)
-			s.NotifyUserInterjection(sess.ID, opts.Prompt)
 		}
 		return psSess, psTurnID, psSteered, nil
 	}
@@ -194,7 +197,6 @@ func (s *Service) restartTurnForSelectionSwitch(ctx context.Context, sess agentp
 		return agentproto.Session{}, "", false, err
 	}
 	started = true
-	s.NotifyUserInterjection(sess.ID, opts.Prompt)
 	return startedSess, startedTurn, false, nil
 }
 

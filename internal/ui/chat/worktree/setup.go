@@ -351,11 +351,11 @@ func (ctrl *Controller) renderSetupTimelineBody(c *ui.Context, args SetupCardArg
 					case agentproto.WorktreeSetupStatusFailed:
 						kit.StatusErrorIcon.StandardView(c, p.Danger)
 					case agentproto.WorktreeSetupStatusRunning:
-						ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent)
+						kit.RenderStatusDot(c, 6, p.Accent)
 					case agentproto.WorktreeSetupStatusSkipped:
 						ui.Box(c).Size(6, 1.5).Radius(1).Background(tones.Tertiary.Alpha(0.5))
 					default:
-						ui.Box(c).Size(5, 5).Radius(3).Border(1, tones.Tertiary.Alpha(0.35))
+						kit.RenderStatusDot(c, 6, tones.Tertiary.Alpha(0.35))
 					}
 				})
 				ui.Text(c, stageLabel).FontSize(kit.FontBody).TextColor(labelCol).Grow(1).SingleLine().Ellipsis("…")

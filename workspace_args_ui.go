@@ -19,7 +19,6 @@ import (
 	toolcards "kong/internal/ui/chat/toolcards"
 	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
-	orchestratorui "kong/internal/ui/orchestrator"
 	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
 )
@@ -87,14 +86,31 @@ func (h *threadDetailsHost) SessionViewInfo(sessionID string) threaddetails.Sess
 	}
 	return threaddetails.SessionViewInfo{
 		Status:          sv.Status,
-		HasItems:        len(sv.Items) > 0 || len(sv.Sched.SchedulerEvents) > 0,
 		ForceRefreshing: sv.Hydration.ForceRefreshing,
-		Orchestrator:    sv.Orchestrator,
 		TokenUsage:      sv.TokenUsage,
 	}
 }
-func (h *threadDetailsHost) SubagentsFor(sid string) []agentproto.Session {
-	return h.a.companion().SubagentsFor(sid)
+func (h *threadDetailsHost) OwnedChats(owner agentproto.SessionOwner, archived int) agentproto.OwnedChats {
+	return h.a.chatCtrl().AgentOwnedChats(owner, archived)
+}
+func (h *threadDetailsHost) ScheduledTaskRuns(taskID string, limit int) ([]agentproto.Session, int) {
+	return h.a.chatCtrl().AgentScheduleRuns(taskID, limit)
+}
+func (h *threadDetailsHost) SessionOwner(tx locales.Messages, sess agentproto.Session) (threaddetails.OwnerRow, bool) {
+	link, ok := h.a.chatCtrl().AgentSessionOwner(tx, sess)
+	if !ok {
+		return threaddetails.OwnerRow{}, false
+	}
+	return threaddetails.OwnerRow{Says: link.Says(tx), Icon: link.Icon(), Face: link.Face, Open: link.Open}, true
+}
+func (h *threadDetailsHost) MayShowInList(sess agentproto.Session) bool {
+	return h.a.chatCtrl().AgentMayShowInList(sess)
+}
+func (h *threadDetailsHost) StopSession(sessionID string) {
+	h.a.chatCtrl().AgentInterruptTurn(sessionID)
+}
+func (h *threadDetailsHost) SetInList(sessionID string, on bool) {
+	h.a.chatCtrl().AgentSetSessionShowInSessions(sessionID, on)
 }
 func (h *threadDetailsHost) SideChatsFor(sid string) []agentproto.Session {
 	return h.a.companion().SideChatsFor(sid)
@@ -296,11 +312,8 @@ func (h *threadDetailsHost) OpenRightPanelSurface(blockID, kind, target string) 
 func (h *threadDetailsHost) SwitchBlockSession(blockID, sessionID string) {
 	h.a.chatCtrl().BindWorkspaceSession(sessionID, blockID)
 }
-func (h *threadDetailsHost) OpenSubagentPane(subID, parentBlockID string) {
-	h.a.companion().OpenSubagentPane(subID, parentBlockID)
-}
-func (h *threadDetailsHost) EnsureOrchestratorSplitOpen(blockID, sessionID string) {
-	h.a.ensureOrchestratorSplitOpen(blockID, sessionID)
+func (h *threadDetailsHost) OpenOwnedChat(sess agentproto.Session, blockID string) {
+	h.a.chatCtrl().AgentOpenOwned(sess, blockID)
 }
 func (h *threadDetailsHost) SelectedOpenInApp() threaddetails.OpenInApp {
 	appOpt := h.a.shell().SelectedOpenInApp()
@@ -373,16 +386,8 @@ func (h *threadDetailsHost) SetScheduledTaskBusy(taskKey string, busy bool) {
 func (h *threadDetailsHost) ChatUsage(blockID string) []kongproto.ProviderAccountLimits {
 	return h.a.chatCtrl().ChatUsage(h.a.wsCtrl().EnsureLayout().Blocks[blockID])
 }
-func (h *threadDetailsHost) OrchestratorStatusLabel(
-	tx locales.Messages, viewStatus, sessStatus string, hasItems bool, msgCount int, state *agentproto.OrchestratorState,
-) string {
-	return orchestratorui.SessionStatusLabel(tx, viewStatus, sessStatus, hasItems, msgCount, state)
-}
 func (h *threadDetailsHost) SubagentStatusLabel(tx locales.Messages, status string) string {
 	return companionui.SubagentStatusLabel(tx, status)
-}
-func (h *threadDetailsHost) SubagentStatusTone(p kit.Palette, tones kit.AgentTones, status string) ui.Color {
-	return companionui.SubagentStatusTone(p, tones, status)
 }
 func (h *threadDetailsHost) IsWorkflowSession(sub agentproto.Session) bool {
 	return companionui.IsWorkflowSession(sub)
@@ -573,9 +578,6 @@ func (h *toolCardsHost) MediaDisplayName(tx locales.Messages, m agentproto.Media
 }
 func (h *toolCardsHost) ActionBlockedToast(title, detail string) {
 	h.a.shell().ActionBlockedToast(title, detail)
-}
-func (h *toolCardsHost) ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, title, detail string) (string, string) {
-	return orchestratorui.ResolveSchedulerEventCopy(tx, meta, title, detail)
 }
 func (h *toolCardsHost) ParseGoalCompletedDetail(raw string) (summary, evidence string, ok bool) {
 	return chat.ParseGoalCompletedDetail(raw)

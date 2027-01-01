@@ -15,7 +15,12 @@ final class HostService: Service, @unchecked Sendable {
     let virtualDisplay = VirtualDisplayManager()
     let workspace = AppWorkspaceManager()
     let privacy = PrivacyController()
+    private let textFocus = TextFocus()
+    private let fileDropper = FileDropper()
     private let keepAwake = KeepAwakeAssertion()
+    private let passwordHolderLock = NSLock()
+    /// The program that had the keyboard for a password last, until its windows are gone.
+    private var passwordHolder: pid_t = 0
     private let displayModeLock = NSLock()
     private var savedDisplayModes: [CGDirectDisplayID: CGDisplayMode] = [:]
     @MainActor private var lastWrittenPasteboardCount: Int = -1
@@ -142,6 +147,23 @@ final class HostService: Service, @unchecked Sendable {
     }
 
     func sendInput(events: [InputEvent]) async throws { _ = try input.send(events) }
+
+    func dropFiles(paths: [String], displayID: UInt32, x: Double, y: Double) async throws -> FileDrop {
+        guard AXIsProcessTrusted() else { throw RemotehostError.permissionRequired }
+        let files = paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !files.isEmpty else { throw RemotehostError.targetNotFound }
+        let point = try input.place(displayID: displayID, x: x, y: y)
+        return try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                done.resume(with: Result {
+                    guard let target = FileDropper.target(at: point), target.takesFiles else { return FileDrop(app: "", taken: false) }
+                    try checkNotKongServer(target.pid)
+                    let taken = try self.input.exclusively { self.fileDropper.drop(files, at: point) }
+                    return FileDrop(app: target.app, taken: taken)
+                })
+            }
+        }
+    }
     func releaseInput() throws {
         input.release()
     }
@@ -273,6 +295,15 @@ final class HostService: Service, @unchecked Sendable {
         return CursorState(shape: shape, x: Double(nx), y: Double(ny), visible: inside)
     }
 
+    func textField(displayID: UInt32) async throws -> TextField {
+        guard AXIsProcessTrusted() else { throw RemotehostError.permissionRequired }
+        return await textFocus.read(displayID: displayID)
+    }
+
+    func idleSeconds() async throws -> Double {
+        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+    }
+
     func displayModes(displayID: UInt32) async throws -> [DisplayMode] {
         let target = displayID != 0 ? displayID : CGMainDisplayID()
         guard CGDisplayIsActive(target) != 0 else { throw RemotehostError.targetNotFound }
@@ -314,6 +345,14 @@ final class HostService: Service, @unchecked Sendable {
         try checkDesktop()
         let target = displayID != 0 ? displayID : CGMainDisplayID()
         guard CGDisplayIsActive(target) != 0 else { throw RemotehostError.targetNotFound }
+        if VirtualDisplayManager.isModeHelper {
+            // macOS takes the change below back when the process that made it ends,
+            // and the helper ends right away.
+            guard VirtualDisplayManager.switchDisplayModeInProcess(id: target, width: width, height: height, hidpi: hidpi) else {
+                throw RemotehostError.targetReadOnly
+            }
+            return
+        }
         let opts: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue as Any] as CFDictionary
         guard let list = CGDisplayCopyAllDisplayModes(target, opts) as? [CGDisplayMode] else {
             throw RemotehostError.targetNotFound
@@ -457,9 +496,21 @@ final class HostService: Service, @unchecked Sendable {
     }
 
     func security() async throws -> SecurityState {
-        SecurityState(
+        let secureInput = IsSecureEventInputEnabled()
+        let holder = secureInput ? PasswordWindow.holder() : 0
+        let last = passwordHolderLock.withLock { () -> pid_t in
+            if holder != 0 { passwordHolder = holder }
+            return passwordHolder
+        }
+        let open = last != 0 && PasswordWindow.shows(last)
+        if !open {
+            passwordHolderLock.withLock { if passwordHolder == last { passwordHolder = 0 } }
+        }
+        return SecurityState(
             screenLocked: interactiveDesktopUnavailable(),
-            secureInput: IsSecureEventInputEnabled()
+            secureInput: secureInput,
+            passwordFor: PasswordWindow.program(holder),
+            passwordOpen: open
         )
     }
 
@@ -501,7 +552,7 @@ private func verifyCodeIdentity(code: SecCode, signing: [String: Any]?, bundleID
     return SecCodeCheckValidity(code, SecCSFlags(), req) == errSecSuccess
 }
 
-private func interactiveDesktopUnavailable() -> Bool {
+func interactiveDesktopUnavailable() -> Bool {
     guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
           session[kCGSessionOnConsoleKey] as? Bool == true,
           session[kCGSessionLoginDoneKey] as? Bool == true,

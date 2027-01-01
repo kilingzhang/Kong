@@ -2,6 +2,7 @@ package chat
 
 import (
 	"github.com/egoist/mygo/ui"
+	"iter"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
@@ -300,9 +301,12 @@ func (a *Controller) AgentUserProjects() []agentproto.Project {
 // task into Sessions), and one of Creation Mode while the owning node has the
 // feature off. History stays intact.
 func (a *Controller) hiddenSession(sess agentproto.Session) bool {
-	if sess.IsHiddenBotSession() {
-		return true
-	}
+	return sess.IsHiddenBotSession() || a.hiddenCreation(sess)
+}
+
+// hiddenCreation reports whether a session is one of Creation Mode while the
+// owning node has the feature off.
+func (a *Controller) hiddenCreation(sess agentproto.Session) bool {
 	if a.creationEnabledForProject(sess.ProjectID) {
 		return false
 	}
@@ -322,6 +326,32 @@ func (a *Controller) AgentVisibleSessions() []agentproto.Session {
 		return dc.visibleSessions
 	}
 	return a.State.Index.Sessions
+}
+
+// AgentSessionRows says which chats have a row in the lists, and in whose row
+// the others are.
+func (a *Controller) AgentSessionRows() *agentproto.SessionRows {
+	dc := a.ensureIndexDerivedCache()
+	if dc == nil {
+		return agentproto.RowsOf(nil)
+	}
+	if dc.rows == nil {
+		dc.rows = agentproto.RowsOf(a.State.Index.Sessions)
+	}
+	return dc.rows
+}
+
+// AgentRowSessions are the chats that have a row in the lists. Whatever counts,
+// ranks or shows the user's chats goes over these.
+func (a *Controller) AgentRowSessions() iter.Seq[*agentproto.Session] {
+	return func(yield func(*agentproto.Session) bool) {
+		rows := a.AgentSessionRows()
+		for i := range a.State.Index.Sessions {
+			if s := &a.State.Index.Sessions[i]; s.ArchivedAt == nil && rows.Has(s) && !a.hiddenCreation(*s) && !yield(s) {
+				return
+			}
+		}
+	}
 }
 
 func (a *Controller) AgentVisibleArchivedSessions() []agentproto.Session {
@@ -495,7 +525,7 @@ func (a *Controller) SetAgentSessionStatus(sessionID, status, lastError string) 
 				}
 				if status == "interrupted" || visibleActive || pendingBg {
 					s.HasUnread = false
-				} else if (wasRunning || status == "error") && !s.IsHiddenChild() {
+				} else if (wasRunning || status == "error") && agentproto.TellsUser(s) {
 					s.HasUnread = true
 				}
 			}

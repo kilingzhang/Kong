@@ -165,13 +165,6 @@ func (s *Service) BuildTurnOutcome(sessionID, turnID, status, errMsg string, dur
 	return s.buildTurnOutcome(sessionID, turnID, status, errMsg, durMs, tr, sess)
 }
 
-func TurnTrackingPrompt(tr *ActiveTurnTracking) string {
-	if tr == nil {
-		return ""
-	}
-	return tr.prompt
-}
-
 func (s *Service) CancelPendingRequestsForTurn(sessionID, turnID, outcome string) {
 	s.cancelPendingRequestsForTurn(sessionID, turnID, outcome)
 }
@@ -296,8 +289,8 @@ func (s *Service) ResourceTurnAllowed(sessionID, diagnosisID string) bool {
 	return s.resourceTurnAllowed(sessionID, diagnosisID)
 }
 
-func (s *Service) ScheduleTurnSettled(sessionID string, outcome TurnOutcome, retryPrompt string, willDrainQueue bool) {
-	s.scheduleTurnSettled(sessionID, outcome, retryPrompt, willDrainQueue)
+func (s *Service) ScheduleTurnSettled(sessionID string, outcome TurnOutcome, willDrainQueue bool) {
+	s.scheduleTurnSettled(sessionID, outcome, willDrainQueue)
 }
 
 func (s *Service) SessionResourceActivity(sessionID string) (resourcediag.SessionActivity, bool) {

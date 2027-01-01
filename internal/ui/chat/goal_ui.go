@@ -327,7 +327,7 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 	var hasCompletionDetail bool
 	if vis.isComplete {
 		if _, meta := AgentMergedGoalCompletedEvent(sv, goal); meta != nil {
-			_, resolvedDetail := a.Host.ResolveSchedulerEventCopy(tx, meta, meta.Title, meta.Detail)
+			_, resolvedDetail := toolcards.ResolveSchedulerEventCopy(tx, meta, meta.Title, meta.Detail)
 			if s, e, ok := ParseGoalCompletedDetail(resolvedDetail); ok {
 				compSummary, compEvidence, hasCompletionDetail = s, e, true
 			} else if strings.TrimSpace(resolvedDetail) != "" {

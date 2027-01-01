@@ -33,10 +33,11 @@ func openPropDB(t *testing.T) *DB {
 func propDataTables() []string {
 	return []string{
 		"node_identity", "peer_nodes", "configs", "projects", "sessions",
-		"execution_profiles", "drafts", "turn_overlays", "engine_session_states",
+		"drafts", "turn_overlays", "engine_session_states",
 		"scheduled_tasks", "worktree_leases", "liveactivity_devices", "translation_cache",
 		"bots", "bot_routines", "bot_session_marks", "bot_log", "bot_memories", "bot_talk", "bot_activity", "bot_activity_reports", "devices",
 		"bot_usage", "bot_convs", "bot_places", "session_digests", "user_traces", "bot_sayings",
+		"user_words", "interests", "bot_own_work",
 		"room_reads", "room_records", "rooms",
 		"lent_workspaces", "peer_notes", "peer_notes_applied",
 		"issue_links", "issue_records", "issues", "issue_numbers", "issue_changes",

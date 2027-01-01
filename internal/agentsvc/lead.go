@@ -458,6 +458,9 @@ func (s *Service) answerSession(ctx context.Context, caller *agentproto.Session,
 	if err != nil {
 		return nil, err
 	}
+	if caller != nil && req.OnlyUser {
+		return nil, errOnlyUserAnswers
+	}
 	if caller != nil {
 		decision.HandlerAttribution = settledByLead
 	} else {

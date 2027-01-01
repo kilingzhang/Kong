@@ -50,7 +50,11 @@ func (d *Controller) renderNetworkStatus(c *ui.Context, p kit.Palette, card ui.C
 	}
 	phone := kit.IsPhoneWorkspace(c)
 	buttons := func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		row := ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0)
+		if phone {
+			row.Shrink(1).MinWidth(0).Wrap()
+		}
+		row.Children(func() {
 			label := tx.DevicesCheckNetwork()
 			switch {
 			case d.checking():

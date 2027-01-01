@@ -177,6 +177,115 @@ func TestSideColumnFolds(t *testing.T) {
 	}
 }
 
+// TestSideColumnFullScreen has the column as high as the window where the
+// window's buttons leave the corner free: Kong's mark and the sides move up
+// together, and the title bar starts beside them.
+func TestSideColumnFullScreen(t *testing.T) {
+	a, _, tt, tx := newTasksTestApp(t)
+	a.motion = int(kit.MotionOff)
+	tt.SetSize(1280, 800)
+	find := func(role ui.Role, name string) ui.Rect {
+		t.Helper()
+		info, ok := tt.AccessByRole(role, name)
+		if !ok {
+			t.Fatalf("no %q: %v", name, tt.Texts())
+		}
+		return info.Bounds
+	}
+	column := func(mark string) []ui.Rect {
+		t.Helper()
+		all := []ui.Rect{find(ui.RoleButton, mark)}
+		for _, name := range []string{tx.MobileTabSessions(), tx.BotsTitle(), tx.IssuesTitle(), tx.FlowTitle(), tx.SidesSchedules()} {
+			all = append(all, find(ui.RoleTab, name))
+		}
+		return all
+	}
+	movedUp := func(what string, window, full []ui.Rect) {
+		t.Helper()
+		for i, r := range window {
+			r.Y -= defaultTitleBarHeight
+			if full[i] != r {
+				t.Errorf("%s: item %d is at %+v, want %+v", what, i, full[i], r)
+			}
+		}
+	}
+	// onePiece fails when the title bar's color or line reaches into the column.
+	onePiece := func(what string) {
+		t.Helper()
+		img := tt.Image()
+		for y := range 120 {
+			if got, want := img.At(3, y), img.At(3, 400); got != want {
+				t.Fatalf("%s: the column is %v at %d and %v below", what, got, y, want)
+			}
+		}
+	}
+	bar := ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32}
+	tt.SetTitleBar(bar)
+	settleTasks(tt)
+	window := column(tx.HideSideColumn())
+
+	tt.SetTitleBar(ui.TitleBar{})
+	settleTasks(tt)
+	movedUp("list open", window, column(tx.HideSideColumn()))
+	onePiece("list open")
+	shotTasks(tt, "corner-list-open")
+	for _, side := range []string{kit.WindowKindBots, kit.WindowKindTasks, kit.WindowKindWorkflows, kit.WindowKindSchedules, ""} {
+		a.showSide(side)
+		settleTasks(tt)
+		movedUp("side "+side, window, column(tx.HideSideColumn()))
+		onePiece("side " + side)
+		shotTasks(tt, "corner-side-"+side)
+	}
+	clickNamed(t, tt, ui.RoleButton, tx.HideSidebar())
+	settleTasks(tt)
+	movedUp("list folded", window, column(tx.HideSideColumn()))
+	onePiece("list folded")
+	if show := find(ui.RoleButton, tx.ShowSidebar()); show.X < workspace.SideColumnWidth {
+		t.Errorf("the list's button %+v lies on the column", show)
+	}
+	tt.Move(640, 600)
+	shotTasks(tt, "corner-list-folded")
+
+	// The column takes its mark along, and the one in the title bar comes under
+	// the pointer when the place is free, clear of the button beside it.
+	a.motion = int(kit.MotionNatural)
+	settleTasks(tt)
+	clickNamed(t, tt, ui.RoleButton, tx.HideSideColumn())
+	came := false
+	for range 25 {
+		tt.Advance(20 * time.Millisecond)
+		if info, ok := tt.AccessByRole(ui.RoleButton, tx.ShowSideColumn()); ok {
+			came = true
+			if show := find(ui.RoleButton, tx.ShowSidebar()); info.Bounds.X != 8 || info.Bounds.X+info.Bounds.W > show.X {
+				t.Errorf("folding: the mark is at %+v, the list's button at %+v", info.Bounds, show)
+			}
+		} else if came {
+			t.Error("folding: the mark went away again")
+		}
+	}
+	if !came {
+		t.Fatal("nothing brings the column back")
+	}
+	a.motion = int(kit.MotionOff)
+	settleTasks(tt)
+	clickNamed(t, tt, ui.RoleButton, tx.ShowSideColumn())
+	settleTasks(tt)
+
+	// Two apps side by side in full screen make the window narrow.
+	clickNamed(t, tt, ui.RoleButton, tx.ShowSidebar())
+	tt.SetSize(700, 800)
+	tt.SetTitleBar(bar)
+	settleTasks(tt)
+	a.wsCtrl().ToggleSideColumn()
+	settleTasks(tt)
+	window = column("Kong")
+	tt.SetTitleBar(ui.TitleBar{})
+	settleTasks(tt)
+	movedUp("drawer", window, column("Kong"))
+	onePiece("drawer")
+	shotTasks(tt, "corner-drawer")
+}
+
 // TestSideColumnNames shows the name of an icon of the column beside it, where
 // it hides none of the other icons, and marks the Bots while one waits.
 func TestSideColumnNames(t *testing.T) {

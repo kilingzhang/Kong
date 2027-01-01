@@ -582,7 +582,7 @@ func (s *Service) HandleUpstreamThreadReadStateChanged(threadID, unreadKey strin
 			st.AckedUnreadKey = ""
 		} else {
 			st.LastUnreadKey = unreadKey
-			if st.Status == "running" || st.Status == "interrupted" || s.hasBackgroundWorkForSession(sess.ID, time.Now()) || unreadKey == st.AckedUnreadKey {
+			if st.Status == "running" || st.Status == "interrupted" || s.hasBackgroundWorkForSession(sess.ID, time.Now()) || unreadKey == st.AckedUnreadKey || !agentproto.TellsUser(st) {
 				if prevUnread {
 					st.LastReadAt = &nowMs
 				}

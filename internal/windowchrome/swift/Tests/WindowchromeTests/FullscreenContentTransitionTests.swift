@@ -190,6 +190,29 @@ struct FullscreenContentTransitionTests {
         #expect(effect.layer?.masksToBounds == true)
     }
 
+    @Test func leavingFullScreenKeepsTheTitleRowUncovered() throws {
+        func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+        for transparent in [true, false] {
+            let window = makeWindow()
+            defer { window.close() }
+            window.titlebarAppearsTransparent = transparent
+            let root = try #require(window.contentView?.superview)
+            root.layoutSubtreeIfNeeded()
+            let fill = try #require(descendants(root).first { NSStringFromClass(type(of: $0)) == "NSTitlebarBackgroundView" })
+            let other = NSView()
+
+            // AppKit shows the background in fullscreen, where the state is noted.
+            fill.isHidden = false
+            let decoration = HostDecoration(capsule: NSView(), backgrounds: [fill, other])
+            decoration.hideBackgrounds()
+            #expect(fill.isHidden && other.isHidden)
+
+            decoration.restore(titlebarTransparent: window.titlebarAppearsTransparent)
+            #expect(fill.isHidden == transparent)
+            #expect(!other.isHidden)
+        }
+    }
+
     @Test func neutralBackdropColorsStayAchromaticAndDistinctPerScheme() {
         let dark = FullscreenNeutralBackdropView.color(dark: true)
         let light = FullscreenNeutralBackdropView.color(dark: false)

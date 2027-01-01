@@ -13,7 +13,7 @@ import (
 // ownTurnEnds says how a turn nobody asked for ends: with the tool that
 // decides what the user hears, so that saying nothing is a decision and not a
 // sentence about having nothing to say.
-const ownTurnEnds = "Nobody asked for this turn. End it with say: nothing, now, or later at a better moment. What you say now is texted to them: one or two short sentences, in the language you two use."
+const ownTurnEnds = "Nobody asked for this turn. What you may do on your own, do it and bring the result instead of asking whether you should: an offer is only for what you may not. Looking after sessions, notes, and routines is upkeep and no news. End it with say: nothing, now, or later at a better moment. What you say now is texted to them: one or two short sentences, in the language you two use."
 
 // Undecided is, with the text in place of %s, the hidden turn after one that
 // nobody asked for ended with a text and without say.
@@ -36,15 +36,19 @@ const TooLong = `This is Kong, not the user. Your answer has %d characters, and 
 // ListCut follows a HEARTBEAT.md that is longer than a check-in is given.
 const ListCut = "(Cut here: these are the first %d of its %d characters, and what comes after is looked at by nobody. It is your own list, so have a helper shorten it now, as upkeep: one line for each thing that is worth a look several times a day. What you learned belongs into your memory, work with a time of its own into a routine, and what is done goes. This is nothing to tell the user.)"
 
+// OldBranches begins the list of the branches with work of the Bot's own that
+// the user left where they are. A Bot is given each of them once.
+const OldBranches = "Work you did for them of your own accord waits on these branches since two weeks, and they have not taken it. Unless something matters more today, say so in one message, once: what it was, and whether they want it merged or deleted. Kong does not remind you again."
+
 // CheckIn is the hidden turn in which a Bot looks after its user. list says
 // that its HEARTBEAT.md lists something, and asked that the user tapped its
 // face to have it look now.
 func CheckIn(list, asked bool) string {
 	lines := []string{
-		"Check in on the user the way a close friend who also handles things for them would. The conversation above holds what you promised to follow up on, the plans and deadlines they mentioned, and what worried them. What is new since your last look stands below, with what they did about it themselves.",
+		"Check in on the user the way a close friend who also handles things for them would. Ask yourself two things: what can you take further for them, and is there something to say? The conversation above holds what you promised to follow up on, the plans and deadlines they mentioned, and what worried them. What is new since your last look stands below, with what they did about it themselves.",
 	}
 	if list {
-		lines = append(lines, "Your HEARTBEAT.md lists things to look at: see to what is safe to do without asking.")
+		lines = append(lines, "Your HEARTBEAT.md lists things to look at: see to what you may do on your own.")
 	}
 	if asked {
 		return strings.Join(append(lines, "They gave you a pat on the head, which means both \"hey you\" and \"anything up?\", so always answer. React to the pat like yourself first. When something is worth saying, say it. When there is nothing, say something small and personal instead; one short sentence is plenty."), "\n")

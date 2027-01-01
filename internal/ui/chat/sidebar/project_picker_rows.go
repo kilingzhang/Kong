@@ -34,7 +34,7 @@ func projectPickerUse(noted map[string]int64, sessions ...[]agentproto.Session) 
 	for _, list := range sessions {
 		for i := range list {
 			sess := &list[i]
-			if sess.BotID != "" || sess.ScheduledTaskID != "" || sess.Lineage.SpawnedBySessionID != "" || sess.IsHiddenChild() {
+			if sess.IsHiddenChild() || sess.Lineage.SpawnedBySessionID != "" || agentproto.OwnerOf(sess).Kind != agentproto.OwnerUser {
 				continue
 			}
 			used[sess.ProjectID] = max(used[sess.ProjectID], sess.CreatedAt)

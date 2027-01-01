@@ -550,13 +550,18 @@ final class VirtualDisplayManager: @unchecked Sendable {
         return allowFallback && list.contains(where: { $0.width == width && $0.height == height })
     }
 
+    /// Whether this process is the short-lived helper that only switches a mode.
+    static var isModeHelper: Bool {
+        ProcessInfo.processInfo.environment[helperEnvFlag] == "1"
+    }
+
     /// Snug `VirtualDisplayService.runHelper`: executes `CGConfigureDisplayWithDisplayMode`
     /// in a short-lived `kong __internal display-set-mode` helper subprocess so the host
     /// process that owns `CGVirtualDisplay` never triggers macOS WindowServer's 40s+
     /// teardown stall after switching modes in-process. Falls back cleanly to in-process
     /// mode switching inside unit tests or when already running inside the helper.
     private static func resolveModeHelperExecutable() -> URL? {
-        if ProcessInfo.processInfo.environment[helperEnvFlag] == "1" {
+        if isModeHelper {
             return nil
         }
         let fm = FileManager.default
@@ -641,7 +646,8 @@ final class VirtualDisplayManager: @unchecked Sendable {
         return switchDisplayModeInProcess(id: id, width: width, height: height, hidpi: hidpi)
     }
 
-    private static func switchDisplayModeInProcess(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool) -> Bool {
+    /// Switches the mode for the whole login session: it stays when this process ends.
+    static func switchDisplayModeInProcess(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool) -> Bool {
         let opts: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue as Any] as CFDictionary
         guard let list = CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode] else {
             return false

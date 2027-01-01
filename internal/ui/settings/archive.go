@@ -36,10 +36,12 @@ func (s *Controller) archiveSettingsSessions() []agentproto.Session {
 	target := s.EffectiveSettingsTarget()
 	filterRemote := target != kit.LocalServerID
 	filterLocal := target == kit.LocalServerID && s.host.HasRemoteHosts()
-	_, archived, _ := s.host.ArchivedSessionsIndex()
+	active, archived := s.host.AllSessionsIndex()
+	hasRow := agentproto.ArchiveRows(active, archived)
 	out := make([]agentproto.Session, 0, len(archived))
-	for _, sess := range archived {
-		if sess.IsHiddenChild() || sess.IsHiddenBotSession() { // a bot looks after its own background work
+	for i := range archived {
+		sess := archived[i]
+		if !hasRow(&archived[i]) {
 			continue
 		}
 		if filterRemote || filterLocal {
@@ -150,7 +152,7 @@ func (s *Controller) archiveSettingsSubpage(c *ui.Context, p kit.Palette, card u
 	kit.SettingsHeading(c, p, tx.ArchiveHeading(), true)
 	if len(all) == 0 {
 		s.ArchiveFilter.Selected = map[string]bool{}
-		archiveSettingsEmptyCard(c, p, card, tx.ArchiveNoThreads(), tx.ArchiveEmptyHint())
+		archiveSettingsEmptyCard(c, p, card, tx.ArchiveNoThreads(), tx.ArchiveEmptyHint(), true)
 		return
 	}
 
@@ -185,7 +187,7 @@ func (s *Controller) archiveSettingsSubpage(c *ui.Context, p kit.Palette, card u
 		s.archiveSettingsActions(c, p, tx, filtered)
 	}
 	if len(filtered) == 0 {
-		archiveSettingsEmptyCard(c, p, card, tx.ArchiveNoMatches(), tx.ArchiveNoMatchesHint())
+		archiveSettingsEmptyCard(c, p, card, tx.ArchiveNoMatches(), tx.ArchiveNoMatchesHint(), false)
 		return
 	}
 
@@ -445,15 +447,16 @@ func (s *Controller) archiveSettingsMeta(c *ui.Context, tx locales.Messages, ses
 	return meta
 }
 
-func archiveSettingsEmptyCard(c *ui.Context, p kit.Palette, card ui.Color, title, detail string) {
+// archiveSettingsEmptyCard stands in place of the list. An archive without a
+// chat has the planet; a search that finds nothing says so in words alone.
+func archiveSettingsEmptyCard(c *ui.Context, p kit.Palette, card ui.Color, title, detail string, planet bool) {
 	kit.SettingsCard(c, card, func() {
-		ui.Row(c.Key("archive-settings-empty")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
-			Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			kit.AgentArchiveIcon.StandardView(c, p.Muted).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text)
-				ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
+		ui.Column(c.Key("archive-settings-empty")).FillWidth().Padding(22, 8).Gap(4).AlignItems(ui.Center).Children(func() {
+			if planet {
+				kit.RenderEmptyMark(c, p).Margin(0, 0, 6, 0)
+			}
+			ui.Text(c, title).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
+			ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(400)
 		})
 	})
 }
@@ -530,7 +533,7 @@ func (s *Controller) archiveRestoreConfirmation(c *ui.Context, p kit.Palette) {
 	cancel := func() {
 		s.ArchiveFilter.Restore = ArchiveRestorePrompt{}
 	}
-	ui.DialogBase(c.Key("archive-restore-family-confirm"), &s.ArchiveFilter.Restore.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("archive-restore-family-confirm"), &s.ArchiveFilter.Restore.Open, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
@@ -630,7 +633,7 @@ func (s *Controller) archiveDeleteConfirmation(c *ui.Context, p kit.Palette) {
 		s.ArchiveFilter.DeleteOpen = false
 		s.ArchiveFilter.DeleteIDs = nil
 	}
-	ui.DialogBase(c.Key("archive-delete-confirmation"), &s.ArchiveFilter.DeleteOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("archive-delete-confirmation"), &s.ArchiveFilter.DeleteOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)

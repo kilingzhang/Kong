@@ -7,7 +7,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -82,7 +81,7 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 	st.softKB.modLastTap = map[string]time.Time{}
 	st.softKB.modHoldStart = map[string]time.Time{}
 	st.softKB.modHolding = map[string]bool{}
-	st.cursorClip.trackpadMode = runtime.GOOS == "ios" || !r.host.IsDesktopPlatform()
+	st.cursorClip.trackpadMode = false
 	st.cursorClip.cursorNX, st.cursorClip.cursorNY = 0.5, 0.5
 	st.zoom, st.softKB.panX, st.softKB.panY = 1, 0, 0
 	st.viewportHUD.scaleActual = false
@@ -90,6 +89,7 @@ func (r *Controller) startRemoteDesktopHostSession(rec kongproto.HostRecord, inS
 	st.viewportHUD.resetTelemetry()
 	st.appLib.miniMonitor = rdMiniMonitorState{}
 	st.cursorClip.touch.reset()
+	r.wakeAway(st)
 	if openWindow {
 		// On desktop, open a dedicated native resizable & full-screenable OS window
 		// just like Apple Screen Sharing / Parsec / Jump Desktop.
@@ -814,7 +814,8 @@ func (r *Controller) remoteDesktopControlEndedAtHost(st *remoteDesktopState) {
 	r.closeMobileSoftKeyboard(nil, st)
 	st.detail = "privacy_escape"
 	r.syncRemoteDesktopNativeInteraction()
-	r.remoteDesktopRefreshPrivacyStatus()
+	st.unlockUI.stayLocked = true
+	go r.refreshStatusAfterUnlock(st.gen, st.client, false) // it locked
 }
 
 func (st *remoteDesktopState) localLeaseClear() {

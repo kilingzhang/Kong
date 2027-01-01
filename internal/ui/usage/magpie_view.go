@@ -295,6 +295,7 @@ func (u *Controller) renderMagpieNothing(c *ui.Context, sc *magpieScene, height 
 		text, _ = u.magpieState(tx, ids[0], sc.question)
 	}
 	ui.Column(c.Key("usage-magpie-none")).FillWidth().Height(height).Center().Gap(12).Children(func() {
+		kit.RenderEmptyMark(c, p)
 		ui.Text(c, text).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(360)
 		if len(ids) == 1 && u.magpieSettable(ids[0]) {
 			kit.SettingsButton(c, "usage-magpie-set-address", p, tx.UsageMagpieAddress()).OnClick(func() { u.openMagpieAddress(ids[0]) })

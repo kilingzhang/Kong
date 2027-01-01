@@ -33,11 +33,26 @@ type sessionListEntry struct {
 	Archived           bool   `json:"archived"`
 	UpdatedAtMs        int64  `json:"updated_at_ms"`
 	Computer           string `json:"computer,omitempty"` // another of the user's computers
+	// Owner is what the chat works for, when the user did not open it, and
+	// InUserList says that it has a row of its own in the user's list.
+	Owner      *sessionOwnerEntry `json:"owner,omitempty"`
+	InUserList bool               `json:"in_user_list"`
 }
 
-// HandleSessionListMCP implements `session_list` / `kong session list`. It
-// lists the chats on all of the user's computers, as this one last heard of
-// them.
+// sessionOwnerEntry is agentproto.SessionOwner for agents.
+type sessionOwnerEntry struct {
+	Kind string `json:"kind"` // "session" | "flow" | "schedule" | "bot"
+	ID   string `json:"id,omitempty"`
+}
+
+func ownerEntry(sess *agentproto.Session) *sessionOwnerEntry {
+	owner := agentproto.OwnerOf(sess)
+	if owner.Kind == agentproto.OwnerUser {
+		return nil
+	}
+	return &sessionOwnerEntry{Kind: owner.Kind, ID: owner.ID}
+}
+
 // inBotsOwnProject reports whether a session of a bot sits in the bots' own
 // project, as its chat does and every helper it gave no project of the
 // user's.
@@ -49,11 +64,15 @@ func (s *Service) inBotsOwnProject(sess agentproto.Session) bool {
 	return ok && p.IsBotWorkspace()
 }
 
+// HandleSessionListMCP implements `session_list` / `kong session list`. It
+// lists the chats on all of the user's computers, as this one last heard of
+// them.
 func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	var in struct {
 		ProjectID       string `json:"project_id"`
 		IncludeArchived bool   `json:"include_archived"`
-		Lineage         string `json:"lineage"`
+		OpenedBy        string `json:"opened_by"`
+		Owner           string `json:"owner"`
 		LinkedTo        string `json:"linked_to"`
 		Limit           int    `json:"limit"`
 	}
@@ -77,9 +96,9 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 		return (projectFilter == "" || sess.ProjectID == projectFilter) &&
 			(projectHost == "" || firstNonEmptyString(sess.ProjectHost, device) == projectHost)
 	}
-	lineage := strings.ToLower(strings.TrimSpace(in.Lineage))
-	if lineage == "" {
-		lineage = "all"
+	owner := strings.TrimSpace(in.Owner)
+	if strings.EqualFold(owner, "self") {
+		owner = strings.TrimSpace(callerSessionID)
 	}
 	linkedAnchor := strings.TrimSpace(in.LinkedTo)
 	if strings.EqualFold(linkedAnchor, "self") {
@@ -110,8 +129,7 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 		if (sess.ArchivedAt != nil || sess.Status == "archived") && !in.IncludeArchived {
 			return false
 		}
-		hasParent := strings.TrimSpace(sess.Lineage.ParentSessionID) != "" || sess.SidebarGroupParentID() != ""
-		return !(lineage == "root" && hasParent) && !(lineage == "children" && !hasParent)
+		return agentproto.WasOpenedBy(&sess, in.OpenedBy) && (owner == "" || agentproto.OwnerOf(&sess).ID == owner)
 	}
 	filtered := make([]computerSession, 0, len(snap.Sessions))
 	for _, sess := range snap.Sessions {
@@ -152,6 +170,8 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 			Archived:           sess.ArchivedAt != nil || sess.Status == "archived",
 			UpdatedAtMs:        sess.UpdatedAt,
 			Computer:           sess.computer,
+			Owner:              ownerEntry(&sess.Session),
+			InUserList:         agentproto.InUserList(&sess.Session),
 		})
 	}
 	answer := map[string]any{

@@ -92,8 +92,6 @@ func DefaultDevicePreferences() DevicePreferences {
 
 // DevicePreferencesFrom extracts the device-local settings from p.
 func DevicePreferencesFrom(p Preferences) DevicePreferences {
-	qis := make([]RDQuickInput, 0, len(p.RemoteDesktop.QuickInputs))
-	qis = append(qis, p.RemoteDesktop.QuickInputs...)
 	return DevicePreferences{
 		Version: 1,
 		Interface: DeviceInterfacePreferences{
@@ -136,15 +134,7 @@ func DevicePreferencesFrom(p Preferences) DevicePreferences {
 			MetalHUD:            p.Developer.MetalHUD,
 			MetalHUDLayout:      p.Developer.MetalHUDLayout,
 		},
-		RemoteDesktop: RemoteDesktopPreferences{
-			QuickInputs:           qis,
-			HiddenToolbar:         append([]string(nil), p.RemoteDesktop.HiddenToolbar...),
-			MaxFPS:                p.RemoteDesktop.MaxFPS,
-			CloseWindowAction:     p.RemoteDesktop.CloseWindowAction,
-			KeepBackgroundFullFPS: p.RemoteDesktop.KeepBackgroundFullFPS,
-			AutoPiPOnMinimize:     p.RemoteDesktop.AutoPiPOnMinimize,
-			PanelHosts:            append([]string(nil), p.RemoteDesktop.PanelHosts...),
-		},
+		RemoteDesktop: p.RemoteDesktop.Clone(),
 		Composer: DeviceComposerPreferences{
 			LastProjectID: p.Composer.LastProjectID,
 			ProjectUsedAt: maps.Clone(p.Composer.ProjectUsedAt),
@@ -194,15 +184,7 @@ func ApplyDevicePreferences(dst *Preferences, d DevicePreferences) {
 	dst.Developer.LayoutGuides = d.Developer.LayoutGuides
 	dst.Developer.MetalHUD = d.Developer.MetalHUD
 	dst.Developer.MetalHUDLayout = d.Developer.MetalHUDLayout
-	dst.RemoteDesktop = RemoteDesktopPreferences{
-		QuickInputs:           append([]RDQuickInput(nil), d.RemoteDesktop.QuickInputs...),
-		HiddenToolbar:         append([]string(nil), d.RemoteDesktop.HiddenToolbar...),
-		MaxFPS:                d.RemoteDesktop.MaxFPS,
-		CloseWindowAction:     d.RemoteDesktop.CloseWindowAction,
-		KeepBackgroundFullFPS: d.RemoteDesktop.KeepBackgroundFullFPS,
-		AutoPiPOnMinimize:     d.RemoteDesktop.AutoPiPOnMinimize,
-		PanelHosts:            append([]string(nil), d.RemoteDesktop.PanelHosts...),
-	}
+	dst.RemoteDesktop = d.RemoteDesktop.Clone()
 	dst.Composer.LastProjectID = d.Composer.LastProjectID
 	dst.Composer.ProjectUsedAt = maps.Clone(d.Composer.ProjectUsedAt)
 	dst.Tasks, dst.Workflows = d.Tasks.Clone(), d.Workflows

@@ -110,6 +110,7 @@ type PhoneShellState struct {
 	NewTask                NewMobileTaskDraft
 	NewTaskBranches        NewMobileTaskBranchState
 	NavAnimating           bool
+	leftPanel              string // the workspace the user went back from, by its block
 	NewTaskProjectExpanded bool
 	// WorkflowsPage has the Tasks tab show its second page: the runs and the
 	// Workflows.
@@ -228,6 +229,7 @@ type ClosedSideChatDraftSnapshot struct {
 	EngineOverride           string
 	ModelOverride            string
 	EffortOverride           string
+	ServiceTierOverride      string
 	SandboxOverride          string
 	ContextWindowOverride    string
 	AlwaysThinkingOverride   *bool
@@ -432,9 +434,7 @@ type Host interface {
 	SelectProjectForPane(blockID, projectID string)
 	ForceRefreshSession(sessionID string)
 	OpenTurnDiffPreview(blockID, sessionID string, tx locales.Messages)
-	CloseOrchestratorPaneBlock(blk *kit.UIBlock)
 	RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32)
-	RenderOrchestratorPaneBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock)
 
 	RootCompanionParentID(sessionID string) string
 	PruneSideChatTabs(blockID string) bool
@@ -469,6 +469,7 @@ type Host interface {
 	GitPanelToggleSoftWrap(blockID string)
 	GitPanelSoftWrap(blockID string) bool
 	GitSummary(sid, root, baseRef string, force bool) (kongrpc.FSGitSummaryOutput, bool, string)
+	LastGitSummary(sid, root, baseRef string) kongrpc.FSGitSummaryOutput
 
 	DestroyPanelSelection(blockID string)
 	AttachPanelSelectable(c *ui.Context, rpID string, source kit.TextSelectionSource, col ui.Element)

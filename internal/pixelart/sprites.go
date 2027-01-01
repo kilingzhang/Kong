@@ -480,12 +480,7 @@ func RenderChoiceBackdrop(c *ui.Context, dark bool, p Palette) ui.Element {
 	return el
 }
 
-func RenderPendingBeacon(c *ui.Context, size float32, dark bool, p Palette) ui.Element {
-	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
-	sat := secondary
-	if dark {
-		sat = tertiary.Mix(ui.RGB(255, 255, 255), 0.35)
-	}
+func RenderPendingBeacon(c *ui.Context, size float32, col ui.Color) ui.Element {
 	n := 7
 	var grid []string
 	if size <= 11 {
@@ -517,23 +512,13 @@ func RenderPendingBeacon(c *ui.Context, size float32, dark bool, p Palette) ui.E
 		ox := r.X + float32(math.Round(float64((r.W-px*float32(n))*0.5)))
 		oy := r.Y + float32(math.Round(float64((r.H-px*float32(n))*0.5)))
 		for row := 0; row < n; row++ {
-			for col := 0; col < n; col++ {
-				var colr ui.Color
-				switch grid[row][col] {
-				case 'P':
-					colr = primary
-				case 'V':
-					colr = secondary.Alpha(0.92)
-				case 'T':
-					colr = tertiary
-				case 'S':
-					colr = sat
-				default:
+			for at := 0; at < n; at++ {
+				if grid[row][at] == '.' {
 					continue
 				}
-				x := ox + float32(col)*px
+				x := ox + float32(at)*px
 				y := oy + float32(row)*px
-				pt.Fill(ui.Rect{X: x, Y: y, W: px, H: px}, colr, 0)
+				pt.Fill(ui.Rect{X: x, Y: y, W: px, H: px}, col, 0)
 			}
 		}
 	})

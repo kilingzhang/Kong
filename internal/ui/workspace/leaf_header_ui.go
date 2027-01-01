@@ -69,7 +69,7 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 	if hc == nil || hc.blk == nil || hc.blk.Kind == kit.BlockKindRightPanel {
 		return
 	}
-	if w.UsesPhoneSessionRoot() && !w.NavA.PhoneOnSessionList && hc.geo.isTiled && !hc.vis.isCreationPane && !hc.vis.isSideChatPane {
+	if w.UsesPhoneSessionRoot() && hc.geo.isTiled && !hc.vis.isCreationPane && !hc.vis.isSideChatPane {
 		return
 	}
 	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
@@ -169,7 +169,7 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 		w.bindPhoneLeafHeaderSwipe(c, hdr, hc)
 	}
 	if fadeContent {
-		hdr.Opacity(0.75)
+		kit.DimPane(c, hdr, 0.75)
 	}
 	hdr.Children(func() {
 		phonePrimaryID := ""
@@ -286,7 +286,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 			}
 			if unreadBell {
 				ui.Box(c.Key("term-bell-dot-" + blk.ID)).Center().Shrink(0).Children(func() {
-					kit.RenderPixelPendingBeacon(c, 8, t.Dark, p)
+					kit.RenderPixelPendingBeacon(c, 8, kit.WaitingColor(t.Dark))
 				})
 			}
 		} else if hc.mode.isDockedWBChat {

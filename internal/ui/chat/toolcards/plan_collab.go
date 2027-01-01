@@ -17,8 +17,12 @@ func (ctrl *Controller) prepareImageViewCard(c *ui.Context, args cardPrepArgs) C
 	if view == nil || view.Target.Path == "" {
 		return CardPrep{}
 	}
-	rel := kit.FirstNonEmptyString(kit.RelPath(projectRoot, item.Query), item.Query)
 	target := view.Target
+	path := item.Query
+	if item.Kind != "image_view" {
+		path = target.Path
+	}
+	rel := kit.FirstNonEmptyString(kit.RelPath(projectRoot, path), path)
 	services := c.Services()
 	openSplit := func() {
 		ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, target)

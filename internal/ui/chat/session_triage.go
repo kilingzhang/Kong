@@ -81,13 +81,23 @@ func (a *Controller) rankedAttentionSessions() []agentproto.Session {
 		rank int
 	}
 	var ranked []rankedSess
-	for _, sess := range a.State.Index.Sessions {
-		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() ||
-			a.hiddenSession(sess) || IsUntouchedEmptySession(sess) || !a.AgentIsSessionInScope(sess) {
+	rows := a.AgentSessionRows()
+	for sess := range a.AgentRowSessions() {
+		if sess.SettledAt != nil || IsUntouchedEmptySession(*sess) || !a.AgentIsSessionInScope(*sess) {
 			continue
 		}
-		if r, ok := a.attentionRank(sess); ok {
-			ranked = append(ranked, rankedSess{sess: sess, rank: r})
+		best, rank, asks := *sess, attentionRankNone, false
+		if r, ok := a.attentionRank(*sess); ok {
+			rank, asks = r, true
+		}
+		// A question of a helper counts for the row, and is the chat to open.
+		if helper, ok := a.AgentFindSession(rows.Helpers(sess.ID).WaitingID); ok {
+			if r, ok := a.attentionRank(helper); ok && r < rank {
+				best, rank, asks = helper, r, true
+			}
+		}
+		if asks {
+			ranked = append(ranked, rankedSess{sess: best, rank: rank})
 		}
 	}
 	slices.SortStableFunc(ranked, func(x, y rankedSess) int {
@@ -121,12 +131,11 @@ func (a *Controller) nextTriageTargetAfterSettle(skipIDs []string) string {
 		}
 	}
 	var fallback []agentproto.Session
-	for _, sess := range a.State.Index.Sessions {
-		if skip[sess.ID] || sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() ||
-			a.hiddenSession(sess) || IsUntouchedEmptySession(sess) || !a.AgentIsSessionInScope(sess) {
+	for sess := range a.AgentRowSessions() {
+		if skip[sess.ID] || sess.SettledAt != nil || IsUntouchedEmptySession(*sess) || !a.AgentIsSessionInScope(*sess) {
 			continue
 		}
-		fallback = append(fallback, sess)
+		fallback = append(fallback, *sess)
 	}
 	if len(fallback) == 0 {
 		return ""
@@ -304,7 +313,7 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 	}
 
 	canRetry := ok && !sess.HasActiveWork() && !sess.IsProviderNativeSubagent()
-	canSettle := ok && !sess.HasActiveWork() && sess.SettledAt == nil
+	canSettle := ok && !sess.HasActiveWork() && a.AgentSessionRows().Helpers(sess.ID).Working == 0 && sess.SettledAt == nil
 	if ok && (kit.SessionHasActiveTurnStall(sess) || (sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0)) {
 		title := tx.SidebarPreviewStalled()
 		snippet, snippetMarkdown := previewRunningSnippet(sv, summary, digestMd)

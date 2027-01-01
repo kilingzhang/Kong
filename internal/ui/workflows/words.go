@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"regexp"
 	"strings"
 
 	"kong/internal/agentproto"
@@ -265,9 +266,15 @@ func firstLine(s string) string {
 	return ""
 }
 
-// plainLine is the first line of what an agent wrote, without the marks of its
-// Markdown: a line on a card or in a list is read, not rendered.
-func plainLine(s string) string { return firstLine(agentproto.PlainDigestText(s)) }
+// plainLine is the first line of a text without the marks of its Markdown: a
+// line on a card or in a list is read, not rendered.
+func plainLine(s string) string {
+	line := firstLine(agentproto.PlainDigestText(s))
+	return line[len(lineMarks.FindString(line)):]
+}
+
+// lineMarks make a line a heading, a quote, or an item.
+var lineMarks = regexp.MustCompile(`^(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?)+`)
 
 // stageName names a task stage. The usual ones are translated; a project's
 // own have the name the user gave them.

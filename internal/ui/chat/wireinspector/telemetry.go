@@ -43,7 +43,7 @@ func (c *Controller) RenderBlock(
 
 	root := ui.Column(ctx.Key("wire-root-" + blk.ID)).Fill().MinHeight(0).MinWidth(0)
 	if fadeContent {
-		root.Opacity(0.75)
+		kit.DimPane(ctx, root, 0.75)
 	}
 	root.Children(func() {
 		ui.Column(ctx.Key("wire-hdr-"+blk.ID)).FillWidth().Padding(10, 14, 0, 14).Gap(10).Shrink(0).Children(func() {

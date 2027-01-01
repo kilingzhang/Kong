@@ -454,6 +454,7 @@ func (s *Service) Close() error {
 	}
 	s.clearAllSharedMCPAttachments()
 	s.closeAutoArchiveManager()
+	s.closeHelperSweep()
 	s.closeScheduledTasksManager()
 	s.closeBots()
 	s.clearCachedCodexModels()

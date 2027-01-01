@@ -352,9 +352,7 @@ func (d *pen) doTool(b *board, n *node, do string) {
 		d.ctl.removeNode(b, d.tx, n.ID)
 	case toolOpen:
 		if v := n.visit; v != nil && v.Session != nil && b.entry != nil {
-			if !d.ctl.host.OpenChat(b.entry.ServerID, *v.Session) {
-				d.ctl.host.QueueToast("info", d.tx.FlowSessionGone(), "")
-			}
+			d.ctl.host.OpenChat(b.entry.ServerID, *v.Session)
 		}
 	default:
 		d.act(b, agentproto.FlowAct{Do: do, Node: n.ID})

@@ -770,9 +770,8 @@ func (a *fakeApp) TaskNamed(ref agentproto.IssueRef) (name, title string) {
 func (a *fakeApp) TaskHome() string                                 { return devMac }
 func (a *fakeApp) HasOwner(_ string, o agentproto.FlowOwner) bool   { return o.ID != "gone" }
 func (a *fakeApp) Doing(_ string, ref agentproto.SessionRef) string { return a.doing[ref.SessionID] }
-func (a *fakeApp) OpenChat(sid string, ref agentproto.SessionRef) bool {
+func (a *fakeApp) OpenChat(sid string, ref agentproto.SessionRef) {
 	a.opened = append(a.opened, sid+" "+ref.SessionID)
-	return true
 }
 func (a *fakeApp) QueueToast(kind, title, detail string) {
 	a.toasts = append(a.toasts, strings.TrimSuffix(kind+" "+title+": "+detail, ": "))
@@ -784,6 +783,10 @@ func (a *fakeApp) Agents(sid string) []string {
 		return has
 	}
 	return []string{agentproto.EngineCodex, agentproto.EngineClaude, agentproto.EngineGrok}
+}
+
+func (a *fakeApp) ModelWords(_ string, who agentproto.FlowAgent) string {
+	return strings.Trim(who.Model+" · "+who.Effort, " ·")
 }
 
 // RenderAgentFields reads every field the app's picker reads, and a press on

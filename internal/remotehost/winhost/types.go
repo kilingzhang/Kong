@@ -112,6 +112,23 @@ type EncoderState struct {
 	Refused string
 }
 
+// InputCount tells how much input Windows did not take so far.
+type InputCount struct {
+	Refused int64
+	// Why is the reason of the last time.
+	Why string
+}
+
+// ReachState tells about Kong's helper (internal/remotehost/reach).
+type ReachState struct {
+	// Ready is true when the helper answers.
+	Ready bool
+	// Needed is true while the screen shows a lock screen or Windows' question
+	// about administrator rights, where nothing but the helper gets, and just
+	// after a window of an administrator's program took no input.
+	Needed bool
+}
+
 type Frame struct {
 	Data           []byte
 	Codec          Codec
@@ -133,6 +150,12 @@ type PrivacyState struct {
 type SecurityState struct {
 	ScreenLocked bool
 	SecureInput  bool
+	// PasswordFor is the program that takes a password typed now, by its path.
+	// It is empty when none does, or when that is not known.
+	PasswordFor string
+	// PasswordOpen is true while the program that took a password last still
+	// shows a window. It lets go of the keyboard while it checks one.
+	PasswordOpen bool
 }
 
 type ClipboardSnapshot struct {

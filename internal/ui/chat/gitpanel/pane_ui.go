@@ -56,7 +56,7 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 
 	col := ui.Column(ctx.Key("git-changes-" + blockID)).Fill().MinWidth(0).MinHeight(0)
 	if fadeContent {
-		col.Opacity(0.75)
+		kit.DimPane(ctx, col, 0.75)
 	}
 	col.Children(func() {
 		if gp.RootPath == "" {
@@ -379,6 +379,7 @@ func (c *Controller) renderBaseSelector(ctx *ui.Context, rc *renderCtx, effBase,
 			panel.Margin(4, 0, 0, 0).Padding(4).Radius(10).MinWidth(180).MaxHeight(260).
 				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.24))
+			kit.ApplyAttachedPopoverMotion(ctx, panel)
 			ui.Scroll(ctx.Key("git-changes-base-popup-scroll")).Shrink(1).MinHeight(0).Children(func() {
 				seen := map[string]bool{}
 				addBaseOpt := func(val, label string) {

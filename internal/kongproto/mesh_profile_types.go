@@ -63,12 +63,12 @@ const SidebarSessionGroupDetached = "-"
 // MeshProfile holds user-personal preferences that follow the account across
 // every interconnected mesh node: language, themes and typography, terminal
 // rendering, shared prompt suggestions, usage and archive policy, per-project
-// composer choices, and personal relays. Screen layout, notifications,
-// shortcuts, updates, developer overlays, terminal interaction behavior,
-// remote-desktop viewer options, and the composer's last project are owned per
-// installation by prefs.DevicePreferences and never replicate. It intentionally
-// excludes machine-local binary paths, local service URLs, and credentials
-// (those belong exclusively in NodeConfig).
+// composer choices, the rows of keys changed in remote control, and personal
+// relays. Screen layout, notifications, shortcuts, updates, developer overlays,
+// terminal interaction behavior, remote-desktop viewer options, and the
+// composer's last project are owned per installation by prefs.DevicePreferences
+// and never replicate. It intentionally excludes machine-local binary paths,
+// local service URLs, and credentials (those belong exclusively in NodeConfig).
 type MeshProfile struct {
 	Version         int                 `json:"version"`
 	Revision        uint64              `json:"revision"`
@@ -82,6 +82,9 @@ type MeshProfile struct {
 	Archive         MeshArchiveConfig   `json:"archive"`
 	Composer        MeshComposerPrefs   `json:"composer"`
 	Network         MeshNetworkConfig   `json:"network"`
+	// RemoteKeys are the rows of keys that the user changed in remote control,
+	// each a whole row, by the app it belongs to.
+	RemoteKeys map[string][]RemoteKey `json:"remote_keys,omitempty"`
 }
 
 // MeshNetworkConfig holds personal, mesh-wide P2P relay preferences replicated
@@ -108,7 +111,6 @@ type MeshInterfaceConfig struct {
 	// per-device in NodeConfig.Integrations.FavoriteModels). Retained only for
 	// legacy JSON decoding during one-time origin-host adoption and cleared during normalization.
 	FavoriteModels []string `json:"favorite_models,omitempty"`
-	FastMode       bool     `json:"fast_mode,omitempty"`
 	// OnboardingCompleted is deprecated on MeshProfile (onboarding state is now
 	// strictly per-device in NodeConfig on desktop and bootstrap_gateways.json on
 	// mobile). Retained only for legacy JSON decoding and cleared during normalization.
@@ -169,6 +171,7 @@ type MeshComposerProjectSelection struct {
 	Engine             string `json:"engine,omitempty"`
 	Model              string `json:"model,omitempty"`
 	Effort             string `json:"effort,omitempty"`
+	ServiceTier        string `json:"service_tier,omitempty"`
 	ContextWindow      string `json:"context_window,omitempty"`
 	AlwaysThinking     *bool  `json:"always_thinking,omitempty"`
 	Ultracode          bool   `json:"ultracode,omitempty"`

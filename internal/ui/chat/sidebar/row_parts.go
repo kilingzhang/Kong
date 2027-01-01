@@ -49,6 +49,16 @@ type sidebarRowWorkFlags struct {
 	botSource          *BotSourceInfo
 }
 
+// sidebarRowHelpers is what a row says about the work between chats.
+type sidebarRowHelpers struct {
+	// asks is the helper with the question the row shows, which a press opens.
+	asks string
+	// help says how far the work is that others do for the chat.
+	help string
+	// owner names what a helper that search found works for.
+	owner string
+}
+
 type sidebarRowFrameFlags struct {
 	rowHovered bool
 	showAction bool
@@ -87,6 +97,7 @@ type sidebarRowRenderCtx struct {
 	reopenSize       float32
 	pendingCount     int
 	pendingApprovals int
+	works            sidebarRowHelpers
 	// room says that the row stands for a hive.
 	room           bool
 	recentPosition int
@@ -191,14 +202,19 @@ func (s *Controller) buildSidebarSessionRowElement(
 			s.shelves.HoverCard.RowHovered = true
 			s.shelves.HoverCard.CloseAt = time.Time{}
 		}
-		if elapsed := c.Now().Sub(s.shelves.HoverCard.Since); elapsed < HoverCardDelay {
-			c.After(HoverCardDelay - elapsed)
+		if row.PressedInside() {
+			s.shelves.HoverCard.Pressed = true
 		}
-		rc.previews.bindHoverAnchor(s, sess.ID, row)
-		rc.previews.hover = &sidebarHoverCardRequest{session: sess}
+		if !s.shelves.HoverCard.Pressed {
+			if elapsed := c.Now().Sub(s.shelves.HoverCard.Since); elapsed < HoverCardDelay {
+				c.After(HoverCardDelay - elapsed)
+			}
+			rc.previews.bindHoverAnchor(s, sess.ID, row)
+			rc.previews.hover = &sidebarHoverCardRequest{session: sess}
+		}
 	} else if s.shelves.HoverCard.SessionID == sess.ID {
 		s.shelves.HoverCard.RowHovered = false
-		if c.Now().Sub(s.shelves.HoverCard.Since) < HoverCardDelay {
+		if s.shelves.HoverCard.Pressed || c.Now().Sub(s.shelves.HoverCard.Since) < HoverCardDelay {
 			s.shelves.HoverCard = SidebarHoverCardState{}
 		} else {
 			rc.previews.bindHoverAnchor(s, sess.ID, row)
@@ -241,9 +257,12 @@ func (s *Controller) buildSidebarSessionRowElement(
 				s.shelves.SidebarRecentPosition = rc.recentPosition
 			}
 			s.h.EnterPhoneThreadView()
-			if sess.ArchivedAt != nil || sess.Status == "archived" {
+			switch {
+			case rc.works.asks != "" && rc.works.asks != s.h.ActiveSidebarSessionID():
+				s.h.BindActivePaneToSession(rc.works.asks)
+			case sess.ArchivedAt != nil || sess.Status == "archived":
 				s.h.OpenSessionFromSearch(sess.ID)
-			} else {
+			default:
 				s.h.BindActivePaneToSession(sess.ID)
 			}
 		}
@@ -298,248 +317,6 @@ func (s *Controller) buildSidebarSessionRowElement(
 		}
 	})
 	return row, press
-}
-
-func (s *Controller) buildSidebarSessionPinMenuItems(sess agentproto.Session, tx locales.Messages) []kit.ActionSheetItem {
-	pinLbl, pinShort := tx.AgentPinSession(), tx.SessionMenuPin()
-	pinMenuIc := kit.AgentPinIcon
-	if sess.PinnedAt != nil {
-		pinLbl, pinShort = tx.AgentUnpinSession(), tx.SessionMenuUnpin()
-		pinMenuIc = kit.AgentPinSlashIcon
-	}
-	items := []kit.ActionSheetItem{{
-		Label: pinLbl,
-		Quick: 3,
-		Short: pinShort,
-		Icon:  &pinMenuIc,
-		Run:   func() { s.h.ToggleSessionPin(sess.ID) },
-	}}
-	if sess.PinnedAt == nil {
-		return items
-	}
-	canUp, canDown := s.h.PinnedSessionMoveBounds(sess.ID)
-	moveUpIc := kit.RDChevronUpIcon
-	moveDownIc := kit.RDChevronDownIcon
-	return append(items,
-		kit.ActionSheetItem{
-			Label: tx.AgentMovePinUp(),
-			Icon:  &moveUpIc,
-			Run: func() {
-				if canUp {
-					s.h.MovePinnedSession(sess.ID, -1)
-				} else {
-					s.h.ShowActionBlockedToast(tx.AgentMovePinUp(), tx.AgentPinMoveBlockedTop())
-				}
-			},
-		},
-		kit.ActionSheetItem{
-			Label: tx.AgentMovePinDown(),
-			Icon:  &moveDownIc,
-			Run: func() {
-				if canDown {
-					s.h.MovePinnedSession(sess.ID, 1)
-				} else {
-					s.h.ShowActionBlockedToast(tx.AgentMovePinDown(), tx.AgentPinMoveBlockedBottom())
-				}
-			},
-		},
-	)
-}
-
-func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCtx) []kit.ActionSheetItem {
-	tx, sess, proj := rc.tx, rc.sess, rc.proj
-	keyPrefix := rc.keyPrefix
-	hasProj := rc.flags.hasProj
-	singleProjFiltered, turnRunning := rc.work.singleProjFiltered, rc.work.turnRunning
-	services := c.Services()
-	settleIc := kit.AgentSettleCheckIcon
-	if sess.SettledAt != nil {
-		settleIc = kit.AgentResetIcon
-	}
-	filterIc := kit.AgentListFilterIcon
-	copyMenuIc := kit.CopyIcon
-	sessionMenuItems := s.buildSidebarSessionPinMenuItems(sess, tx)
-	var unreadIDs []string
-	if rc.rowRole == rowFamilyParent {
-		unreadIDs = agentproto.ResolveSessionFamilyUnreadIDs(s.h.IndexSessions(), s.h.SidebarSessionGroups(), sess.ID)
-	}
-	hasUnreadChildren := rc.rowRole == rowFamilyParent && (len(unreadIDs) > 1 || (len(unreadIDs) == 1 && unreadIDs[0] != sess.ID))
-	addMarkFamilyRead := func() {
-		markReadIc := kit.AgentMarkReadIcon
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: tx.AgentMarkFamilyRead(),
-			Icon:  &markReadIc,
-			Run: func() {
-				s.h.SetSessionUnread(sess.ID, false)
-			},
-		})
-	}
-	if !turnRunning {
-		settleLbl := tx.AgentSettleSession()
-		if sess.SettledAt != nil {
-			settleLbl = tx.AgentReopenSession()
-		}
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: settleLbl,
-			Quick: 1,
-			Icon:  &settleIc,
-			Run: func() {
-				s.h.ToggleSessionSettled(sess.ID)
-			},
-		})
-		if hasUnreadChildren {
-			addMarkFamilyRead()
-			if !sess.HasUnread {
-				unreadIc := kit.AgentMarkUnreadIcon
-				sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-					Label: tx.AgentMarkSessionUnread(),
-					Icon:  &unreadIc,
-					Run: func() {
-						s.h.SetSessionUnread(sess.ID, true)
-					},
-				})
-			}
-		} else {
-			unreadLbl, unreadShort := tx.AgentMarkSessionUnread(), tx.SessionMenuUnread()
-			unreadIc := kit.AgentMarkUnreadIcon
-			if sess.HasUnread {
-				unreadLbl, unreadShort = tx.AgentMarkSessionRead(), tx.SessionMenuRead()
-				unreadIc = kit.AgentMarkReadIcon
-			}
-			sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-				Label: unreadLbl,
-				Quick: 4,
-				Short: unreadShort,
-				Icon:  &unreadIc,
-				Run: func() {
-					s.h.ToggleSessionUnread(sess.ID)
-				},
-			})
-		}
-	} else if hasUnreadChildren {
-		addMarkFamilyRead()
-	}
-	if _, isGrouped := s.isGroupedChildSession(sess.ID); isGrouped {
-		removeFolderIc := kit.AgentFolderRemoveIcon
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: tx.SidebarFamilyRemoveFromFolder(),
-			Icon:  &removeFolderIc,
-			Run: func() {
-				s.h.SetSidebarSessionGroup(sess.ID, "")
-			},
-		})
-	}
-	if hasProj {
-		filterLbl := tx.SidebarFilterByProject(kit.ProjectDisplayName(tx, proj))
-		if singleProjFiltered {
-			filterLbl = tx.SidebarShowAllProjects()
-		}
-		projID := proj.ID
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: filterLbl,
-			Icon:  &filterIc,
-			Run: func() {
-				if singleProjFiltered {
-					s.h.ClearProjectFilter()
-				} else {
-					s.h.SetSingleProjectFilter(projID)
-				}
-			},
-		})
-	}
-	if hasProj && proj.RootPath != "" {
-		rootPath := proj.RootPath
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: tx.AgentCopyPath(),
-			Icon:  &copyMenuIc,
-			Run: func() {
-				services.WriteClipboard(rootPath)
-				s.h.QueueToast("success", tx.ServerCopied(), "")
-			},
-		})
-	}
-	if copyID := s.h.SessionCopyID(sess); copyID != "" {
-		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-			Label: tx.AgentCopySessionID(),
-			Icon:  &copyMenuIc,
-			Run: func() {
-				services.WriteClipboard(copyID)
-				s.h.QueueToast("success", tx.ServerCopied(), "")
-			},
-		})
-	}
-	sessionMenuItems = append(sessionMenuItems, s.buildSidebarSessionTailMenuItems(sess, tx, keyPrefix, turnRunning)...)
-	return sessionMenuItems
-}
-
-func (s *Controller) buildSidebarSessionTailMenuItems(sess agentproto.Session, tx locales.Messages, keyPrefix string, turnRunning bool) []kit.ActionSheetItem {
-	renameIc := kit.WSEditIcon
-	regenIc := kit.AgentSparkIcon
-	forkIc := kit.AgentForkIcon
-	archiveIc := kit.AgentArchiveIcon
-	regenLbl := tx.AgentRegenerateTitle()
-	if sess.TitlePending {
-		regenLbl = tx.AgentRegeneratingTitle()
-	}
-	items := []kit.ActionSheetItem{
-		{
-			Label: tx.AgentRenameSession(),
-			Icon:  &renameIc,
-			Run: func() {
-				s.search.RenamingSessionID = sess.ID
-				s.search.RenamingSessionSource = keyPrefix
-				// The field edits the title the user reads. It keeps the stored
-				// value as the unchanged baseline, so confirming a legacy title
-				// that still carries wire text stores the readable form.
-				s.search.RenameOriginalTitle = sess.Title
-				s.search.RenameDraft = s.h.SessionTitleText(sess.Title)
-			},
-		},
-		{
-			Label: regenLbl,
-			Icon:  &regenIc,
-			Run: func() {
-				if reason := s.h.TitleRegenBlockedReason(tx, sess); reason != "" {
-					s.h.ShowActionBlockedToast(tx.AgentRegenerateTitle(), reason)
-				} else {
-					s.h.RegenerateSessionTitle(sess.ID)
-				}
-			},
-		},
-		{
-			Label: tx.AgentTurnForkAction(),
-			Icon:  &forkIc,
-			Run: func() {
-				s.h.ForkSession(sess.ID, "")
-			},
-		},
-	}
-	if sess.IsBotWork() && sess.ShowInSessions {
-		botIc := kit.BotIcon
-		items = append(items, kit.ActionSheetItem{
-			Label: tx.BotsWorkMoveToBot(),
-			Icon:  &botIc,
-			Run: func() {
-				s.h.SetSessionShowInSessions(sess.ID, false)
-			},
-		})
-	}
-	if !turnRunning {
-		items = append(items,
-			kit.ActionSheetItem{Separator: true},
-			kit.ActionSheetItem{
-				Label:       tx.AgentArchiveSession(),
-				Quick:       2,
-				Short:       tx.CatArchive(),
-				Icon:        &archiveIc,
-				Destructive: true,
-				Run: func() {
-					s.h.RequestArchiveWithCheck(sess.ID)
-				},
-			},
-		)
-	}
-	return items
 }
 
 func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *sidebarRowRenderCtx, pressed bool) {
@@ -672,8 +449,7 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 		}
 		titleRow.Children(func() {
 			if statusTip != "" {
-				ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(6, 6).Radius(3).
-					Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
+				kit.RenderStatusDot(c.Key(keyPrefix+"unread-"+sess.ID), 6, statusTone).Label(statusTip).Tooltip(statusTip)
 			}
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
 				lbl := s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
@@ -795,7 +571,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 	}
 
 	botSourceTag := func() {
-		if rc.work.botSource == nil {
+		if rc.work.botSource == nil || rc.works.owner != "" {
 			return
 		}
 		tip := tx.SidebarFromBot(rc.work.botSource.Name)
@@ -809,6 +585,24 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 		})
 	}
 
+	// What a helper that search found works for, or what is done for the chat
+	// right now, says more than its branch.
+	note, tip := rc.works.help, ""
+	switch {
+	case rc.works.owner != "":
+		note = tx.HelperInOwner(rc.works.owner)
+		tip = note
+	case note != "" && pendingCount > 0:
+		note, tip = s.rowHelpShort(sess), note // the question takes the room
+	}
+	noteText := func(before string) {
+		text := ui.Text(c, before+note).FontSize(metaFontSize).FontFeatures("tnum").TextColor(sideTones.Meta).
+			SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Translate(0, -0.75)
+		if tip != "" {
+			text.Tooltip(tip)
+		}
+	}
+
 	meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(metaLineH).
 		Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
 	// Two computers take up much of a narrow row. The branch gives way first,
@@ -820,6 +614,9 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 	meta.Children(func() {
 		ui.Row(c).Grow(1).Shrink(20).MinWidth(0).Height(metaLineH).Clip().AlignItems(ui.Center).Gap(5).Children(func() {
 			if subtitle := strings.TrimSpace(rc.searchSubtitle); subtitle != "" {
+				if rc.works.owner != "" {
+					subtitle = note + " · " + subtitle
+				}
 				monogram(rc.monogramSize, rc.monogramRadius)
 				semanticTag()
 				botSourceTag()
@@ -828,13 +625,20 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 					Tooltip(subtitle).Translate(0, -0.75)
 			} else if rc.flags.meta == rowMetaBranch {
 				botSourceTag()
-				if checkout.Label != "" || checkout.IsWorktree {
+				if note != "" {
+					noteText("")
+				} else if checkout.Label != "" || checkout.IsWorktree {
 					checkoutTag(1)
 				}
+			} else if rc.works.owner != "" {
+				// The badge names the project; the words are for the owner.
+				monogram(rc.monogramSize, rc.monogramRadius)
+				semanticTag()
+				noteText("")
 			} else {
 				monogram(rc.monogramSize, rc.monogramRadius)
 				semanticTag()
-				hasCheckout := checkout.Label != "" || checkout.IsWorktree
+				hasCheckout := (checkout.Label != "" || checkout.IsWorktree) && note == ""
 				projTxt := ui.Text(c, projText).FontSize(metaFontSize).FontWeight(kit.WeightRegular).
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
 					Translate(0, -0.75)
@@ -846,6 +650,10 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 					}
 				} else {
 					projTxt.Shrink(1)
+				}
+				if note != "" {
+					projTxt.MinWidth(28).MaxWidth(116).Shrink(4)
+					noteText("·  ")
 				}
 			}
 		})
@@ -884,18 +692,19 @@ func (s *Controller) renderSidebarRowDevices(c *ui.Context, rc *sidebarRowRender
 }
 
 func (s *Controller) renderSidebarPendingBadge(c *ui.Context, rc *sidebarRowRenderCtx, padH, gap, beaconSize float32) {
-	t, tx, sess := rc.t, rc.tx, rc.sess
-	statusColors := rc.statusColors
+	tx, sess := rc.tx, rc.sess
+	statusColors, asker := rc.statusColors, sess
+	if helper, ok := s.h.FindSession(rc.works.asks); ok {
+		asker = helper
+	}
 	badge := tx.AgentSidebarPendingBadge(rc.pendingCount)
 	badgeBg := statusColors.PendingBackground
 	badgeFg := statusColors.Pending
-	if kit.SessionHasPendingUserInput(sess, rc.pendingCount, rc.pendingApprovals) {
-		badgeFg = statusColors.AwaitingInput
-		badgeBg = statusColors.AwaitingInput.Alpha(0.14)
+	if !s.rowAsksApproval(sess, rc.pendingCount, rc.pendingApprovals) {
 		if rc.pendingCount == 1 {
 			badge = tx.SidebarStatusAwaitingInput()
 		}
-	} else if sess.TopPending != nil && sess.TopPending.RiskLevel == agentproto.ApprovalRiskHigh {
+	} else if asker.TopPending != nil && asker.TopPending.RiskLevel == agentproto.ApprovalRiskHigh {
 		badgeBg = statusColors.Failed.Alpha(0.14)
 		badgeFg = statusColors.Failed
 	}
@@ -903,13 +712,12 @@ func (s *Controller) renderSidebarPendingBadge(c *ui.Context, rc *sidebarRowRend
 	if rc.room {
 		// The row's own line says in words what waits.
 		badge, tip = strconv.Itoa(rc.pendingCount), tx.RoomSidebarWaitingFmt(rc.pendingCount)
-		badgeFg, badgeBg = rc.p.Accent, rc.p.Accent.Alpha(0.14)
 	}
 	ui.Row(c.Key(rc.keyPrefix+"pending-"+sess.ID)).
 		Padding(1, padH).Radius(99).Gap(gap).AlignItems(ui.Center).Shrink(0).
 		Background(badgeBg).Border(0.5, badgeFg.Alpha(0.26)).
 		Tooltip(tip).Children(func() {
-		kit.RenderPixelPendingBeacon(c, beaconSize, t.Dark, kit.SidebarStatusSpritePalette(badgeFg))
+		kit.RenderPixelPendingBeacon(c, beaconSize, badgeFg)
 		ui.Text(c, badge).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 			TextColor(badgeFg).SingleLine()
 	})
@@ -921,11 +729,6 @@ func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRe
 	pinW, pinH := rc.pinW, rc.pinH
 	sideTones, statusColors := rc.sideTones, rc.statusColors
 	activelyRunning, waitingBackground := rc.work.activelyRunning, rc.work.waitingBackground
-	if sess.RunningSubagentCount > 0 {
-		ui.Text(c, tx.SidebarSubagentsRunningCount(sess.RunningSubagentCount)).
-			FontSize(kit.Smaller(metaFontSize)).FontWeight(kit.WeightMedium).FontFeatures("tnum").
-			TextColor(statusColors.Running).SingleLine().Shrink(0)
-	}
 	if activelyRunning {
 		startMs := max(sess.UpdatedAt, sess.CreatedAt)
 		if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
@@ -960,7 +763,7 @@ func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRe
 			waitTip = tx.AgentBackgroundTaskStalledTooltip(kit.FormatSidebarDuration(tx, silentFor))
 		}
 		ui.Row(c.Key(keyPrefix + "bg-wait-" + sess.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Tooltip(waitTip).Children(func() {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(waitColor).Shrink(0)
+			kit.RenderStatusDot(c, 6, waitColor)
 			ui.Text(c, tx.SidebarWaiting()).
 				FontSize(metaFontSize).FontWeight(kit.WeightMedium).
 				TextColor(waitColor).SingleLine().Shrink(0)
@@ -969,7 +772,7 @@ func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRe
 		stallColor := statusColors.Pending
 		stallTip := s.h.FormatTurnStallText(tx, c.Now(), sess.TurnStall)
 		ui.Row(c.Key(keyPrefix + "turn-stall-" + sess.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Tooltip(stallTip).Children(func() {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(stallColor).Shrink(0)
+			kit.RenderStatusDot(c, 6, stallColor)
 			ui.Text(c, tx.SidebarStalled()).
 				FontSize(metaFontSize).FontWeight(kit.WeightMedium).
 				TextColor(stallColor).SingleLine().Shrink(0)

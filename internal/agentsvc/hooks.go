@@ -9,22 +9,11 @@ import (
 	"strings"
 )
 
-// SettledTier defines the deterministic cascade priority when a turn settles (P1 -> P2 -> P3 -> P4).
-type SettledTier int
-
+// Canonical BeforeTurnStart order and the priority of the Goal guard.
 const (
-	TierFaultRecovery  SettledTier = 10 // P1: 429 quota / transient failover along FailoverChain
-	TierIntraTurnPhase SettledTier = 20 // P2: Orchestrator plan <-> execute handoff (skips P3 when continuing)
-	TierStopGuard      SettledTier = 30 // P3: Goal Guard [32]
-	TierIdleObserver   SettledTier = 40 // P4: runs only after P1..P3 let the turn rest (the room organizer)
-)
-
-// Canonical BeforeTurnStart order and P3 StopGuard sub-priority constants.
-const (
-	OrderGoal         = 10
-	OrderRoom         = 20
-	OrderOrchestrator = 30
-	OrderWorkflow     = 40
+	OrderGoal     = 10
+	OrderRoom     = 20
+	OrderWorkflow = 40
 
 	GuardPriorityGoal = 32
 )
@@ -32,12 +21,11 @@ const (
 // TurnPlan carries per-turn scheduler overrides and injected context prepared during BeforeTurnStart.
 type TurnPlan struct {
 	ProfileOverride     *agentproto.ExecutionProfile // nil = use UserSelection
-	RuntimeModeOverride string                       // optional per-turn runtime mode override (e.g. "read-only" in planner phases) without mutating sess.RuntimeMode
+	RuntimeModeOverride string                       // optional per-turn runtime mode override (e.g. "read-only") without mutating sess.RuntimeMode
 	AppendContext       []string                     // injected hidden context blocks (delivered via developerInstructions on Codex, user turn on Claude/ACP)
 	UserTurnContext     []string                     // single-turn hidden context delivered in user turn input across all providers (keeps Codex developerInstructions stable for prompt caching)
 	PromptPrefix        string
-	AllowedTools        []string // optional soft-gate narrowing (e.g. ["plan_enter"])
-	IsSchedulerTurn     bool     // true for automatic scheduler continuations; false for user-initiated turns
+	IsSchedulerTurn     bool // true for automatic scheduler continuations; false for user-initiated turns
 	AbortReason         string
 	AbortAsPaused       bool
 }
@@ -63,7 +51,7 @@ type ApprovalRequest struct {
 	Cwd                     string                        `json:"cwd,omitempty"`
 	Arguments               json.RawMessage               `json:"arguments,omitempty"`
 	Changes                 []agentproto.FileChangeMeta   `json:"changes,omitempty"`
-	IsUserInput             bool                          `json:"is_user_input,omitempty"` // AskUserQuestion / userInput is never blocked by soft gates
+	IsUserInput             bool                          `json:"is_user_input,omitempty"` // AskUserQuestion / userInput is never blocked
 	BypassOverride          bool                          `json:"bypass_override,omitempty"`
 	DecisionReason          string                        `json:"decision_reason,omitempty"`
 	SuppressAlwaysAllowRule bool                          `json:"suppress_always_allow_rule,omitempty"`
@@ -118,9 +106,8 @@ type StepEvent struct {
 type SettledDecisionKind string
 
 const (
-	SettledLetRest           SettledDecisionKind = ""
-	SettledContinueTurn      SettledDecisionKind = "continue_turn"
-	SettledRetryWithFailover SettledDecisionKind = "retry_with_failover"
+	SettledLetRest      SettledDecisionKind = ""
+	SettledContinueTurn SettledDecisionKind = "continue_turn"
 	// SettledDeferredToPeers lets a session sleep while work it waits on,
 	// such as its room's, is still in flight; it is woken when that is done.
 	SettledDeferredToPeers SettledDecisionKind = "deferred_to_peers"
@@ -146,7 +133,7 @@ type TurnOutcome struct {
 	DurationMs               int64                       `json:"duration_ms,omitempty"`
 	ActiveProfile            agentproto.ExecutionProfile `json:"active_profile"`
 	GoalCompleted            bool                        `json:"goal_complete_called,omitempty"`
-	ControlSignal            string                      `json:"control_signal,omitempty"` // "plan_exit" | "plan_enter" | "goal_complete"
+	ControlSignal            string                      `json:"control_signal,omitempty"` // "goal_complete" | "bot_say"
 	ControlPayload           json.RawMessage             `json:"control_payload,omitempty"`
 	PeerWorkPending          bool                        `json:"peer_work_pending,omitempty"`
 	DelegatedWakePending     bool                        `json:"delegated_wake_pending,omitempty"`
@@ -174,26 +161,21 @@ func (o TurnOutcome) completed() bool {
 	return strings.EqualFold(strings.TrimSpace(o.Status), "completed")
 }
 
-// SettledAction describes the winning continuation, failover, or rest action from OnTurnSettled.
+// SettledAction describes the winning continuation or rest action from OnTurnSettled.
 type SettledAction struct {
-	Kind            SettledDecisionKind            `json:"kind,omitempty"`
-	Tier            SettledTier                    `json:"tier,omitempty"`
-	GuardPriority   int                            `json:"guard_priority,omitempty"` // e.g. 32 Goal Guard
-	GuardKey        string                         `json:"guard_key,omitempty"`      // idempotency watermark key paired with StateSeq
-	StateSeq        int64                          `json:"state_seq,omitempty"`      // monotonic sequence for (moduleID, guardKey, stateSeq) watermark
-	NextPrompt      string                         `json:"next_prompt,omitempty"`
-	ProfileOverride *agentproto.ExecutionProfile   `json:"profile_override,omitempty"`
-	Handoff         *agentproto.HandoffBundle      `json:"handoff,omitempty"`
-	AppendContext   []string                       `json:"append_context,omitempty"`
-	UserTurnContext []string                       `json:"user_turn_context,omitempty"`
-	TimelineEvent   *agentproto.SchedulerEventMeta `json:"timeline_event,omitempty"`
+	Kind          SettledDecisionKind            `json:"kind,omitempty"`
+	GuardPriority int                            `json:"guard_priority,omitempty"` // e.g. 32 Goal Guard
+	GuardKey      string                         `json:"guard_key,omitempty"`      // idempotency watermark key paired with StateSeq
+	StateSeq      int64                          `json:"state_seq,omitempty"`      // monotonic sequence for (moduleID, guardKey, stateSeq) watermark
+	NextPrompt    string                         `json:"next_prompt,omitempty"`
+	TimelineEvent *agentproto.SchedulerEventMeta `json:"timeline_event,omitempty"`
 }
 
-// SchedulerModule is implemented by built-in Go scheduler packages (Goal, Room, Orchestrator).
+// SchedulerModule is implemented by built-in Go scheduler packages (Goal, Room, Workflow).
 // package agentsvc imports zero subpackages; modules import kong/internal/agentsvc one-way.
 type SchedulerModule interface {
 	ID() string
-	Order() int // BeforeTurnStart execution order: Goal=10, Room=20, Orchestrator=30
+	Order() int // BeforeTurnStart execution order: Goal=10, Room=20, Workflow=40
 	BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *TurnPlan) error
 	OnApprovalRequest(ctx context.Context, s *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error)
 	OnStepObserved(ctx context.Context, s *agentproto.Session, step StepEvent) error
@@ -207,13 +189,13 @@ type PendingWorkInspector interface {
 	HasPendingWork(s *agentproto.Session) bool
 }
 
-// IdleObserver may be implemented by modules that perform zero-token post-settle checks in P4.
+// IdleObserver may be implemented by modules that perform zero-token checks once no guard goes on with the session.
 type IdleObserver interface {
 	OnSessionIdle(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) error
 }
 
 // HookChain coordinates ordered BeforeTurnStart, synchronous OnApprovalRequest, OnStepObserved,
-// and the strict P1 -> P2 -> P3 -> P4 OnTurnSettled cascade with idempotency watermarks.
+// and OnTurnSettled: the guards first, with idempotency watermarks, then the idle observers.
 type HookChain interface {
 	Register(mod SchedulerModule)
 	Modules() []SchedulerModule
@@ -222,7 +204,6 @@ type HookChain interface {
 	RunOnStepObserved(ctx context.Context, s *agentproto.Session, step StepEvent) error
 	RunOnTurnSettled(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) (SettledAction, error)
 	ResetSessionWatermarks(sessionID string)
-	ClearSessionFailover(sessionID string)
 	// RunOnTurnStartFailed tells the IdleObservers of a session that its
 	// turn could not even start, as a failed turn, so a room learns its
 	// member cannot go on. Nothing is retried or continued from here.
@@ -230,7 +211,7 @@ type HookChain interface {
 }
 
 // SlashCommandResult describes the outcome of an injected all-engine slash command handler
-// (/goal, /orchestrator, /orc) without importing scheduler subpackages into agentsvc.
+// (/goal) without importing scheduler subpackages into agentsvc.
 type SlashCommandResult struct {
 	Handled       bool
 	Session       agentproto.Session
@@ -242,11 +223,7 @@ type SlashCommandResult struct {
 // SlashCommandHandler intercepts and applies a slash command across any active engine.
 type SlashCommandHandler func(ctx context.Context, sessionID, prompt string, hasNonText bool) (SlashCommandResult, error)
 
-// UserInterjectionHandler notifies an active scheduler (such as Orchestrator during execute)
-// when the user sends a follow-up message mid-turn without hard-killing subprocesses.
-type UserInterjectionHandler func(sessionID, text string)
-
-// SchedulerHost exposes kernel session, profile, worktree, MCP gateway, and event operations
+// SchedulerHost exposes kernel session, worktree, MCP gateway, and event operations
 // to built-in scheduler modules without circular imports.
 type SchedulerHost interface {
 	StateDir() string
@@ -254,11 +231,9 @@ type SchedulerHost interface {
 	FindSessionAny(sessionID string) (agentproto.Session, agentproto.Project, bool)
 	ChildSessions(parentSessionID string) []agentproto.Session
 	UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error)
-	ResolveProfile(slotOrID string, parent agentproto.Session) (agentproto.ExecutionProfile, error)
-	WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error
+	WakeSession(ctx context.Context, sessionID, prompt string) error
 	InterruptSession(ctx context.Context, sessionID string) error
 	CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error
-	SessionDiffAndCommands(sessionID string) (unifiedDiff string, recent []agentproto.CommandSummary, touchedFiles []string)
 	EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta)
 	Gateway() MCPGateway
 	Worktrees() WorktreeManager
@@ -269,13 +244,6 @@ type SchedulerHost interface {
 // session that is finishing background work or awaiting a wakeup as idle.
 type SessionWorkHost interface {
 	SessionHasActiveWork(sessionID string) bool
-}
-
-// InternalSteerHost is an optional SchedulerHost extension allowing built-in scheduler modules
-// (such as Orchestrator) to deliver hidden scheduler directives (e.g. [plan review due]) into a
-// live running turn without creating a visible user chat bubble.
-type InternalSteerHost interface {
-	InjectInternalSteer(ctx context.Context, sessionID, text string) error
 }
 
 // GoalStateEmitter is an optional SchedulerHost extension allowing the Goal module

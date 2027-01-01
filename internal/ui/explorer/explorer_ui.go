@@ -55,7 +55,7 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	ex.host.SetExplorerServerID(blk.ID, sid)
 	if root == "" {
 		hasGallery := kit.PreviewDemoRoot() != ""
-		ex.renderEmptyCard(c, p, tx, kit.ExplorerIcon, tx.ExplorerEmptyTitle(), tx.ExplorerEmptyBody(), func() {
+		ex.renderEmptyCard(c, p, tx, kit.IconRef{}, tx.ExplorerEmptyTitle(), tx.ExplorerEmptyBody(), func() {
 			if hasGallery {
 				ex.renderShellBtn(c, p, "explorer-gallery-"+blk.ID, kit.ExplorerIcon, tx.PaletteCmdPreviewGallery(), func() {
 					ex.openExplorerInWorkspace(blk.ID, kit.PreviewDemoRoot())
@@ -822,7 +822,7 @@ func (ex *Controller) renderExplorerTreePane(c *ui.Context, rc *explorerRenderCt
 				})
 			}
 		}
-		ex.renderEmptyCard(c, p, tx, kit.FolderIcon, tx.ExplorerNoFiles(), pathfmt.ShortenHome(root), emptyActions)
+		ex.renderEmptyCard(c, p, tx, kit.IconRef{}, tx.ExplorerNoFiles(), pathfmt.ShortenHome(root), emptyActions)
 		return
 	}
 

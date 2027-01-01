@@ -23,19 +23,20 @@ type cardVisFlags struct {
 
 // cardExtraVisItem identifies one optional thread-details section; the visible
 // set is stored as a bitmask so the layout state does not accumulate booleans.
-type cardExtraVisItem uint8
+type cardExtraVisItem uint16
 
 const (
 	cardExtraTasks cardExtraVisItem = 1 << iota
 	cardExtraServers
 	cardExtraAutomations
-	cardExtraLineage
+	cardExtraOwner
+	cardExtraHelpers
 	cardExtraSideChats
 	cardExtraUsageLimits
 	cardExtraContextWindow
 )
 
-type cardExtraVisFlags uint8
+type cardExtraVisFlags uint16
 
 func (f cardExtraVisFlags) has(item cardExtraVisItem) bool { return f&cardExtraVisFlags(item) != 0 }
 
@@ -51,7 +52,6 @@ type cardDataFlags struct {
 	hasProj       bool
 	sumLoading    bool
 	hasSession    bool
-	hasParentSess bool
 	canCreateChat bool
 }
 
@@ -73,12 +73,13 @@ type cardLayoutState struct {
 	servers         []LocalDevServerEntry
 	services        []agentproto.SessionService
 	serviceBadge    bool // the smaller cards have no room for the list
-	orcState        *agentproto.OrchestratorState
 	goalState       *agentproto.GoalState
 	claudeCrons     []agentproto.ClaudeCronJob
 	boundSchedTasks []agentchat.TaskOnServer
-	parentSess      agentproto.Session
-	childSubagents  []agentproto.Session
+	owner           OwnerRow
+	runs            []agentproto.Session // of the schedule that opened the chat
+	runsTotal       int
+	helpers         helperGroups
 	sideChats       []agentproto.Session
 	vis             cardVisFlags
 	extraVis        cardExtraVisFlags
@@ -107,6 +108,8 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 		st.Layout.ActiveVisibleCount = LineageInitialCount
 		st.Layout.PrevVisibleCount = LineageInitialCount
 		st.Layout.SideChatsVisibleCount = LineageInitialCount
+		st.Layout.RunsVisibleCount = LineageInitialCount
+		st.Layout.RunsScroll.Y = 0
 		st.Layout.ActiveScroll.Y = 0
 		st.Layout.PrevScroll.Y = 0
 		st.Layout.SideChatsScroll.Y = 0
@@ -150,11 +153,6 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 	out.serviceBadge = density != DensityFull && serversVis && out.sess.HasRunningServices()
 
 	if density == DensityFull && out.dataFlags.hasSession {
-		if out.sv.Orchestrator != nil && out.sv.Orchestrator.Enabled {
-			out.orcState = out.sv.Orchestrator
-		} else if out.sess.Schedulers.Orchestrator != nil && out.sess.Schedulers.Orchestrator.Enabled {
-			out.orcState = out.sess.Schedulers.Orchestrator
-		}
 		if out.sess.Schedulers.Goal != nil && out.sess.Schedulers.Goal.Status == "active" {
 			out.goalState = out.sess.Schedulers.Goal
 		}
@@ -164,15 +162,20 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 		if ctrl.host.IsItemVisible("automations") {
 			out.boundSchedTasks = ctrl.host.ScheduledTasksForSession(out.sess.ID)
 		}
-		if out.sess.Lineage.ParentSessionID != "" {
-			out.parentSess, out.dataFlags.hasParentSess = ctrl.host.FindSession(out.sess.Lineage.ParentSessionID)
+		if ctrl.host.IsItemVisible("lineage") {
+			var owned bool
+			out.owner, owned = ctrl.host.SessionOwner(tx, out.sess)
+			out.extraVis.set(cardExtraOwner, owned)
+			if owner := agentproto.OwnerOf(&out.sess); owner.Kind == agentproto.OwnerSchedule {
+				out.runs, out.runsTotal = ctrl.host.ScheduledTaskRuns(owner.ID, 1+max(st.Layout.RunsVisibleCount, LineageInitialCount))
+			}
+			out.helpers = groupHelpers(ctrl.host.OwnedChats(agentproto.SessionOwner{Kind: agentproto.OwnerSession, ID: out.sess.ID}, max(st.Layout.PrevVisibleCount, LineageInitialCount)))
+			out.extraVis.set(cardExtraHelpers, !out.helpers.empty())
 		}
-		out.childSubagents = ctrl.host.SubagentsFor(out.sess.ID)
 		out.sideChats = ctrl.host.SideChatsFor(out.sess.ID)
 		out.dataFlags.canCreateChat = ctrl.host.SideChatDisabledReason(tx, blk.ID) == ""
 	}
-	out.extraVis.set(cardExtraAutomations, density == DensityFull && ctrl.host.IsItemVisible("automations") && (out.orcState != nil || out.goalState != nil || len(out.boundSchedTasks) > 0 || len(out.claudeCrons) > 0))
-	out.extraVis.set(cardExtraLineage, density == DensityFull && ctrl.host.IsItemVisible("lineage") && (out.dataFlags.hasParentSess || len(out.childSubagents) > 0))
+	out.extraVis.set(cardExtraAutomations, density == DensityFull && ctrl.host.IsItemVisible("automations") && (out.goalState != nil || len(out.boundSchedTasks) > 0 || len(out.claudeCrons) > 0))
 	out.extraVis.set(cardExtraSideChats, density == DensityFull && ctrl.host.IsItemVisible("sideChats") && out.dataFlags.hasSession && (len(out.sideChats) > 0 || out.dataFlags.canCreateChat))
 	out.extraVis.set(cardExtraUsageLimits, ctrl.host.IsItemVisible("usageLimits"))
 	contextWindowVis := ctrl.host.IsItemVisible("contextWindow")
@@ -248,7 +251,7 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 			ui.Row(c.Key("td-service-badge-"+blk.ID)).FillWidth().Padding(8, 8, 4, 8).Children(func() {
 				chip := ui.Row(c).Height(20).Padding(0, 8).Radius(10).Gap(5).AlignItems(ui.Center).Shrink(0).Background(container)
 				chip.Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(foreground).Shrink(0)
+					kit.RenderStatusDot(c, 6, foreground)
 					ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(foreground).SingleLine()
 				})
 			})
@@ -323,13 +326,16 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 		}
 		if layout.extraVis.has(cardExtraAutomations) {
 			ctrl.renderAutomationsSection(c, tc, automationsInput{
-				orcState: layout.orcState, goalState: layout.goalState,
+				goalState:       layout.goalState,
 				claudeCrons:     layout.claudeCrons,
 				boundSchedTasks: layout.boundSchedTasks,
 			})
 		}
-		if layout.extraVis.has(cardExtraLineage) {
-			ctrl.renderLineageSection(c, tc, layout.parentSess, layout.dataFlags.hasParentSess, layout.childSubagents)
+		if layout.extraVis.has(cardExtraOwner) {
+			ctrl.renderOwnerSection(c, tc, layout.owner, layout.runs, layout.runsTotal)
+		}
+		if layout.extraVis.has(cardExtraHelpers) {
+			ctrl.renderHelpersSection(c, tc, layout.helpers)
 		}
 		if layout.extraVis.has(cardExtraSideChats) {
 			ctrl.renderSideChatsSection(c, tc, layout.sideChats, layout.dataFlags.canCreateChat)

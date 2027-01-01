@@ -17,6 +17,10 @@ func botWhyOpen(c *ui.Context, key string) *bool {
 	return ui.Local(c.Root(), botWhyKey{key}, func() bool { return false })
 }
 
+// asksWhy reports whether the reason of a message is behind a button beside
+// it. What a bot looked into of its own accord has a line of its own for it.
+func asksWhy(it *AgentRenderItem) bool { return it.Unasked != nil && it.Unasked.For == "" }
+
 // botWhyButton sits beside a message the bot sent of its own accord and opens
 // the reason it gave.
 func (a *Controller) botWhyButton(c *ui.Context, rc *chatPaneRenderCtx, key string) {
@@ -41,11 +45,41 @@ func (a *Controller) renderBotWhy(c *ui.Context, rc *chatPaneRenderCtx, it *Agen
 		return
 	}
 	key := agentchat.ItemKey(it)
+	if it.Unasked.For != "" {
+		a.renderBotBecause(c, rc, it, key)
+	}
 	var content func()
 	if *botWhyOpen(c, key) {
 		content = func() { a.renderBotWhyLines(c, rc, it, key) }
 	}
 	kit.Reveal(c, "bot-why-"+key, a.Host.AgentMotionDisabled(c), content)
+}
+
+// renderBotBecause is the line under what a bot found or made of its own
+// accord: what the user cares about that made it look into this. It opens the
+// reason, where they call it useful or not needed.
+func (a *Controller) renderBotBecause(c *ui.Context, rc *chatPaneRenderCtx, it *AgentRenderItem, key string) {
+	open := botWhyOpen(c, key)
+	font, height := kit.FontLabel, float32(26)
+	if kit.UsesTouchControls(c) || kit.IsPhoneWorkspace(c) {
+		font, height = kit.FontBody, 44
+	}
+	label := rc.Tx.BotsBecauseCare(it.Unasked.For)
+	line := ui.ButtonBase(c.Key("bot-because-"+key)).Height(height).MinWidth(0).MaxWidth(kit.BotChatColumn).Padding(0, 12).Gap(6).AlignSelf(ui.Start).Justify(ui.Start).AlignItems(ui.Center).Label(label).Expanded(*open)
+	tone := rc.Tones.Secondary
+	if kit.TouchHover(c, line) || line.Pressed() || *open {
+		tone = rc.P.Text
+	}
+	turned := a.Host.AgentProgress(line, "bot-because-turn-"+key, *open, c)
+	line.Children(func() {
+		kit.AgentGoalIcon.StandardView(c, rc.Tones.Tertiary).Shrink(0)
+		ui.Text(c, label).FontSize(font).TextColor(tone).SingleLine().Shrink(1)
+		kit.RenderDisclosureChevron(c, 10, .7, turned*90, rc.Tones.Tertiary)
+	})
+	kit.BindTouchClick(c, line, func() {
+		a.Host.TouchHapticSelection(c)
+		*open = !*open
+	})
 }
 
 func (a *Controller) renderBotWhyLines(c *ui.Context, rc *chatPaneRenderCtx, it *AgentRenderItem, key string) {

@@ -1223,27 +1223,27 @@ func TestSharedMCPAttachmentPerThreadAndDynamicMCPChange(t *testing.T) {
 	defer func() { _ = svc.Close() }()
 
 	// Record MCP attachment on Codex thread pt-1, then on another thread pt-2 in the same session.
-	svc.recordSharedMCPAttachment("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-1", "plan_exit")
-	svc.recordSharedMCPAttachment("sess-1", "agy-thr-2", "http://127.0.0.1:9999/mcp", "tok-1", "plan_enter")
+	svc.recordSharedMCPAttachment("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-1", "session_list")
+	svc.recordSharedMCPAttachment("sess-1", "agy-thr-2", "http://127.0.0.1:9999/mcp", "tok-1", "session_read")
 
 	// Returning to codex-thr-1 with identical endpoint/token/toolsSig must stay attached (0 redundant unsubscribe).
-	if !svc.isSharedMCPAttached("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-1", "plan_exit") {
+	if !svc.isSharedMCPAttached("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-1", "session_list") {
 		t.Fatal("expected codex-thr-1 to remain attached when endpoint/token/toolsSig are unchanged")
 	}
 
 	// Dynamic MCP change (toolsSig changed, e.g. goal_complete added) MUST report not current so thread/unsubscribe runs!
-	if svc.isSharedMCPAttached("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-1", "goal_complete,plan_exit") {
+	if svc.isSharedMCPAttached("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-1", "goal_complete,session_list") {
 		t.Fatal("expected isSharedMCPAttached=false when dynamic MCP toolsSig changed")
 	}
 
 	// Endpoint or token change MUST also report not current.
-	if svc.isSharedMCPAttached("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-2", "plan_exit") {
+	if svc.isSharedMCPAttached("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-2", "session_list") {
 		t.Fatal("expected isSharedMCPAttached=false when MCP token changed")
 	}
 
 	// Clearing session attachments drops both threads and cached session token.
 	svc.clearSharedMCPAttachment("sess-1")
-	if svc.isSharedMCPAttached("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-1", "plan_exit") {
+	if svc.isSharedMCPAttached("sess-1", "codex-thr-1", "http://127.0.0.1:9999/mcp", "tok-1", "session_list") {
 		t.Fatal("expected isSharedMCPAttached=false after clearSharedMCPAttachment")
 	}
 	if ep, tok, ok := svc.liveAttachedMCP("sess-1"); ok || ep != "" || tok != "" {

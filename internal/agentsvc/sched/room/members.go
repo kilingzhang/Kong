@@ -30,6 +30,9 @@ type Opener struct {
 	agentproto.Session
 	Computer     string
 	ComputerName string
+	// Home is the chat the room lives in, when no chat opened it: the other
+	// members work for that one.
+	Home agentproto.SessionRef
 }
 
 // MemberStarter starts the session of a member Kong adds, in the opener's
@@ -58,6 +61,9 @@ func (m *Module) startMembers(ctx context.Context, opener Opener, with []With, t
 		sess, err := m.startMember(ctx, opener, p.with, title)
 		if err != nil {
 			return nil, fmt.Errorf("room: start a member: %w", err)
+		}
+		if i == 0 && opener.ID == "" && opener.Home.SessionID == "" {
+			opener.Home = agentproto.SessionRef{Device: p.with.Computer, SessionID: sess.ID}
 		}
 		sel := sess.EffectiveUserSelection()
 		out = append(out, MemberSpec{SessionID: sess.ID, Name: p.with.Name, Agent: agentproto.EngineForProfile(sel), Model: sel.Model, Computer: p.with.Computer, ComputerName: p.computerName, Retitle: true})

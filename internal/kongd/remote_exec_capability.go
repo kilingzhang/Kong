@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/ctrlmcp"
+	"kong/internal/agentsvc/steplock"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
@@ -115,14 +116,31 @@ func (s *Server) handleRemoteExecCapability(ctx context.Context, caller ctrlmcp.
 	if err != nil {
 		return nil, remoteExecDeviceError(err, in.Host)
 	}
+	method, lock := remoteExecMethod, (*steplock.Lock)(nil)
+	if s.takesOwnStep(caller.SessionID) {
+		method = remoteLookMethod
+		if lock = s.agent.StepLock(caller.SessionID); lock == nil {
+			lock = onlyLook()
+		}
+	}
 	if local {
-		out, apiErr := s.runRemoteExecHere(ctx, remoteExecCallerFromContext(ctx, caller.SessionID), resolved)
+		out, apiErr := s.runRemoteExecHere(ctx, remoteExecCallerFromContext(ctx, caller.SessionID), resolved, lock)
 		if apiErr != nil {
 			return nil, apiErr
 		}
 		return json.Marshal(out)
 	}
-	return s.runRemoteExecOnPeer(ctx, plan, device, in.RemoteExecInput, resolved)
+	return s.runRemoteExecOnPeer(ctx, plan, device, method, in.RemoteExecInput, resolved)
+}
+
+// takesOwnStep reports a session that takes a step of its bot's own work.
+// Nobody asked for that work, so its commands on other devices only look.
+func (s *Server) takesOwnStep(sessionID string) bool {
+	if s.agent == nil || sessionID == "" {
+		return false
+	}
+	sess, _, ok := s.agent.FindSessionAny(sessionID)
+	return ok && sess.IsOwnStep()
 }
 
 // remoteExecCallerFromContext names the caller of the remote_exec tool. The
@@ -150,7 +168,7 @@ func (s *Server) remoteExecSessionCheck(sessionID string, args json.RawMessage) 
 	return ctrlmcp.CheckSessionCapabilityAccess(ctrlmcp.ToolRemoteExec, agentproto.CapabilityRiskWrite, &sess, args)
 }
 
-func (s *Server) runRemoteExecOnPeer(ctx context.Context, plan remoteExecPlanner, device remoteExecDevice, in kongproto.RemoteExecInput, resolved kongproto.ResolvedRemoteExec) (json.RawMessage, error) {
+func (s *Server) runRemoteExecOnPeer(ctx context.Context, plan remoteExecPlanner, device remoteExecDevice, method string, in kongproto.RemoteExecInput, resolved kongproto.ResolvedRemoteExec) (json.RawMessage, error) {
 	name := firstNonEmptyTrimmed(pathfmt.DisplayHostLabel(device.Label), device.ID)
 	if device.Removed {
 		return nil, removedDeviceError(name)
@@ -167,7 +185,7 @@ func (s *Server) runRemoteExecOnPeer(ctx context.Context, plan remoteExecPlanner
 	in.MaxOutputBytes = resolved.MaxOutputBytes
 	in.TimeoutMs = int(resolved.Timeout / time.Millisecond)
 	var out kongproto.RemoteExecOutput
-	if err := cli.Call(ctx, remoteExecMethod, in, &out); err != nil {
+	if err := cli.Call(ctx, method, in, &out); err != nil {
 		return nil, remoteExecPeerError(device.name(), err)
 	}
 	return json.Marshal(out)

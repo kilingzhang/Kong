@@ -173,7 +173,7 @@ func (d *Controller) RenderAddDeviceSheet(c *ui.Context, p kit.Palette) {
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	dismiss := d.CloseAddDevice
-	ui.DialogBase(c.Key("add-device-sheet"), &st.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("add-device-sheet"), &st.Open, func(backdrop, panel ui.Element) {
 		scrimAlpha, shadowAlpha, borderAlpha := float32(.30), float32(.26), float32(.13)
 		if t.Dark {
 			scrimAlpha, shadowAlpha, borderAlpha = .58, .54, .18

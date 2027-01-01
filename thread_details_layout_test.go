@@ -433,16 +433,16 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 
 	tx := a.msg()
 	if !tt.HasText("Live Verifier") {
-		t.Fatal("expected active subagent to stay visible in Lineage")
+		t.Fatal("expected active subagent to stay visible under Helpers")
 	}
-	if !tt.HasText(tx.TdLineagePreviousAgents()) {
-		t.Fatal("expected finished subagents to group under Previous agents disclosure")
+	if !tt.HasText(tx.HelpersFinished()) {
+		t.Fatal("expected finished subagents to group under Finished")
 	}
 	if tt.HasText("Review Agent 01") {
-		t.Fatal("expected Previous agents to start collapsed by default (T3 Code parity)")
+		t.Fatal("expected Finished to start collapsed by default (T3 Code parity)")
 	}
-	if !tt.HasText(tx.TdLineageFailedCount(6)) {
-		t.Fatalf("expected failed count badge %q on collapsed Previous agents row", tx.TdLineageFailedCount(6))
+	if !tt.HasText(tx.HelpersFailedFmt(6)) {
+		t.Fatalf("expected failed count badge %q on folded Finished row", tx.HelpersFailedFmt(6))
 	}
 
 	// Verify composer input and inline details card do NOT overlap horizontally!
@@ -450,25 +450,25 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	if !ok {
 		t.Fatal("missing composer text field")
 	}
-	prevToggle, ok := tt.AccessByRole(ui.RoleButton, tx.TdLineagePreviousAgents())
+	prevToggle, ok := tt.AccessByRole(ui.RoleButton, tx.HelpersFinished())
 	if !ok {
-		t.Fatal("missing Previous agents toggle button")
+		t.Fatal("missing Finished toggle button")
 	}
 	if composerField.Bounds.X+composerField.Bounds.W > prevToggle.Bounds.X-16 {
 		t.Fatalf("composer overlaps inline ThreadDetailsCard: composer=%+v cardRow=%+v", composerField.Bounds, prevToggle.Bounds)
 	}
 	saveWorkspaceSnapshot(t, tt, "td-float-01-wide-inline-collapsed")
 
-	// Expand Previous agents -> shows first 6 rows + "Show 12 more" pagination button (T3 Code parity).
-	click(t, tt, tx.TdLineagePreviousAgents())
+	// Unfold Finished -> shows first 6 rows + "Show 12 more" pagination button (T3 Code parity).
+	click(t, tt, tx.HelpersFinished())
 	tt.Frame()
 	if !tt.HasText("Review Agent 01") || !tt.HasText("Review Agent 06") {
-		t.Fatal("expected first 6 previous agents after expanding")
+		t.Fatal("expected first 6 finished helpers after expanding")
 	}
 	if tt.HasText("Review Agent 07") {
-		t.Fatal("expected previous agents to paginate at 6 initially")
+		t.Fatal("expected finished helpers to paginate at 6 initially")
 	}
-	showMoreLabel := tx.TdLineageShowMore(12)
+	showMoreLabel := tx.ShowMoreFmt(12)
 	if !tt.HasText(showMoreLabel) {
 		t.Fatalf("expected pagination button %q", showMoreLabel)
 	}
@@ -476,7 +476,7 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	click(t, tt, showMoreLabel)
 	tt.Frame()
 	if !tt.HasText("Review Agent 18") {
-		t.Fatal("expected clicking Show 12 more to reveal remaining previous agents")
+		t.Fatal("expected clicking Show 12 more to reveal remaining finished helpers")
 	}
 
 	// 2. Narrow window (1080x840 -> chat pane ~792px < 980px, matching user's screenshot):
@@ -491,7 +491,7 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	// Clicking [=] opens the popover cleanly in narrow mode, and widening back to inline clears popoverOpen.
 	click(t, tt, tx.WorkspaceMenuTooltip())
 	tt.Frame()
-	if !tt.HasText("Live Verifier") || !tt.HasText(tx.TdLineagePreviousAgents()) {
+	if !tt.HasText("Live Verifier") || !tt.HasText(tx.HelpersFinished()) {
 		t.Fatal("expected clicking Toggle thread details on narrow pane to open popover with Lineage")
 	}
 	saveWorkspaceSnapshot(t, tt, "td-float-03-narrow-popover-over-composer")
@@ -604,18 +604,18 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	if !td.wsGitA.WorkspacePopoverOpen {
 		t.Fatal("expected WorkspacePopoverOpen=true on iPhone")
 	}
-	if !tt.HasText("Mobile Verifier") || !tt.HasText(tx.TdLineagePreviousAgents()) {
-		t.Fatal("expected ThreadDetails bottom sheet to show active subagent and collapsed Previous agents")
+	if !tt.HasText("Mobile Verifier") || !tt.HasText(tx.HelpersFinished()) {
+		t.Fatal("expected ThreadDetails bottom sheet to show active subagent and folded Finished")
 	}
 	if tt.HasText("Past Check 01") {
-		t.Fatal("expected Previous agents collapsed by default inside mobile bottom sheet")
+		t.Fatal("expected Finished folded by default inside mobile bottom sheet")
 	}
 
 	// Verify Apple HIG >= 44pt touch targets on mobile sheet controls.
 	for _, label := range []string{
 		tx.TdShowInThreadDetails(),
 		tx.LayoutClosePane(),
-		tx.TdLineagePreviousAgents(),
+		tx.HelpersFinished(),
 		"Mobile Verifier",
 	} {
 		info, ok := tt.AccessByRole(ui.RoleButton, label)
@@ -629,15 +629,15 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	renderDir := os.Getenv("KONG_RENDER_DIR")
 	savePhoneSnapshotPNG(t, renderDir, "td-mobile-01-iphone-sheet", tt)
 
-	// Expand Previous agents inside mobile sheet -> shows first 6 + Show 4 more.
-	prevBtn, _ := tt.AccessByRole(ui.RoleButton, tx.TdLineagePreviousAgents())
+	// Unfold Finished inside mobile sheet -> shows first 6 + Show 4 more.
+	prevBtn, _ := tt.AccessByRole(ui.RoleButton, tx.HelpersFinished())
 	tt.ClickAt(prevBtn.Bounds.X+prevBtn.Bounds.W/2, prevBtn.Bounds.Y+prevBtn.Bounds.H/2)
 	tt.Frame()
 	if !tt.HasText("Past Check 01") || !tt.HasText("Past Check 06") || tt.HasText("Past Check 07") {
-		t.Fatal("expected mobile sheet Previous agents to paginate at 6 items")
+		t.Fatal("expected mobile sheet Finished to paginate at 6 items")
 	}
-	if !tt.HasText(tx.TdLineageShowMore(4)) {
-		t.Fatalf("expected %q button in mobile sheet", tx.TdLineageShowMore(4))
+	if !tt.HasText(tx.ShowMoreFmt(4)) {
+		t.Fatalf("expected %q button in mobile sheet", tx.ShowMoreFmt(4))
 	}
 	savePhoneSnapshotPNG(t, renderDir, "td-mobile-02-iphone-sheet-expanded", tt)
 
@@ -697,9 +697,9 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	if !ok {
 		t.Fatal("missing composer on iPad landscape")
 	}
-	prevInline, ok := tt.AccessByRole(ui.RoleButton, tx.TdLineagePreviousAgents())
+	prevInline, ok := tt.AccessByRole(ui.RoleButton, tx.HelpersFinished())
 	if !ok {
-		t.Fatal("missing Previous agents button on iPad inline card")
+		t.Fatal("missing Finished button on iPad inline card")
 	}
 	if composerField.Bounds.X+composerField.Bounds.W > prevInline.Bounds.X-16 {
 		t.Fatalf("iPad docked composer overlaps inline card: composer=%+v card=%+v", composerField.Bounds, prevInline.Bounds)

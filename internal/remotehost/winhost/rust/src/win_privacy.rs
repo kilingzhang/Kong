@@ -1,5 +1,6 @@
 use crate::mygo::{Error, PrivacyState};
 use crate::win_audio::{is_host_output_muted, set_host_output_mute};
+use crate::win_system::{lock_workstation, security_state};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -7,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect, SetBkMode,
     SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, PAINTSTRUCT, TRANSPARENT,
@@ -20,12 +21,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, GetMessageW, GetSystemMetrics, PostQuitMessage, PostThreadMessageW,
-    RegisterClassW, SendMessageTimeoutW, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
-    SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, CW_USEDEFAULT, HHOOK,
-    HWND_BROADCAST, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LWA_ALPHA, MSG, SC_MONITORPOWER,
+    RegisterClassW, SendMessageTimeoutW, SetLayeredWindowAttributes, SetPropW, SetWindowDisplayAffinity,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, CW_USEDEFAULT, HHOOK,
+    HWND_BROADCAST, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LWA_ALPHA, MSG, SC_MONITORPOWER,
     SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE,
-    WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_KEYDOWN, WM_PAINT, WM_QUIT, WM_SYSCOMMAND,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE,
+    WH_KEYBOARD_LL, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_KEYDOWN, WM_PAINT, WM_QUIT, WM_SYSCOMMAND,
     WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
@@ -226,10 +227,7 @@ fn run_curtain_message_loop(ready_tx: SyncSender<Result<u32, String>>) {
         };
         let _ = RegisterClassW(&wc);
 
-        let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let w = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(GetSystemMetrics(SM_CXSCREEN));
-        let h = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(GetSystemMetrics(SM_CYSCREEN));
+        let (x, y, w, h) = all_screens();
 
         let ex_style =
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
@@ -255,6 +253,9 @@ fn run_curtain_message_loop(ready_tx: SyncSender<Result<u32, String>>) {
             }
         };
 
+        // Windows sinks the taskbar below the other windows for a program that
+        // fills the screen. The one in control still needs it.
+        let _ = SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1 as *mut _)));
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
         if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
             let _ = DestroyWindow(hwnd);
@@ -274,6 +275,7 @@ fn run_curtain_message_loop(ready_tx: SyncSender<Result<u32, String>>) {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.message == WM_APP_ESCAPE {
                 escaped.store(true, Ordering::Release);
+                lock_under_cover();
                 break;
             }
             let _ = TranslateMessage(&msg);
@@ -299,6 +301,33 @@ fn run_curtain_message_loop(ready_tx: SyncSender<Result<u32, String>>) {
     }
 }
 
+/// How long the computer may take to lock before the cover comes off anyway, for
+/// the person who asked for it at the computer.
+const LOCK_WAIT: Duration = Duration::from_secs(3);
+
+/// Locks the computer, so that whoever pressed the keys needs its password.
+fn lock_under_cover() {
+    if lock_workstation().is_err() {
+        return;
+    }
+    let end = Instant::now() + LOCK_WAIT;
+    while !security_state().screen_locked && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// All screens together: left, top, width, height.
+fn all_screens() -> (i32, i32, i32, i32) {
+    unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN).max(GetSystemMetrics(SM_CXSCREEN)),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN).max(GetSystemMetrics(SM_CYSCREEN)),
+        )
+    }
+}
+
 unsafe extern "system" fn curtain_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -319,7 +348,7 @@ unsafe extern "system" fn curtain_wnd_proc(
                 let _ = SetBkMode(hdc, TRANSPARENT);
                 let _ = SetTextColor(hdc, COLORREF(0x00AF_A5A5));
                 let mut text: Vec<u16> =
-                    "Remote desktop active / Press Win+Ctrl+Alt+Esc or 3x Esc to exit"
+                    "Kong covers this screen. Press Esc three times to lock this PC, then unlock it to use it here."
                         .encode_utf16()
                         .collect();
                 let _ = DrawTextW(
@@ -330,6 +359,14 @@ unsafe extern "system" fn curtain_wnd_proc(
                 );
             }
             let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        // A screen was plugged in, left, or moved.
+        WM_DISPLAYCHANGE => {
+            let (x, y, w, h) = all_screens();
+            if w > 0 && h > 0 {
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+            }
             LRESULT(0)
         }
         WM_DESTROY => {

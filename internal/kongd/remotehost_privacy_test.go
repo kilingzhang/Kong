@@ -20,6 +20,7 @@ type privacyFakeBackend struct {
 	setModeCalls   []kongproto.RemoteHostPrivacyMode
 	setMuteCalls   []bool
 	lockCalls      int
+	lockErr        error
 	modeErr        error
 	muteErr        error
 	supportedModes []kongproto.RemoteHostPrivacyMode
@@ -81,7 +82,7 @@ func (f *privacyFakeBackend) LockScreen(context.Context) error {
 	f.pmu.Lock()
 	defer f.pmu.Unlock()
 	f.lockCalls++
-	return nil
+	return f.lockErr
 }
 
 type fakePrivacyGuardHandle struct {
@@ -115,6 +116,12 @@ func (g *fakePrivacyGuardHandle) Disarm() error {
 	g.disarms++
 	g.armed = false
 	return nil
+}
+
+func (g *fakePrivacyGuardHandle) last() (rec PrivacyRecoveryRecord, armed bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.lastRec, g.armed
 }
 
 func (g *fakePrivacyGuardHandle) GuardPID() int {
@@ -297,7 +304,7 @@ func TestRemoteHostPrivacyAuthzAndLeaseConflict(t *testing.T) {
 	}
 }
 
-func TestRemoteHostPrivacyMultiViewerRefcountEscapeAndLock(t *testing.T) {
+func TestRemoteHostPrivacyMultiViewerRefcountAndEscape(t *testing.T) {
 	handle := &fakePrivacyGuardHandle{}
 	withFakePrivacyGuardProvider(t, handle, nil)
 
@@ -358,10 +365,13 @@ func TestRemoteHostPrivacyMultiViewerRefcountEscapeAndLock(t *testing.T) {
 		t.Fatalf("expected privacy active while second viewer still connected, got %+v", st)
 	}
 
-	// Last viewer disconnects -> auto restore + disarm guard.
+	// Last viewer disconnects -> auto restore + disarm guard, after a while.
 	if err := mgr.StopCapture(subjB, sidB); err != nil {
 		t.Fatal(err)
 	}
+	onlyMac(t)
+	env.clock.Advance(remoteHostCoverLinger)
+	mgr.Reap()
 	st, _ = mgr.PrivacyStatus(local)
 	if st.Mode != kongproto.RemoteHostPrivacyOff || st.HostMuted || st.GuardActive {
 		t.Fatalf("expected full privacy restore when last viewer disconnected, got %+v", st)
@@ -394,18 +404,6 @@ func TestRemoteHostPrivacyMultiViewerRefcountEscapeAndLock(t *testing.T) {
 	}
 	if ps := privacyStateFor(mgr); !ps.watched() {
 		t.Fatal("the privacy screen is not watched after it was turned on again")
-	}
-
-	// LockScreen must restore privacy before locking.
-	if _, err := mgr.SetPrivacyMode(context.Background(), local, kongproto.RemoteHostPrivacyScreenOff, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := mgr.LockScreen(context.Background(), local); err != nil {
-		t.Fatalf("LockScreen failed: %v", err)
-	}
-	st, _ = mgr.PrivacyStatus(local)
-	if st.Mode != kongproto.RemoteHostPrivacyOff || pBackend.lockCalls != 1 {
-		t.Fatalf("expected LockScreen to restore privacy before locking, state=%+v lockCalls=%d", st, pBackend.lockCalls)
 	}
 }
 

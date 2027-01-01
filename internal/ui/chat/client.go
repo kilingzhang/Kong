@@ -114,35 +114,34 @@ type PaneView struct {
 	ComposerSelDevice        string
 	// composerSelCarried is set while the picked device runs its agent for
 	// the project for the first time and the user has chosen nothing for it.
-	composerSelCarried     bool
-	ComposerSelApplied     prefs.ComposerProjectSelection
-	TargetProjectID        string
-	ProjectPickerVal       string
-	Cosmos                 cosmos.DirectorState
-	EmptyFluid             kit.PixelFluidState
-	CompFocus              paneComposerFocusState
-	TransUI                translationui.PaneState
-	PendingOrchestrationID string
-	Flow                   FlowDraft
-	flowAsked              string // the run whose question the next message answers
-	LastSendAt             time.Time
-	turnMinimapY           []float32
-	turnMinimapLabels      []string
-	effortShown            paneEffortShown
-	EffortSlider           AgentEffortSliderState
-	Attachments            []string
-	Media                  []agentproto.MediaInput
-	TriggerUI              paneTriggerSearchState
-	SelectedSkills         []agentproto.SkillInput
-	Mentions               []agentproto.MentionInput
-	SkillCard              AgentSkillCardState
-	ReqDeck                PaneReqDeckInputState
-	WtPicker               paneWorktreePickerState
-	MdLayout               paneMarkdownLayoutCache
-	Citations              paneCitationState
-	ItemReveal             paneItemRevealState
-	ComposerChips          paneComposerChipState
-	ComposerTyping         paneComposerTypingState
+	composerSelCarried bool
+	ComposerSelApplied prefs.ComposerProjectSelection
+	TargetProjectID    string
+	ProjectPickerVal   string
+	Cosmos             cosmos.DirectorState
+	EmptyFluid         kit.PixelFluidState
+	CompFocus          paneComposerFocusState
+	TransUI            translationui.PaneState
+	Flow               FlowDraft
+	flowAsked          string // the run whose question the next message answers
+	LastSendAt         time.Time
+	turnMinimapY       []float32
+	turnMinimapLabels  []string
+	effortShown        paneEffortShown
+	EffortSlider       AgentEffortSliderState
+	Attachments        []string
+	Media              []agentproto.MediaInput
+	TriggerUI          paneTriggerSearchState
+	SelectedSkills     []agentproto.SkillInput
+	Mentions           []agentproto.MentionInput
+	SkillCard          AgentSkillCardState
+	ReqDeck            PaneReqDeckInputState
+	WtPicker           paneWorktreePickerState
+	MdLayout           paneMarkdownLayoutCache
+	Citations          paneCitationState
+	ItemReveal         paneItemRevealState
+	ComposerChips      paneComposerChipState
+	Format             paneComposerFormat
 }
 
 // paneEffortShown is the effort the message box showed last, so that another one
@@ -191,6 +190,7 @@ type WorkspaceNavEntry struct {
 	BlockID           string
 	Kind              string // "session", "draft", "file", "tasks", "schedules", "workflows"
 	SessionID         string
+	BesideID          string // the chat a helper stands beside
 	IssueID           string // the task the Tasks page shows, none for the list
 	Flow              string // what the Workflow page shows, in that page's words
 	ProjectID         string
@@ -249,7 +249,6 @@ type FrontendState struct {
 	KongCLIErrFallback   string
 	dismissedSuggestions map[string]bool
 	settingSyncs         agentSettingSyncs
-	Profiles             []agentproto.ExecutionProfile
 	PrefetchActive       map[string]bool
 	ComposerDrafts       composerDraftsState
 }

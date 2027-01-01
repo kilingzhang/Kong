@@ -22,7 +22,6 @@ import (
 	"kong/internal/agentsvc/fake"
 	"kong/internal/agentsvc/pi"
 	"kong/internal/agentsvc/sched/goal"
-	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/room"
 	"kong/internal/agentsvc/sched/workflow"
 	"kong/internal/agentsvc/worktree"
@@ -30,7 +29,7 @@ import (
 )
 
 // SchedulingRuntimeOptions configures wiring concrete drivers, worktrees, ctrlmcp gateway,
-// HookChain, and built-in Goal/Room/Orchestrator scheduler modules onto an *agentsvc.Service.
+// HookChain, and built-in Goal/Room/Workflow scheduler modules onto an *agentsvc.Service.
 type SchedulingRuntimeOptions struct {
 	KongExecutable         string
 	Drivers                map[string]agentsvc.ProviderDriver
@@ -44,21 +43,19 @@ type SchedulingRuntimeOptions struct {
 
 // SchedulingRuntime holds the concrete multi-engine scheduling modules wired onto an *agentsvc.Service.
 type SchedulingRuntime struct {
-	Service      *agentsvc.Service
-	Gateway      *ctrlmcp.Gateway
-	HookChain    *agentsvc.HookChainRunner
-	Worktrees    agentsvc.WorktreeManager
-	Goal         *goal.Module
-	Orchestrator *orchestrator.Module
-	Room         *room.Module
+	Service   *agentsvc.Service
+	Gateway   *ctrlmcp.Gateway
+	HookChain *agentsvc.HookChainRunner
+	Worktrees agentsvc.WorktreeManager
+	Goal      *goal.Module
+	Room      *room.Module
 	// Workflow is the engine of Workflows, nil when this computer keeps no runs.
 	Workflow *workflow.Module
 }
 
 // AttachSchedulingRuntime wires concrete drivers (codex, claude, acp), worktree pool
 // (+ startup orphan reclamation), lazy HTTP ctrlmcp Gateway, HookChainRunner, built-in Goal,
-// Room, and Orchestrator modules, the control tools, slash command routing, and user-interjection
-// handling onto svc.
+// Room, and Workflow modules, the control tools, and slash command routing onto svc.
 func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOptions) (*SchedulingRuntime, error) {
 	if svc == nil {
 		return nil, errors.New("agentsvc service is required")
@@ -75,6 +72,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	}
 	if wtMgr != nil {
 		svc.SetWorktrees(wtMgr)
+		svc.SetOwnCopies(ownCopies{svc: svc, free: deviceFreeDisk})
 		if !opts.SkipOrphanReclaim {
 			activeLeaseIDs := svc.AllWorktreeLeaseIDs()
 			for id := range flowLeases(svc, wtMgr) {
@@ -106,9 +104,9 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	}
 	svc.SetMCPGateway(gw)
 
-	// 3. HookChain + orthogonal built-in scheduler modules (Goal 10 -> Room 20 -> Orchestrator 30).
+	// 3. HookChain + orthogonal built-in scheduler modules (Goal 10 -> Room 20 -> Workflow 40).
 	// The hook chain asks every module for pending work, so a Goal sleeps while its room has work.
-	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
+	hc := agentsvc.NewHookChain()
 	var roomMod *room.Module
 	var flowMod *workflow.Module
 	goalMod := goal.New(svc, goal.WithHold(func(sessionID string) string {
@@ -117,7 +115,6 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		}
 		return ""
 	}))
-	orcMod := orchestrator.New(svc)
 	roomMod = newRoomModule(svc, goalMod, opts, func(roomID string) {
 		if flowMod != nil {
 			flowMod.HiveMoved(roomID) // a node of a run may be done by it
@@ -136,7 +133,6 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 
 	hc.Register(goalMod)
 	hc.Register(roomMod)
-	hc.Register(orcMod)
 	if flowMod != nil {
 		hc.Register(flowMod)
 		svc.SetFlowEngine(flowMod)
@@ -149,7 +145,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	}
 
 	// Register all built-in control tool handlers on ctrlmcp Gateway (preserving built-in policy defaults).
-	registerBuiltInControlTools(gw, svc, goalMod, orcMod, kongExe)
+	registerBuiltInControlTools(gw, svc, goalMod, kongExe)
 	registerRoomTools(gw, roomMod)
 
 	// 4. Register concrete ProviderDrivers (codex, claude, acp, pi, remote, fake) plus any caller overrides.
@@ -203,22 +199,19 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		svc.RegisterDriver(drv)
 	}
 
-	// 5. All-engine slash commands (/goal, /orchestrator / /orc) & Orchestrator user interjection.
-	sc := schedulingSlashCtx{Svc: svc, GoalMod: goalMod, OrcMod: orcMod}
+	// 5. All-engine slash commands (/goal).
 	svc.RegisterSlashCommandHandler(func(ctx context.Context, sessionID, prompt string, hasNonText bool) (agentsvc.SlashCommandResult, error) {
-		return handleSchedulingSlashCommand(ctx, sc, sessionID, prompt, hasNonText)
+		return handleGoalSlashCommand(ctx, svc, goalMod, sessionID, prompt, hasNonText)
 	})
-	svc.RegisterUserInterjectionHandler(orcMod.NotifyUserInterjection)
 
 	return &SchedulingRuntime{
-		Service:      svc,
-		Gateway:      gw,
-		HookChain:    hc,
-		Worktrees:    wtMgr,
-		Goal:         goalMod,
-		Orchestrator: orcMod,
-		Room:         roomMod,
-		Workflow:     flowMod,
+		Service:   svc,
+		Gateway:   gw,
+		HookChain: hc,
+		Worktrees: wtMgr,
+		Goal:      goalMod,
+		Room:      roomMod,
+		Workflow:  flowMod,
 	}, nil
 }
 
@@ -226,17 +219,16 @@ func registerBuiltInControlTools(
 	gw *ctrlmcp.Gateway,
 	svc *agentsvc.Service,
 	goalMod *goal.Module,
-	orcMod *orchestrator.Module,
 	kongExe string,
 ) {
-	registerGoalAndPlanTools(gw, svc, goalMod, orcMod)
+	registerGoalAndBotTools(gw, svc, goalMod)
 	registerWorktreeTools(gw, svc)
 	registerServiceTools(gw, svc)
 	registerScheduleTools(gw, svc)
 	registerVisualCardTools(gw, svc, kongExe)
 }
 
-func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMod *goal.Module, orcMod *orchestrator.Module) {
+func registerGoalAndBotTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMod *goal.Module) {
 	_ = gw.SetToolHandler(ctrlmcp.ToolBotSay, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleBotSay(ctx, caller.SessionID, args)
 	})
@@ -251,6 +243,9 @@ func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMo
 	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolBotKeep, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleBotKeep(ctx, caller.SessionID, args)
+	})
+	_ = gw.SetToolHandler(ctrlmcp.ToolBotCopy, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleOwnCopy(ctx, caller.SessionID, args)
 	})
 	// Every Kong tool call of a bot begins after the place it last read to and
 	// carries what the user did about its subjects; glance reads through the
@@ -303,22 +298,6 @@ func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMo
 			if latest, _, ok := svc.FindSession(caller.SessionID); ok {
 				svc.EmitGoalState(caller.SessionID, latest.Schedulers.Goal)
 			}
-		}
-		return res, err
-	})
-
-	_ = gw.SetToolHandler(ctrlmcp.ToolPlanExit, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := orcMod.HandleExitPlanMode(ctx, caller.SessionID, args)
-		if err == nil {
-			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolPlanExit, args)
-		}
-		return res, err
-	})
-
-	_ = gw.SetToolHandler(ctrlmcp.ToolPlanEnter, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := orcMod.HandleEnterPlanMode(ctx, caller.SessionID, args)
-		if err == nil {
-			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolPlanEnter, args)
 		}
 		return res, err
 	})
@@ -465,91 +444,40 @@ func registerScheduleTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 	})
 }
 
-type schedulingSlashCtx struct {
-	Svc     *agentsvc.Service
-	GoalMod *goal.Module
-	OrcMod  *orchestrator.Module
-}
-
-func handleSchedulingSlashCommand(
+func handleGoalSlashCommand(
 	ctx context.Context,
-	sc schedulingSlashCtx,
+	svc *agentsvc.Service,
+	goalMod *goal.Module,
 	sessionID string,
 	prompt string,
 	hasNonText bool,
 ) (agentsvc.SlashCommandResult, error) {
-	svc, goalMod, orcMod := sc.Svc, sc.GoalMod, sc.OrcMod
-	// 1. All-engine /goal command routing.
-	if gCmd, err := goal.ParseCommand(prompt, hasNonText); err != nil {
+	gCmd, err := goal.ParseCommand(prompt, hasNonText)
+	if err != nil {
 		return agentsvc.SlashCommandResult{Handled: true}, err
-	} else if gCmd != nil {
-		curStatus := ""
-		if curSess, _, ok := svc.FindSession(sessionID); ok && curSess.Schedulers.Goal != nil {
-			curStatus = curSess.Schedulers.Goal.Status
-		}
-		res, err := goalMod.ApplyCommand(ctx, sessionID, gCmd)
-		if err != nil {
-			return agentsvc.SlashCommandResult{Handled: true}, err
-		}
-		svc.EmitGoalState(sessionID, res.Goal)
-		return agentsvc.SlashCommandResult{
-			Handled:       true,
-			Session:       res.Session,
-			StartPrompt:   res.StartPrompt,
-			TitleSeed:     gCmd.Objective,
-			StopActiveRun: goal.CommandStopsActiveRun(gCmd, curStatus),
-		}, nil
 	}
-
-	// 2. All-engine /orchestrator (/orc) command routing.
-	if oCmd, err := orchestrator.ParseCommand(prompt, hasNonText); err != nil {
+	if gCmd == nil {
+		return agentsvc.SlashCommandResult{}, nil
+	}
+	curStatus := ""
+	if curSess, _, ok := svc.FindSession(sessionID); ok && curSess.Schedulers.Goal != nil {
+		curStatus = curSess.Schedulers.Goal.Status
+	}
+	res, err := goalMod.ApplyCommand(ctx, sessionID, gCmd)
+	if err != nil {
 		return agentsvc.SlashCommandResult{Handled: true}, err
-	} else if oCmd != nil {
-		sess, _, ok := svc.FindSession(sessionID)
-		if !ok {
-			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
-		}
-		switch oCmd.Type {
-		case orchestrator.CommandEnable:
-			if err := orcMod.Enable(&sess, oCmd.PlannerSlot, oCmd.ExecutorSlot); err != nil {
-				return agentsvc.SlashCommandResult{Handled: true}, err
-			}
-		case orchestrator.CommandDisable:
-			if err := orcMod.Disable(&sess); err != nil {
-				return agentsvc.SlashCommandResult{Handled: true}, err
-			}
-		case orchestrator.CommandForceReview:
-			if err := orcMod.ForceReview(&sess); err != nil {
-				return agentsvc.SlashCommandResult{Handled: true}, err
-			}
-		case orchestrator.CommandShow:
-			detail := "Orchestrator is disabled."
-			if sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled {
-				detail = fmt.Sprintf("Orchestrator active: phase=%s planner=%s executor=%s",
-					sess.Schedulers.Orchestrator.Phase,
-					sess.Schedulers.Orchestrator.PlannerSlot,
-					sess.Schedulers.Orchestrator.ExecutorSlot,
-				)
-			}
-			svc.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
-				Module:      orchestrator.ModuleID,
-				EventKind:   "orchestrator_status",
-				Title:       "Orchestrator status",
-				Detail:      detail,
-				CreatedAtMs: time.Now().UnixMilli(),
-			})
-		}
-		latest, _, _ := svc.FindSession(sessionID)
-		return agentsvc.SlashCommandResult{
-			Handled: true,
-			Session: latest,
-		}, nil
 	}
-
-	return agentsvc.SlashCommandResult{}, nil
+	svc.EmitGoalState(sessionID, res.Goal)
+	return agentsvc.SlashCommandResult{
+		Handled:       true,
+		Session:       res.Session,
+		StartPrompt:   res.StartPrompt,
+		TitleSeed:     gCmd.Objective,
+		StopActiveRun: goal.CommandStopsActiveRun(gCmd, curStatus),
+	}, nil
 }
 
-// Scheduling returns the daemon's wired SchedulingRuntime (Goal, Room, Orchestrator, ctrlmcp, Worktrees).
+// Scheduling returns the daemon's wired SchedulingRuntime (Goal, Room, Workflow, ctrlmcp, Worktrees).
 func (s *Server) Scheduling() *SchedulingRuntime {
 	return s.sched
 }

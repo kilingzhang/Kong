@@ -105,7 +105,7 @@ func (ctl *Controller) offersAt(tx locales.Messages, at agentchat.FlowPlace) []o
 		}
 		o := ctl.offerOf(tx, agentchat.FlowPick{ServerID: t.ServerID, ID: t.ID}, ctl.runsAs(t, at.ServerID, at.ProjectID))
 		if t.ServerID != at.ServerID {
-			o.About = withPlace(o.About, ctl.host.ServerLabel(t.ServerID))
+			o.About = kit.JoinWords(o.About, ctl.host.ServerLabel(t.ServerID))
 		}
 		if t.Project != nil {
 			own = append(own, o)
@@ -149,10 +149,10 @@ func (ctl *Controller) brought(tx locales.Messages, at agentchat.FlowPlace, pick
 	}
 	o := ctl.offerOf(tx, pick, t)
 	if t.Project != nil {
-		o.About = withPlace(o.About, t.Project.Name)
+		o.About = kit.JoinWords(o.About, t.Project.Name)
 	}
 	if t.ServerID != at.ServerID {
-		o.About = withPlace(o.About, ctl.host.ServerLabel(t.ServerID))
+		o.About = kit.JoinWords(o.About, ctl.host.ServerLabel(t.ServerID))
 	}
 	return o, true
 }

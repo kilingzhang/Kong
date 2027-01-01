@@ -450,10 +450,10 @@ func (ctrl *Controller) renderScreensaverHUD(c *ui.Context, args screensaverHUDA
 		ui.Row(c.Key("screensaver-hud-status")).Gap(7).AlignItems(ui.Center).Children(func() {
 			if pendingTotal > 0 {
 				ui.Box(c).Size(13, 13).Radius(6.5).Background(p.Warning.Alpha(0.20)).Center().Shrink(0).Children(func() {
-					ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor)
+					kit.RenderStatusDot(c, 7, dotColor)
 				})
 			} else {
-				ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor).Shrink(0)
+				kit.RenderStatusDot(c, 7, dotColor)
 			}
 			ui.Text(c, statusLabel).FontSize(kit.FontLabel).FontWeight(weight).TextColor(textColor).SingleLine()
 		})

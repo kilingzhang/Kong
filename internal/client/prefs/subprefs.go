@@ -7,6 +7,7 @@ import (
 	"kong/internal/transport/meshconn"
 	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -162,9 +163,20 @@ type RemoteDesktopPreferences struct {
 	CloseWindowAction     string         `json:"closeWindowAction,omitempty"`
 	KeepBackgroundFullFPS bool           `json:"keepBackgroundFullFPS,omitempty"`
 	AutoPiPOnMinimize     bool           `json:"autoPiPOnMinimize,omitempty"`
+	// NoAutoCover leaves a computer's own screen as it is while the phone
+	// controls it. Otherwise it is covered when nobody uses the computer.
+	NoAutoCover bool `json:"noAutoCover,omitempty"`
 	// PanelHosts are the computers kept in the side panel; the others open as
 	// apps of their own on a desktop.
 	PanelHosts []string `json:"panelHosts,omitempty"`
+}
+
+// Clone copies p with lists of its own.
+func (p RemoteDesktopPreferences) Clone() RemoteDesktopPreferences {
+	p.QuickInputs = slices.Clone(p.QuickInputs)
+	p.HiddenToolbar = slices.Clone(p.HiddenToolbar)
+	p.PanelHosts = slices.Clone(p.PanelHosts)
+	return p
 }
 
 func normalizeRemoteDesktopMaxFPS(fps int) int {
@@ -359,6 +371,7 @@ type ComposerProjectSelection struct {
 	Engine             string `json:"engine,omitempty"`
 	Model              string `json:"model,omitempty"`
 	Effort             string `json:"effort,omitempty"`
+	ServiceTier        string `json:"serviceTier,omitempty"` // "fast", or "" for the usual speed
 	ContextWindow      string `json:"contextWindow,omitempty"`
 	AlwaysThinking     *bool  `json:"alwaysThinking,omitempty"`
 	Ultracode          bool   `json:"ultracode,omitempty"`
@@ -404,6 +417,9 @@ func (s ComposerProjectSelection) Normalized() ComposerProjectSelection {
 	}
 	out.Model = strings.TrimSpace(out.Model)
 	out.Effort = strings.TrimSpace(out.Effort)
+	if out.ServiceTier = strings.ToLower(strings.TrimSpace(out.ServiceTier)); out.ServiceTier != agentproto.ServiceTierFast {
+		out.ServiceTier = ""
+	}
 	out.ContextWindow = strings.TrimSpace(out.ContextWindow)
 	out.ProviderInstanceID = strings.TrimSpace(out.ProviderInstanceID)
 	if out.Engine != agentproto.EngineClaude {
@@ -419,6 +435,7 @@ func (s ComposerProjectSelection) IsZero() bool {
 	return s.Engine == "" &&
 		s.Model == "" &&
 		s.Effort == "" &&
+		s.ServiceTier == "" &&
 		s.ContextWindow == "" &&
 		s.AlwaysThinking == nil &&
 		!s.Ultracode &&
@@ -429,6 +446,7 @@ func (s ComposerProjectSelection) Equal(other ComposerProjectSelection) bool {
 	return s.Engine == other.Engine &&
 		s.Model == other.Model &&
 		s.Effort == other.Effort &&
+		s.ServiceTier == other.ServiceTier &&
 		s.ContextWindow == other.ContextWindow &&
 		BoolPtrEqual(s.AlwaysThinking, other.AlwaysThinking) &&
 		s.Ultracode == other.Ultracode &&

@@ -67,17 +67,23 @@ func LeafAction(c *ui.Context, p Palette, tone ui.Color, key string, icon IconRe
 	})
 }
 
+// RenderFilePreviewEmptyCard stands in place of a file. Without an icon it is a
+// place that has nothing yet, under the planet.
 func RenderFilePreviewEmptyCard(c *ui.Context, p Palette, icon IconRef, title, body string, actions func()) {
 	ui.Column(c).Fill().Padding(24).Center().Children(func() {
 		ui.Column(c).MaxWidth(420).MinWidth(0).Padding(20).Gap(10).Radius(12).
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).AlignItems(ui.Center).Selectable().Children(func() {
-			ui.Box(c).Size(32, 32).Radius(9).Center().Background(p.SurfaceRaised).Border(0.5, p.Border).
-				DrawOver(func(pt *ui.Painter, r ui.Rect) {
-					_, _, tertiary := PixelAccents(c.Theme().Dark, p)
-					DrawPixelCornerBrackets(pt, ui.Rect{X: r.X - 3, Y: r.Y - 3, W: r.W + 6, H: r.H + 6}, 4, 1.5, tertiary.Alpha(0.55))
-				}).Children(func() {
-				icon.StandardView(c, p.Muted)
-			})
+			if icon == (IconRef{}) {
+				RenderEmptyMark(c, p)
+			} else {
+				ui.Box(c).Size(32, 32).Radius(9).Center().Background(p.SurfaceRaised).Border(0.5, p.Border).
+					DrawOver(func(pt *ui.Painter, r ui.Rect) {
+						_, _, tertiary := PixelAccents(c.Theme().Dark, p)
+						DrawPixelCornerBrackets(pt, ui.Rect{X: r.X - 3, Y: r.Y - 3, W: r.W + 6, H: r.H + 6}, 4, 1.5, tertiary.Alpha(0.55))
+					}).Children(func() {
+					icon.StandardView(c, p.Muted)
+				})
+			}
 			ui.Text(c, title).FontSize(FontReading).FontWeight(WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
 			if body != "" {
 				ui.Text(c, body).FontSize(FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
@@ -112,6 +118,34 @@ func PreviewShellButton(c *ui.Context, p Palette, key string, icon IconRef, labe
 	return btn
 }
 
+// paneDims is how long a pane takes to step back as the user turns to another.
+const paneDims = 160 * time.Millisecond
+
+type paneDimKey struct{}
+
+// PaneDim is how far the pane with key has stepped back for the one in use, from
+// 0 to 1, for what is drawn next: RenderInactivePaneFadeScrim and DimPane go by it.
+func PaneDim(c *ui.Context, key string, inactive bool) float32 {
+	name, dim := "pane-dim-"+key, BoolToFloat(inactive)
+	if MotionContextDisabled(c) {
+		c.Root().Jump(name, dim)
+	} else {
+		dim = c.Root().AnimateTo(name, dim, ui.Animation{Duration: paneDims, Ease: MotionEaseOut})
+	}
+	*ui.Local(c.Root(), paneDimKey{}, func() float32 { return 1 }) = dim
+	return dim
+}
+
+// DimPane lets el, which stands for a pane that is not in use, show through as
+// far as to.
+func DimPane(c *ui.Context, el ui.Element, to float32) {
+	el.Opacity(1 - (1-to)*shownPaneDim(c))
+}
+
+func shownPaneDim(c *ui.Context) float32 {
+	return *ui.Local(c.Root(), paneDimKey{}, func() float32 { return 1 })
+}
+
 func RenderInactivePaneFadeScrim(c *ui.Context, dark bool, p Palette, inactive ui.Color) {
 	base := inactive
 	if base.A < 255 {
@@ -121,7 +155,7 @@ func RenderInactivePaneFadeScrim(c *ui.Context, dark bool, p Palette, inactive u
 			base = ShellGlassBackdrop(p).Mix(p.Text, 0.10)
 		}
 	}
-	ui.Box(c).Absolute().Fill().IgnoreInput(true).AccessHidden(true).Background(base.Alpha(0.32))
+	ui.Box(c).Absolute().Fill().IgnoreInput(true).AccessHidden(true).Background(base.Alpha(0.32 * shownPaneDim(c)))
 }
 
 func StyleMediaToggle(p Palette, btn ui.Element, active bool) {

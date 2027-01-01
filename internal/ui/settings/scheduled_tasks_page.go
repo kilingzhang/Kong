@@ -4,7 +4,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -130,9 +129,7 @@ func (s *Controller) RenderScheduledTasksPage(c *ui.Context, p kit.Palette, a Sc
 // emptyPage is the page before the first task.
 func (d *schedulePen) emptyPage(c *ui.Context) {
 	ui.Column(c.Key("schedules-empty")).FillWidth().Grow(1).Padding(0, 24, 80, 24).Center().Gap(12).Children(func() {
-		ui.Box(c.Key("icon")).Size(44, 44).Radius(12).Center().Background(d.p.SurfaceRaised).Border(0.5, d.p.Border).Children(func() {
-			kit.TdAutomateIcon.DrawView(c, 22, d.p.Muted, sfsymbols.Medium, true)
-		})
+		kit.RenderEmptyMark(c, d.p)
 		d.emptyText(c, kit.FontTitle, kit.FontBody)
 		d.newButton(c, "sched-tasks-empty-new", 30, kit.FontBody).Margin(4, 0, 0, 0)
 		if away := d.away(); away != "" {
@@ -155,7 +152,7 @@ func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card u
 	if l.empty {
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(22, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-				kit.TdAutomateIcon.StandardView(c, p.Muted)
+				kit.RenderEmptyMark(c, p)
 				d.emptyText(c, kit.FontReading, kit.FontLabel)
 				d.newButton(c, "sched-tasks-empty-new", 30, kit.FontBody).Margin(6, 0, 0, 0)
 			})

@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 )
 
 // TestBotModeWithAgent: a bot has the modes of any chat, picked beside its agent
-// and model, and saving only the mode leaves the agent alone.
+// and model. One counts as soon as it is picked, and leaves the agent alone.
 func TestBotModeWithAgent(t *testing.T) {
 	for name, scene := range map[string]func(*testing.T) *botsScene{
 		"mac":   func(t *testing.T) *botsScene { return newBotsScene(t, 1060, 760, nil) },
@@ -45,20 +44,15 @@ func TestBotModeWithAgent(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.frames(30)
-			if saved.ID != "" {
-				t.Fatalf("a pick is a draft until Save: %+v", saved)
-			}
 			if !s.tt.HasText(tx.AgentSandboxReadOnly()) {
 				t.Fatalf("the field does not name the mode picked: %q", s.tt.Texts())
 			}
 			s.shot(t, name+"-bot-mode-picked")
-			clickNamed(t, s.tt, ui.RoleButton, tx.BotsSave())
-			s.frames(30)
 			if saved.ID != e.ID || saved.RuntimeMode == nil || *saved.RuntimeMode != agentproto.RuntimeModeReadOnly || saved.Profile != nil {
 				t.Fatalf("saved %+v", saved)
 			}
-			if s.tt.HasText(tx.BotsAgentDesc(e.Name)) {
-				t.Fatal("the dialog stays open")
+			if !s.tt.HasText(tx.BotsAgentDesc(e.Name)) {
+				t.Fatal("the dialog closed by itself")
 			}
 		})
 	}

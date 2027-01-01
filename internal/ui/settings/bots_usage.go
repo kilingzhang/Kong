@@ -178,8 +178,11 @@ func (s *Controller) renderBotsUsage(c *ui.Context, p kit.Palette, card ui.Color
 				if st.failed {
 					note = tx.BotsUsageFailed()
 				}
-				ui.Column(c.Key("bots-usage-empty")).FillWidth().Height(96).Center().Gap(10).Busy(st.loading != 0).Children(func() {
+				ui.Column(c.Key("bots-usage-empty")).FillWidth().Height(120).Center().Gap(10).Busy(st.loading != 0).Children(func() {
 					if st.loaded != 0 {
+						if !st.failed {
+							kit.RenderEmptyMark(c, p)
+						}
 						ui.Text(c, note).FontSize(kit.FontBody).TextColor(p.Muted)
 					}
 					if st.failed {

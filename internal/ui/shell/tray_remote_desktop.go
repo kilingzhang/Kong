@@ -85,7 +85,7 @@ func (ctl *Controller) renderTrayRemoteDesktops(c *ui.Context, fc *trayPanelFram
 				}
 				focusBtn.Children(func() {
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(dotCol).Shrink(0)
+						kit.RenderStatusDot(c, 6, dotCol)
 						ui.Text(c, label).Grow(1).MinWidth(0).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 						ui.Text(c, statusLbl).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Shrink(0)
 					})

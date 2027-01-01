@@ -74,7 +74,7 @@ func (s *Controller) resetConfirmation(c *ui.Context, p kit.Palette) {
 		s.ResetConfirm.Open = false
 		s.ResetConfirm.Target = ""
 	}
-	ui.DialogBase(c.Key("settings-reset-confirmation"), &s.ResetConfirm.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("settings-reset-confirmation"), &s.ResetConfirm.Open, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)

@@ -185,16 +185,7 @@ func (fp *filePreviewPane) configureMarkdownPreviewLinks(
 		}
 		return urlStr, ok
 	}
-	opts.OnLink = func(dest string) {
-		if dest == "" {
-			return
-		}
-		if strings.HasPrefix(dest, "#") {
-			fp.mdView.mdAnchor = strings.TrimPrefix(dest, "#")
-			fp.mdView.mdAnchorVer++
-			services.Invalidate()
-			return
-		}
+	resolve := func(dest string) (kit.FilePreviewTarget, bool) {
 		target, ok := kit.ParseHostFilePreviewTarget(dest, rootForRel, remoteFS)
 		if ok && fp.projectRoot != "" && fp.projectRoot != rootForRel {
 			stat, pending := probe(target.Path)
@@ -206,7 +197,44 @@ func (fp *filePreviewPane) configureMarkdownPreviewLinks(
 				}
 			}
 		}
-		if ok {
+		return target, ok
+	}
+	// outside opens a link in this computer's own browser or app, and reports
+	// false for what only Kong can show.
+	outside := func(dest string) bool {
+		if target, ok := resolve(dest); ok {
+			if !ex.host.CanOpenInLocalHostShell(fp.serverID) || !ex.host.RuntimeReady() {
+				return false
+			}
+			go func() { _ = mygo.Shell.OpenPath(target.Path) }()
+			return true
+		}
+		if !ex.host.WebLinkWorksOutside(fp.serverID, dest) {
+			return false
+		}
+		services.OpenURL(strings.TrimSpace(dest))
+		return true
+	}
+	opts.LinkMenu = func(m *ui.Menu, dest string) {
+		if kit.ControlClick(ex.host.HeldKeys()) && outside(dest) {
+			return // a menu without items does not show
+		}
+		m.EditItems()
+	}
+	opts.OnLink = func(dest string) {
+		if dest == "" {
+			return
+		}
+		if strings.HasPrefix(dest, "#") {
+			fp.mdView.mdAnchor = strings.TrimPrefix(dest, "#")
+			fp.mdView.mdAnchorVer++
+			services.Invalidate()
+			return
+		}
+		if kit.OpensOutside(ex.host.HeldKeys()) && outside(dest) {
+			return
+		}
+		if target, ok := resolve(dest); ok {
 			ex.followPreviewLink(blockID, fp, target)
 			services.Invalidate()
 			return

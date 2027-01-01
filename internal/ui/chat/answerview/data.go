@@ -358,7 +358,7 @@ func drawTimelineItem(c *ui.Context, ctx View, keys blockKeys, idx int, last boo
 	ui.Row(c.Key(fmt.Sprintf("%s-tl-%d", keys.Elem, idx))).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(14).Shrink(0).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Height(5)
-			ui.Box(c).Size(8, 8).Radius(4).Background(dotColor)
+			kit.RenderStatusDot(c, 8, dotColor)
 			if !last {
 				ui.Box(c).Width(1.5).Grow(1).MinHeight(12).Background(ctx.Tones.CardBorder)
 			}

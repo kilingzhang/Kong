@@ -7,6 +7,7 @@ import (
 	"iter"
 	"kong/internal/kongproto"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -188,7 +189,7 @@ type remoteHostTestEnv struct {
 	indicator *fakeIndicator
 	clock     *fakeClock
 	secure    bool
-	locked    bool
+	locked    atomic.Bool
 }
 
 func newRemoteHostTestEnv(t *testing.T, granted bool) *remoteHostTestEnv {
@@ -212,7 +213,7 @@ func newRemoteHostTestManager(t *testing.T, env *remoteHostTestEnv, granted bool
 		ServerUI:  true,
 		Env: kongproto.RemoteHostEnvironment{
 			Clock:        env.clock.Now,
-			ScreenLocked: func() bool { return env.locked },
+			ScreenLocked: func() bool { return env.locked.Load() },
 			SecureInput:  func() bool { return env.secure },
 			Indicator:    env.indicator,
 			Confirmer:    fakeConfirmer{allow: true},

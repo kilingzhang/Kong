@@ -15,7 +15,7 @@ func TestMeshProfileCarriesOnlyAccountWideSettings(t *testing.T) {
 	p.Notifications.Position = 0
 	p.Composer.LastProjectID = "proj-1"
 	p.Composer.Projects = map[string]ComposerProjectSelection{
-		"proj-1": {Engine: "claude", Model: "claude-sonnet", Effort: "high"},
+		"proj-1": {Engine: "claude", Model: "claude-sonnet", Effort: "high", ServiceTier: "fast"},
 	}
 
 	base := kongproto.DefaultMeshProfile()
@@ -34,7 +34,7 @@ func TestMeshProfileCarriesOnlyAccountWideSettings(t *testing.T) {
 		t.Fatalf("expected PrefsToMeshProfile to preserve SidebarSessionGroupsUpdatedAtMs=%d, got %d",
 			base.Interface.SidebarSessionGroupsUpdatedAtMs, mp.Interface.SidebarSessionGroupsUpdatedAtMs)
 	}
-	if got := mp.Composer.Projects["proj-1"]; got.Engine != "claude" || got.Model != "claude-sonnet" || got.Effort != "high" {
+	if got := mp.Composer.Projects["proj-1"]; got.Engine != "claude" || got.Model != "claude-sonnet" || got.Effort != "high" || got.ServiceTier != "fast" {
 		t.Fatalf("expected Composer project selection carried, got %+v", got)
 	}
 
@@ -47,7 +47,7 @@ func TestMeshProfileCarriesOnlyAccountWideSettings(t *testing.T) {
 		t.Fatalf("mesh projection overwrote device-local settings: dev=%+v iface.show=%v notifications=%+v",
 			roundTrip.Developer, roundTrip.Interface.ShowOnLaunch, roundTrip.Notifications)
 	}
-	if got := roundTrip.Composer.Projects["proj-1"]; got.Engine != "claude" {
+	if got := roundTrip.Composer.Projects["proj-1"]; got.Engine != "claude" || got.ServiceTier != "fast" {
 		t.Fatalf("expected Composer project selection preserved, got %+v", got)
 	}
 	if roundTrip.Composer.LastProjectID != "proj-1" {

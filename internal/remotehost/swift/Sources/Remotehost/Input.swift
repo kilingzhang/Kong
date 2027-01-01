@@ -3,7 +3,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
 
-private func axAttribute<T>(_ element: AXUIElement, _ attribute: String) -> T? {
+func axAttribute<T>(_ element: AXUIElement, _ attribute: String) -> T? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
     return value as? T
@@ -33,7 +33,7 @@ private func safeFocus() throws -> pid_t {
     return 0
 }
 
-private struct DesktopWindow {
+struct DesktopWindow {
     let id: CGWindowID
     let pid: pid_t
     let frame: CGRect
@@ -57,21 +57,29 @@ private struct DesktopWindow {
     static func hitTest(_ point: CGPoint) throws -> DesktopWindow {
         for options in [CGWindowListOption([.optionOnScreenOnly, .excludeDesktopElements]),
                         CGWindowListOption([.optionOnScreenOnly])] {
-            guard let objects = CGWindowListCopyWindowInfo(options, 0) as? [[String: Any]] else { continue }
-            for info in objects {
-                guard (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                      let window = DesktopWindow(info), window.frame.contains(point) else { continue }
-                let layer = info[kCGWindowLayer as String] as? Int ?? 0
-                let isProtected = window.pid == getpid() ||
-                    (NSRunningApplication(processIdentifier: window.pid).map(protectedApplication) ?? false)
-                if layer >= 20 && !isProtected {
-                    continue
-                }
-                try checkNotKongServer(window.pid)
-                return window
-            }
+            guard let objects = CGWindowListCopyWindowInfo(options, 0) as? [[String: Any]],
+                  let window = top(at: point, of: objects, isKongs: { pid in
+                      pid == getpid() || (NSRunningApplication(processIdentifier: pid).map(protectedApplication) ?? false)
+                  }) else { continue }
+            try checkNotKongServer(window.pid)
+            return window
         }
         return DesktopWindow(id: 0, pid: 0, frame: CGRect(origin: point, size: .zero))
+    }
+
+    /// The window that a click at point is meant for, of windows from front to
+    /// back. The menu bar, the Dock and other overlays count as what lies below
+    /// them, but the windows of Kong Server count as themselves, so that nobody
+    /// reaches them from afar. Its cover lets every click through.
+    static func top(at point: CGPoint, of objects: [[String: Any]], isKongs: (pid_t) -> Bool) -> DesktopWindow? {
+        for info in objects {
+            guard (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let window = DesktopWindow(info), window.frame.contains(point),
+                  !CurtainWindows.shared.contains(window.id) else { continue }
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            if layer < 20 || isKongs(window.pid) { return window }
+        }
+        return nil
     }
 }
 
@@ -294,6 +302,21 @@ final class InputController: @unchecked Sendable {
 
     func release() { lock.withLock { releaseLocked() } }
 
+    /// Where a part of a display is on the whole desktop.
+    func place(displayID: CGDirectDisplayID, x: Double, y: Double) throws -> CGPoint {
+        guard x.isFinite, y.isFinite else { throw RemotehostError.targetNotFound }
+        return try position(displayID: displayID, x: x, y: y)
+    }
+
+    /// Keeps all other input away while body moves the pointer itself.
+    func exclusively<T>(_ body: () -> T) throws -> T {
+        try lock.withLock {
+            guard !closed else { throw CancellationError() }
+            releaseLocked()
+            return body()
+        }
+    }
+
     func close() {
         lock.withLock {
             closed = true
@@ -415,19 +438,24 @@ final class InputController: @unchecked Sendable {
     }
 
     private func position(_ event: InputEvent, _ pointer: CGPoint?) throws -> CGPoint {
-        guard CGDisplayIsActive(event.displayID) != 0 else { throw RemotehostError.targetNotFound }
-        let bounds = CGDisplayBounds(event.displayID)
-        guard !bounds.isEmpty else { throw RemotehostError.targetNotFound }
+        let place = try position(displayID: event.displayID, x: event.x, y: event.y)
         // Only synthesized release-key watchdog mouse_up omits coordinates when a
         // non-origin button press is already active. Explicit (0, 0) taps/scrolls map
         // directly to bounds.origin (e.g. top-left menu bar corner).
         if event.kind == "mouse_up", event.x == 0, event.y == 0,
-           let btn = try? button(event.button), let held = buttons[btn], held.point != bounds.origin {
+           let btn = try? button(event.button), let held = buttons[btn], held.point != CGDisplayBounds(event.displayID).origin {
             return held.point
         }
         _ = pointer
-        let nx = min(max(event.x, 0), 1)
-        let ny = min(max(event.y, 0), 1)
+        return place
+    }
+
+    private func position(displayID: CGDirectDisplayID, x: Double, y: Double) throws -> CGPoint {
+        guard CGDisplayIsActive(displayID) != 0 else { throw RemotehostError.targetNotFound }
+        let bounds = CGDisplayBounds(displayID)
+        guard !bounds.isEmpty else { throw RemotehostError.targetNotFound }
+        let nx = min(max(x, 0), 1)
+        let ny = min(max(y, 0), 1)
         // Edge-point compensation: clamp to [min, max - 1pt] so normalized 1.0
         // lands strictly on the display's last valid pixel (e.g. Dock/Menu Bar
         // edges) instead of rounding onto an adjacent monitor in multi-display setups.
@@ -591,7 +619,7 @@ final class InputController: @unchecked Sendable {
             event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
         }
         armWatchdogLocked()
-        event.flags = try combinedFlags(input.modifiers)
+        event.flags = try combinedFlags(input.modifiers).union(keyMarks(of: code))
         let postStart = diagNowUs()
         event.post(tap: .cghidEventTap)
         timing.postUs += max(0, diagNowUs() - postStart)
@@ -706,6 +734,16 @@ private func keyCode(_ key: String) -> CGKeyCode? {
         return keyCodes[String(normalized.suffix(1))]
     }
     return keyCodes[normalized]
+}
+
+/// What a real keyboard says along with some keys. macOS looks for it: without
+/// it ⌃↑ does not show all windows and F11 not the desktop.
+func keyMarks(of code: CGKeyCode) -> CGEventFlags {
+    switch code {
+    case 123...126: return [.maskNumericPad, .maskSecondaryFn] // arrows
+    case 96...101, 103, 109, 111, 115...122: return .maskSecondaryFn // F keys, Home, End, Page Up and Down, Delete
+    default: return []
+    }
 }
 
 private let keyCodes: [String: CGKeyCode] = [

@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -334,6 +335,10 @@ func (r *Controller) scheduleSessionReconnect(st *remoteDesktopState, err error)
 	st.switching = false
 	if st.surface == nil && st.decoder.videoBitmap == nil && st.decoder.jpeg == nil {
 		st.phase = remoteDesktopConnecting
+		// The way to a computer that could wake it may open only now.
+		if conn, ok := r.host.HostConnSnapshot(st.recordID); ok && conn.Wake == gateway.WakeIdle {
+			r.wakeAway(st)
+		}
 	}
 	st.detail = ""
 	if st.residency.reconnectWake == nil {
@@ -439,6 +444,11 @@ func (r *Controller) reopenStream(gen, seq uint64, client *kongrpc.Client, early
 			resCh <- true
 			return
 		}
+		// The computer removed the display that the apps were on.
+		lost := len(displays) > 0 && virtualDisplayGone(st, displays)
+		if lost {
+			forgetVirtualDisplay(st)
+		}
 		if len(displays) > 0 {
 			st.displays = displays
 			if !r.remoteDesktopIsAppMode(st) && !st.avDisplay.virtualDisplayOn {
@@ -459,6 +469,13 @@ func (r *Controller) reopenStream(gen, seq uint64, client *kongrpc.Client, early
 			return
 		}
 		st.status = status
+		r.unlockByItself(st)
+		if lost && r.remoteDesktopIsAppMode(st) && r.isActiveSession(st) && status.RemoteDesktopControl && status.AccessibilityReady {
+			r.remoteDesktopEnsureAppModeVirtualDisplayAsync(gen)
+			r.showAppAgain(st)
+			resCh <- true
+			return
+		}
 		r.startSessionStream(st, st.target, false, early)
 		resCh <- true
 	})
@@ -502,6 +519,7 @@ func (r *Controller) TriggerImmediateReconnect(key string) {
 	if st == nil || !st.open {
 		return
 	}
+	r.wakeAway(st)
 	if st.residency.reconnecting && st.residency.reconnectWake != nil {
 		select {
 		case st.residency.reconnectWake <- struct{}{}:
@@ -529,7 +547,7 @@ func (r *Controller) renderRDReconnectingPill(c *ui.Context, ch rdChromePalette,
 		ui.Row(c.Key("rd-reconnecting-pill")).Padding(6, 10).Gap(8).Radius(16).AlignItems(ui.Center).
 			Background(ui.RGBA(17, 19, 27, 0.88)).Border(0.5, ch.amber.Alpha(0.5)).
 			Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(ch.amber).Shrink(0)
+			kit.RenderStatusDot(c, 7, ch.amber)
 			ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 
 			retryBtn := ui.ButtonBase(c.Key("rd-reconnect-now-btn")).Height(22).Padding(0, 8).Radius(11).Center().

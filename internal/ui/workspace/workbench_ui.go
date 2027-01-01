@@ -55,7 +55,7 @@ func (w *Controller) renderWorkbenchTopBarBadge(c *ui.Context, rc *rightPanelRen
 			if w.host.HasControlBackendFor(kit.NormalizeServerID(rc.sid)) {
 				dotCol = p.Success
 			}
-			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(dotCol)
+			kit.RenderStatusDot(c, 6, dotCol)
 		}
 	})
 	w.AttachAdaptiveMenuButtonLazy(c, p, btn, "wb-ctx-menu-"+blk.ID, lbl, func() []kit.ActionSheetItem {
@@ -106,7 +106,7 @@ func (w *Controller) renderWorkbenchAIChatToggleButton(c *ui.Context, rc *rightP
 		kit.RpSideChatIcon.StandardView(c, fg).Shrink(0)
 		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 		if !chatOpen && (running || unread) {
-			ui.Box(c).Key("rp-wb-ai-dot-"+blk.ID).Size(6, 6).Radius(3).Shrink(0).Background(p.Accent)
+			kit.RenderStatusDot(c.Key("rp-wb-ai-dot-"+blk.ID), 6, p.Accent)
 		}
 	})
 	btn.OnClick(func() {

@@ -17,7 +17,7 @@ import (
 const (
 	// ModuleID is the canonical SchedulerModule identifier for Goal.
 	ModuleID = "goal"
-	// GuardKeyGoal is the P3 StopGuard watermark key for Goal continuation decisions.
+	// GuardKeyGoal is the watermark key for Goal continuation decisions.
 	GuardKeyGoal = "goal"
 	// ToolGoalComplete is the control tool used to verify and finish an active Goal.
 	ToolGoalComplete = "goal_complete"
@@ -34,15 +34,11 @@ const (
 	EventKindGoalResumed   = "goal_resumed"
 	EventKindGoalCleared   = "goal_cleared"
 	EventKindGoalCompleted = "goal_completed"
-	EventKindPhaseHandoff  = "phase_handoff"
 
 	// MaxConsecutiveTransientFailures is the maximum number of consecutive non-rate-limit
 	// transient turn failures (e.g., inactivity timeout cancellation, transient upstream faults)
 	// that an active Goal automatically continues past before pausing.
 	MaxConsecutiveTransientFailures = 3
-
-	orchestratorPhaseExecute    = "execute"
-	orchestratorPhasePlanReview = "plan_review"
 )
 
 var (
@@ -213,18 +209,9 @@ func ToolDescriptor() agentproto.ToolDescriptor {
 }
 
 // ExposeGoalComplete reports whether goal_complete should be exposed to the model on sess.
-// It is exposed only on root sessions with an active Goal and NEVER while Orchestrator is in execute phase.
+// It is exposed only on root sessions with an active Goal.
 func ExposeGoalComplete(sess *agentproto.Session) bool {
-	if !isRootSession(sess) {
-		return false
-	}
-	if sess.Schedulers.Goal == nil || sess.Schedulers.Goal.Status != StatusActive {
-		return false
-	}
-	if isOrchestratorExecuting(sess) {
-		return false
-	}
-	return true
+	return isRootSession(sess) && sess.Schedulers.Goal != nil && sess.Schedulers.Goal.Status == StatusActive
 }
 
 // RegisterTools registers the goal_complete tool descriptor, exposure predicate, and handler.
@@ -474,7 +461,7 @@ func (m *Module) ResumeGoal(ctx context.Context, sessionID string, overrides Bud
 	}, nil
 }
 
-// ClearGoal removes GoalState from sessionID while leaving conversation and Orchestrator intact.
+// ClearGoal removes GoalState from sessionID while leaving the conversation intact.
 func (m *Module) ClearGoal(ctx context.Context, sessionID string) (CommandResult, error) {
 	_ = ctx
 	if m.host == nil {
@@ -574,7 +561,7 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, pla
 			m.emitGoalState(s.ID, updated.Schedulers.Goal)
 		}
 	}
-	plan.AppendContext = append(plan.AppendContext, formatGoalContract(s, g, now))
+	plan.AppendContext = append(plan.AppendContext, formatGoalContract(g, now))
 	return nil
 }
 
@@ -590,7 +577,7 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, r
 		if !ExposeGoalComplete(s) {
 			return agentsvc.ApprovalDecision{
 				Action:    agentsvc.ApprovalDeny,
-				Reason:    fmt.Sprintf("%s: goal_complete is only allowed on an active root-session goal outside orchestrator execute phase", ErrCapabilityDenied),
+				Reason:    fmt.Sprintf("%s: goal_complete is only allowed on an active root-session goal", ErrCapabilityDenied),
 				HandledBy: ModuleID,
 			}, nil
 		}

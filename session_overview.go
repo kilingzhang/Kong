@@ -146,16 +146,14 @@ func (a *app) sessionOverviewCards(c *ui.Context) []overviewui.SessionCard {
 	now := c.Now()
 	chatCtrl := a.chatCtrl()
 	activeID := chatCtrl.ActiveSidebarSessionID(nil)
-	visible := chatCtrl.AgentVisibleSessions()
 	cards := make([]overviewui.SessionCard, 0)
 	// A room stands for its members: it gets one card while any of their
 	// sessions would get one.
 	rooms := a.roomsByMemberSession()
 	shownRooms := map[string]bool{}
-	for i := range visible {
-		sess := visible[i]
-		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() ||
-			chat.IsUntouchedEmptySession(sess) {
+	for row := range chatCtrl.AgentRowSessions() {
+		sess := *row
+		if sess.SettledAt != nil || chat.IsUntouchedEmptySession(sess) {
 			continue
 		}
 		if e := rooms[sess.ID]; e != nil {
@@ -192,19 +190,29 @@ func (a *app) sessionOverviewCard(tx locales.Messages, sess agentproto.Session, 
 	if sv != nil && len(sv.PendingRequests) > pending {
 		pending = len(sv.PendingRequests)
 	}
+	pending += sess.FlowsWaiting
+	// Those that work for the chat have no tile of their own.
+	sidebar, asks := a.sidebarUI(), sess.ID
+	if helper := sidebar.AsksInRow(sess); helper != "" {
+		asks, pending = helper, sidebar.SessionPendingCount(sess)
+	}
 	statusLabel, statusKind := overviewStatus(tx, sess, pending)
+	help := sidebar.RowHelp(tx, sess)
+	if help != "" && statusKind == overviewui.StatusIdle {
+		statusLabel, statusKind = tx.OverviewBackground(), overviewui.StatusBackground
+	}
 	startedAt := overviewTurnStartedAt(sess, sv)
 	elapsed := ""
 	if sess.Status == "running" && startedAt > 0 {
 		elapsed = kit.FormatSidebarDuration(tx, now.Sub(time.UnixMilli(startedAt)))
 	}
-	backgroundLabel := ""
-	if sess.BackgroundTaskCount > 0 {
+	backgroundLabel := help
+	if help == "" && sess.BackgroundTaskCount > 0 {
 		backgroundLabel = tx.AgentBackgroundTasksRunning(sess.BackgroundTaskCount)
 	}
 	ask, askID := "", ""
 	if statusKind == overviewui.StatusWaiting {
-		preview := a.chatCtrl().AgentSessionPreviewInfo(sess.ID)
+		preview := a.chatCtrl().AgentSessionPreviewInfo(asks)
 		ask = preview.Snippet
 		if preview.CanQuickApprove && pending <= 1 && !a.chatCtrl().State.ReqInFlight[preview.PendingRequestID] {
 			askID = preview.PendingRequestID
@@ -221,6 +229,7 @@ func (a *app) sessionOverviewCard(tx locales.Messages, sess agentproto.Session, 
 		BackgroundLabel: backgroundLabel,
 		Ask:             ask,
 		AskID:           askID,
+		AskedBy:         asks,
 		Active:          sess.ID == activeID,
 		HasUnread:       sess.HasUnread,
 		CanQuickSend:    !sess.IsProviderNativeSubagent(),

@@ -274,8 +274,8 @@ func (u *Controller) renderLimitLine(c *ui.Context, lc limitCardCtx, card limitC
 // renderLimitBar shows what is left, and as a tick what would be left at an
 // even pace.
 func (u *Controller) renderLimitBar(c *ui.Context, p kit.Palette, seg kongproto.PoolSegment, color ui.Color) {
-	const thick = float32(5)
-	bar := ui.Box(c.Key("bar")).FillWidth().Height(thick)
+	dark := c.Theme().Dark
+	bar := ui.Box(c.Key("bar")).FillWidth().Height(kit.ShareBarHeight)
 	left := float32(max(0, min(100, seg.RemainingPercent))) / 100
 	if u.host.MotionDisabled(c) {
 		left = bar.Jump("left", left)
@@ -283,25 +283,12 @@ func (u *Controller) renderLimitBar(c *ui.Context, p kit.Palette, seg kongproto.
 		left = bar.AnimateTo("left", left, kit.MotionControlAnim(u.host.MotionMode()))
 	}
 	bar.Draw(func(pt *ui.Painter, r ui.Rect) {
-		part := func(from, to float32, color ui.Color) {
-			if from, to = max(from, 0), min(to, r.W); to-from > 0.5 {
-				pt.Fill(ui.Rect{X: r.X + from, Y: r.Y, W: to - from, H: r.H}, color, thick/2)
-			}
-		}
-		full := func(from, to float32) {
-			part(from, to, p.Text.Alpha(0.10))
-			if end := min(to, r.W*left); end > from {
-				part(from, max(end, from+thick), color)
-			}
-		}
+		kit.DrawShareBar(pt, r, p, left, dark, color)
 		if !seg.Pace.Valid || seg.RemainingPercent <= 0 {
-			full(0, r.W)
 			return
 		}
 		at := max(4, min(r.W-4, r.W*float32(seg.Pace.PaceRemainingPercent)/100))
-		full(0, at-3)
-		full(at+3, r.W)
-		pt.Fill(ui.Rect{X: r.X + at - 1, Y: r.Y - 2, W: 2, H: r.H + 4}, p.Text.Alpha(0.5), 1)
+		pt.Fill(ui.Rect{X: r.X + at - 1, Y: r.Y - 2, W: 2, H: r.H + 4}, p.Text.Alpha(0.6), 0)
 	})
 }
 

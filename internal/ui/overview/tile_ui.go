@@ -1,6 +1,7 @@
 package overview
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -124,8 +125,7 @@ func (ctrl *Controller) renderTileHeader(c *ui.Context, f *overviewFrame, card S
 		}
 		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: s.dark, P: s.p, Name: card.Project, Size: 18, Radius: 5})
 		if card.HasUnread {
-			ui.Box(c.Key("session-overview-unread-"+card.ID)).Size(5, 5).Radius(2.5).Shrink(0).
-				Background(s.colors.Completed).Label(s.tx.OverviewUnread())
+			kit.RenderStatusDot(c.Key("session-overview-unread-"+card.ID), 6, s.colors.Completed).Label(s.tx.OverviewUnread())
 		}
 		ui.Text(c, card.Title).
 			Grow(1).Shrink(1).MinWidth(0).
@@ -155,7 +155,7 @@ func (ctrl *Controller) renderTileHeader(c *ui.Context, f *overviewFrame, card S
 			state = card.BackgroundLabel + " · " + state
 		}
 		ui.Row(c).Gap(5).Shrink(0).AlignItems(ui.Center).Label(card.StatusLabel).Tooltip(card.StatusLabel).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(color)
+			kit.RenderStatusDot(c, 6, color)
 			ui.Text(c, state).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(fg).SingleLine()
 		})
 	})
@@ -227,8 +227,8 @@ func (ctrl *Controller) renderAsk(c *ui.Context, f *overviewFrame, card SessionC
 		ui.Text(c, ask).Grow(1).Shrink(1).MinWidth(0).
 			FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(s.p.Text).SingleLine().Tooltip(ask)
 		if card.AskID != "" && args.OnAnswer != nil {
-			button(s.tx.AgentReqDecline(), false, func() { args.OnAnswer(card.ID, card.AskID, false) })
-			button(s.tx.AgentReqAllowOnce(), true, func() { args.OnAnswer(card.ID, card.AskID, true) })
+			button(s.tx.AgentReqDecline(), false, func() { args.OnAnswer(cmp.Or(card.AskedBy, card.ID), card.AskID, false) })
+			button(s.tx.AgentReqAllowOnce(), true, func() { args.OnAnswer(cmp.Or(card.AskedBy, card.ID), card.AskID, true) })
 			return
 		}
 		button(s.tx.OverviewOpenAction(), true, func() {
@@ -312,9 +312,9 @@ func renderQuietTranscript(c *ui.Context, tones kit.AgentTones, label string) {
 func overviewStatusColor(kind StatusKind, colors kit.SidebarSessionColors, p kit.Palette) ui.Color {
 	switch kind {
 	case StatusBackground, StatusInterrupted:
-		return colors.Pending
+		return p.Muted
 	case StatusWaiting:
-		return colors.AwaitingInput
+		return colors.Pending
 	case StatusStalled, StatusFailed:
 		return colors.Failed
 	case StatusIdle:

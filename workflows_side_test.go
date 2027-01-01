@@ -502,17 +502,14 @@ func TestWorkflowIsASideOfTheApp(t *testing.T) {
 	waitTasks(t, tt, "the run going on", func() bool { return tt.HasText(tx.FlowPause()) })
 
 	// The chat of a node opens beside the canvas, and the page stays.
-	if !(&workflowsUIHost{a: a}).OpenChat(localServerID, agentproto.SessionRef{SessionID: "sess-1"}) {
-		t.Fatal("the chat of the node did not open")
-	}
+	(&workflowsUIHost{a: a}).OpenChat(localServerID, agentproto.SessionRef{SessionID: "sess-1"})
 	settleTasks(tt)
 	if !layout().InWorkflows() || !tt.HasText("Fix the release script") || !tt.HasText(tx.FlowCanvas()) {
 		t.Fatalf("the chat is not beside the canvas: %v", tt.Texts())
 	}
 	shotTasks(tt, "side-run-chat")
-	if (&workflowsUIHost{a: a}).OpenChat(localServerID, agentproto.SessionRef{SessionID: "gone"}) {
-		t.Error("a chat that is gone opened")
-	}
+	(&workflowsUIHost{a: a}).OpenChat(localServerID, agentproto.SessionRef{SessionID: "gone"})
+	waitTasks(t, tt, "word that the chat is gone", func() bool { return tt.HasText(tx.FlowSessionGone()) })
 
 	// Back and forward walk what the app showed: the run, the chat it was
 	// started in, and the Workflow before that.

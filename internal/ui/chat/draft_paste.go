@@ -87,6 +87,7 @@ func (pv *PaneView) ClearDraftAll() {
 	pv.PickerUI.EngineOverride = ""
 	pv.PickerUI.ModelOverride = ""
 	pv.PickerUI.EffortOverride = ""
+	pv.PickerUI.ServiceTierOverride = ""
 	pv.PickerUI.SandboxOverride = ""
 	pv.PickerUI.ContextWindowOverride = ""
 	pv.AlwaysThinkingOverride = nil
@@ -112,6 +113,7 @@ func captureAgentPaneDraft(pv *PaneView) agentPaneDraft {
 		EngineOverride:           pv.PickerUI.EngineOverride,
 		ModelOverride:            pv.PickerUI.ModelOverride,
 		EffortOverride:           pv.PickerUI.EffortOverride,
+		ServiceTierOverride:      pv.PickerUI.ServiceTierOverride,
 		SandboxOverride:          pv.PickerUI.SandboxOverride,
 		ContextWindowOverride:    pv.PickerUI.ContextWindowOverride,
 		AlwaysThinkingOverride:   prefs.CloneBoolPtr(pv.AlwaysThinkingOverride),
@@ -140,6 +142,7 @@ func ApplyAgentPaneDraftToSession(sv *SessionView, pv *PaneView) {
 	sv.SavedPane.SavedEngineOverride = d.EngineOverride
 	sv.SavedPane.SavedModelOverride = d.ModelOverride
 	sv.SavedPane.SavedEffortOverride = d.EffortOverride
+	sv.SavedPane.SavedServiceTierOverride = d.ServiceTierOverride
 	sv.SavedPane.SavedSandboxOverride = d.SandboxOverride
 	sv.SavedPane.SavedContextWindowOverride = d.ContextWindowOverride
 	sv.SavedPane.SavedAlwaysThinkingOverride = prefs.CloneBoolPtr(d.AlwaysThinkingOverride)
@@ -167,6 +170,7 @@ func restoreAgentPaneDraftFromSession(pv *PaneView, sv *SessionView) {
 	pv.PickerUI.EngineOverride = sv.SavedPane.SavedEngineOverride
 	pv.PickerUI.ModelOverride = sv.SavedPane.SavedModelOverride
 	pv.PickerUI.EffortOverride = sv.SavedPane.SavedEffortOverride
+	pv.PickerUI.ServiceTierOverride = sv.SavedPane.SavedServiceTierOverride
 	pv.PickerUI.SandboxOverride = sv.SavedPane.SavedSandboxOverride
 	pv.PickerUI.ContextWindowOverride = sv.SavedPane.SavedContextWindowOverride
 	pv.AlwaysThinkingOverride = prefs.CloneBoolPtr(sv.SavedPane.SavedAlwaysThinkingOverride)

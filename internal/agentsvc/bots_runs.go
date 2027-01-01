@@ -278,22 +278,34 @@ func (s *Service) tendBotRuns(now time.Time) {
 	}
 }
 
+// botKeepArgs is a keep tool call. A run of a routine gives notes and the next
+// look, and a step of the bot's own work also what it brought and how the work
+// goes on.
+type botKeepArgs struct {
+	Notes    *string         `json:"notes"`
+	NextLook json.RawMessage `json:"next_look"`
+	Brought  *string         `json:"brought"`
+	NextStep *string         `json:"next_step"`
+	WaitFor  string          `json:"wait_for"`
+	End      *string         `json:"end"`
+	Reason   *string         `json:"reason"`
+	Commit   *string         `json:"commit"`
+}
+
 // HandleBotKeep runs a keep tool call of a helper that works for a routine:
 // Kong keeps its notes with the routine and hands them to the next run, and
 // holds the routine's own looks back until the time the helper names. A
-// routine needs no state file of its own for either.
+// routine needs no state file of its own for either. The steps of a piece of
+// the bot's own work hand it on in the same way.
 func (s *Service) HandleBotKeep(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
 	if _, err := s.botOfSession(ctx, sessionID, agentproto.CtrlMCPToolBotKeep); err != nil {
 		return nil, err
 	}
 	sess, _ := s.botSession(ctx, sessionID)
-	if sess.Helper == nil || sess.Helper.RoutineID == "" {
-		return nil, &agentproto.BotInvalidError{Field: "session", Reason: "keep is for work that a routine started. Write other things into a file of the bot"}
+	if sess.Helper == nil || sess.Helper.RoutineID == "" && sess.Helper.WorkID == "" {
+		return nil, &agentproto.BotInvalidError{Field: "session", Reason: "keep is for work that a routine started, and for the bot's own work. Write other things into a file of the bot"}
 	}
-	var in struct {
-		Notes    *string         `json:"notes"`
-		NextLook json.RawMessage `json:"next_look"`
-	}
+	var in botKeepArgs
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, &agentproto.BotInvalidError{Field: "notes", Reason: err.Error()}
 	}
@@ -310,6 +322,13 @@ func (s *Service) HandleBotKeep(ctx context.Context, sessionID string, raw json.
 		} else {
 			return nil, &agentproto.BotInvalidError{Field: "next_look", Reason: "a time to come with its offset, such as 2027-01-31T09:00:00+01:00, or minutes from now as a number"}
 		}
+	}
+	if sess.Helper.WorkID != "" {
+		until := time.Time{}
+		if holdMs != 0 {
+			until = time.UnixMilli(holdMs)
+		}
+		return s.keepOwnStep(ctx, sess.Helper.WorkID, in, until)
 	}
 	if in.Notes == nil && holdMs == 0 {
 		return nil, &agentproto.BotInvalidError{Field: "notes", Reason: "give notes, a next look, or both"}

@@ -90,6 +90,7 @@ func (s *Service) answerFirst(sess agentproto.Session, prompt string, opts agent
 	s.saveBotsNoteLocked("aside")
 	s.bots.mu.Unlock()
 	s.keepBotPromise(b, sess, TurnOutcome{Status: "completed"}, reply.Text)
+	s.sayAfterAnswer(b)
 	a.settled = true
 	return a
 }
@@ -110,7 +111,7 @@ func (s *Service) firstReplyPrompt(b agentproto.Bot, sess agentproto.Session, h 
 	about = strings.Join(append([]string{agentproto.TruncateRunes(about, maxBotAbout)}, s.memoriesAbout(b.ID, h.Message)...), "\n")
 	return botpersona.FirstReplyPrompt(botpersona.SideAsk{
 		Name: b.Name, Soul: s.sideReplySoul(b), About: about, Talk: strings.Join(talkBefore(lines, botTalkLine(botTalkUser, h.opts.Prompt)), "\n"),
-		Doing: strings.Join(s.botWorkLines(b), "\n"), Message: h.Message,
+		Doing: strings.Join(s.botWorkLines(b), "\n"), Next: strings.Join(s.heldSayingLines(b, true), "\n"), Message: h.Message,
 	})
 }
 

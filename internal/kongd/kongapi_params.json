@@ -89,6 +89,10 @@
      "pace_off": {
       "description": "how steadily they type and click",
       "type": "boolean"
+     },
+     "words_off": {
+      "description": "what they write, to learn what they care about",
+      "type": "boolean"
      }
     },
     "type": "object"
@@ -180,6 +184,52 @@
   "type": "object"
  },
  "agent.bots.inbox.set": {},
+ "agent.bots.interests.list": {
+  "properties": {
+   "bot_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.interests.read": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.interests.remove": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.interests.save": {
+  "properties": {
+   "about": {
+    "type": "string"
+   },
+   "bot_id": {
+    "description": "BotID keeps a new one with one Bot, for health and feelings.",
+    "type": "string"
+   },
+   "id": {
+    "description": "empty adds one",
+    "type": "string"
+   },
+   "kind": {
+    "type": "string"
+   },
+   "state": {
+    "description": "active or resting",
+    "type": "string"
+   },
+   "subject": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
  "agent.bots.life": {
   "properties": {
    "id": {
@@ -208,6 +258,14 @@
  "agent.bots.new_chat": {
   "properties": {
    "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.own.list": {
+  "properties": {
+   "bot_id": {
     "type": "string"
    }
   },
@@ -456,7 +514,20 @@
   "type": "object"
  },
  "agent.bots.sayings.list": {
-  "properties": {},
+  "properties": {
+   "bot_id": {
+    "type": "string"
+   },
+   "limit": {
+    "type": "integer"
+   },
+   "since_ms": {
+    "type": "integer"
+   },
+   "state": {
+    "type": "string"
+   }
+  },
   "type": "object"
  },
  "agent.bots.screens.list": {},
@@ -645,15 +716,8 @@
       "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
       "type": "string"
      },
-     "failover_chain": {
-      "description": "fallback profile IDs on 429 limits or transient outages",
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
      "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
+      "description": "\"inherit\", or the ID a caller gave it",
       "type": "string"
      },
      "model": {
@@ -709,7 +773,11 @@
   "type": "object"
  },
  "agent.bots.work.list": {
-  "properties": {},
+  "properties": {
+   "bot_id": {
+    "type": "string"
+   }
+  },
   "type": "object"
  },
  "agent.bots.work.stop": {
@@ -811,7 +879,23 @@
   "type": "object"
  },
  "agent.index.archived.list": {
-  "properties": {},
+  "properties": {
+   "limit": {
+    "description": "Limit is how many come back, those archived last first. Total counts all.",
+    "type": "integer"
+   },
+   "owner_device": {
+    "description": "OwnerDevice is the computer of a session that is not on this one.",
+    "type": "string"
+   },
+   "owner_id": {
+    "type": "string"
+   },
+   "owner_kind": {
+    "description": "OwnerKind and OwnerID name what the chats belong to: a \"session\", a \"schedule\" or a \"bot\" with its ID.",
+    "type": "string"
+   }
+  },
   "type": "object"
  },
  "agent.index.list": {
@@ -953,270 +1037,6 @@
    },
    "text": {
     "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.orchestrator.disable": {
-  "properties": {
-   "session_id": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.orchestrator.enable": {
-  "properties": {
-   "executor_slot": {
-    "type": "string"
-   },
-   "planner_slot": {
-    "type": "string"
-   },
-   "session_id": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.orchestrator.force_review": {
-  "properties": {
-   "session_id": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.profile.list": {
-  "properties": {},
-  "type": "object"
- },
- "agent.profile.upsert": {
-  "properties": {
-   "ai_proxy": {
-    "description": "Tier 1 remote model inference bridge",
-    "properties": {
-     "model": {
-      "type": "string"
-     },
-     "protocol": {
-      "description": "\"openai\" | \"anthropic\"",
-      "type": "string"
-     },
-     "provider_id": {
-      "type": "string"
-     },
-     "server_id": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "always_thinking": {
-    "type": "boolean"
-   },
-   "append_prompt": {
-    "type": "string"
-   },
-   "context_window": {
-    "type": "string"
-   },
-   "default_skills": {
-    "items": {
-     "type": "string"
-    },
-    "type": "array"
-   },
-   "device_requirements": {
-    "properties": {
-     "arch": {
-      "type": "string"
-     },
-     "chip": {
-      "type": "string"
-     },
-     "gpu": {
-      "type": "string"
-     },
-     "labels": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
-     "min_available_memory_bytes": {
-      "type": "integer"
-     },
-     "min_cpu_cores": {
-      "type": "integer"
-     },
-     "min_free_disk_bytes": {
-      "type": "integer"
-     },
-     "min_memory_bytes": {
-      "type": "integer"
-     },
-     "model": {
-      "type": "string"
-     },
-     "os": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "driver": {
-    "description": "\"codex\" | \"claude\" | \"acp\"",
-    "type": "string"
-   },
-   "effort": {
-    "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
-    "type": "string"
-   },
-   "failover_chain": {
-    "description": "fallback profile IDs on 429 limits or transient outages",
-    "items": {
-     "type": "string"
-    },
-    "type": "array"
-   },
-   "id": {
-    "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
-    "type": "string"
-   },
-   "model": {
-    "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
-    "type": "string"
-   },
-   "profile": {
-    "properties": {
-     "ai_proxy": {
-      "description": "Tier 1 remote model inference bridge",
-      "properties": {
-       "model": {
-        "type": "string"
-       },
-       "protocol": {
-        "description": "\"openai\" | \"anthropic\"",
-        "type": "string"
-       },
-       "provider_id": {
-        "type": "string"
-       },
-       "server_id": {
-        "type": "string"
-       }
-      },
-      "type": "object"
-     },
-     "always_thinking": {
-      "type": "boolean"
-     },
-     "append_prompt": {
-      "type": "string"
-     },
-     "context_window": {
-      "type": "string"
-     },
-     "default_skills": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
-     "device_requirements": {
-      "properties": {
-       "arch": {
-        "type": "string"
-       },
-       "chip": {
-        "type": "string"
-       },
-       "gpu": {
-        "type": "string"
-       },
-       "labels": {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       "min_available_memory_bytes": {
-        "type": "integer"
-       },
-       "min_cpu_cores": {
-        "type": "integer"
-       },
-       "min_free_disk_bytes": {
-        "type": "integer"
-       },
-       "min_memory_bytes": {
-        "type": "integer"
-       },
-       "model": {
-        "type": "string"
-       },
-       "os": {
-        "type": "string"
-       }
-      },
-      "type": "object"
-     },
-     "driver": {
-      "description": "\"codex\" | \"claude\" | \"acp\"",
-      "type": "string"
-     },
-     "effort": {
-      "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
-      "type": "string"
-     },
-     "failover_chain": {
-      "description": "fallback profile IDs on 429 limits or transient outages",
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
-     "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
-      "type": "string"
-     },
-     "model": {
-      "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
-      "type": "string"
-     },
-     "provider_instance_id": {
-      "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
-      "type": "string"
-     },
-     "server_id": {
-      "description": "\"\"/\"local\" or remote host ID e.g. \"host:linux-gpu\"",
-      "type": "string"
-     },
-     "service_tier": {
-      "description": "\"standard\" | \"fast\"",
-      "type": "string"
-     },
-     "ultracode": {
-      "type": "boolean"
-     }
-    },
-    "type": "object"
-   },
-   "provider_instance_id": {
-    "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
-    "type": "string"
-   },
-   "server_id": {
-    "description": "\"\"/\"local\" or remote host ID e.g. \"host:linux-gpu\"",
-    "type": "string"
-   },
-   "service_tier": {
-    "description": "\"standard\" | \"fast\"",
-    "type": "string"
-   },
-   "ultracode": {
-    "type": "boolean"
    }
   },
   "type": "object"
@@ -2048,15 +1868,8 @@
       "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
       "type": "string"
      },
-     "failover_chain": {
-      "description": "fallback profile IDs on 429 limits or transient outages",
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
      "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
+      "description": "\"inherit\", or the ID a caller gave it",
       "type": "string"
      },
      "model": {
@@ -2281,7 +2094,7 @@
         "type": "string"
        },
        "kind": {
-        "description": "\"user_switch\" | \"plan_to_exec\" | \"exec_to_review\" | \"to_verifier\" | \"failover\"",
+        "description": "\"user_switch\", or what the caller of a turn named it",
         "type": "string"
        },
        "recent_commands": {
@@ -2456,15 +2269,8 @@
         "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
         "type": "string"
        },
-       "failover_chain": {
-        "description": "fallback profile IDs on 429 limits or transient outages",
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
        "id": {
-        "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
+        "description": "\"inherit\", or the ID a caller gave it",
         "type": "string"
        },
        "model": {
@@ -2551,11 +2357,15 @@
       "type": "string"
      },
      "kind": {
-      "description": "\"root\" | \"sidechat_fleeting\" | \"subagent\" | \"room_member\" | \"bot\"",
+      "description": "\"root\" | \"sidechat_fleeting\" | \"subagent\" | \"room_member\" | \"flow_node\" | \"bot\"",
       "type": "string"
      },
      "parent_session_id": {
       "type": "string"
+     },
+     "reports_back": {
+      "description": "ReportsBack says that the chat of SpawnedBySessionID waits for what comes of this one, and so owns it (OwnerOf). It stays when the result is there.",
+      "type": "boolean"
      },
      "role": {
       "description": "\"creation\" or empty",
@@ -2683,15 +2493,8 @@
       "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
       "type": "string"
      },
-     "failover_chain": {
-      "description": "fallback profile IDs on 429 limits or transient outages",
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
      "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
+      "description": "\"inherit\", or the ID a caller gave it",
       "type": "string"
      },
      "model": {
@@ -2997,9 +2800,16 @@
           "who": {
            "properties": {
             "hive": {
-             "description": "Hive are the agents that do the node together with the one above, as a hive that it leads (docs/specs/hive.md). One that names no agent is another of the lead's own.",
+             "description": "Hive are the agents that do the node together with the one above, as a hive that it leads (docs/specs/hive.md). One that names no agent is another of the lead's own, and FlowRunAgent is that of the run.",
              "items": {
               "type": "object"
+             },
+             "type": "array"
+            },
+            "names": {
+             "description": "Names are what the agents of the hive are called, the one that leads first; Team fills in what they leave out.",
+             "items": {
+              "type": "string"
              },
              "type": "array"
             },
@@ -3464,6 +3274,10 @@
    "limit": {
     "type": "integer"
    },
+   "opened_by": {
+    "description": "OpenedBy is one of the OpenedBy constants, all of them when empty.",
+    "type": "string"
+   },
    "query": {
     "type": "string"
    },
@@ -3500,6 +3314,9 @@
    },
    "model": {
     "type": "string"
+   },
+   "next_turn": {
+    "type": "boolean"
    },
    "provider_instance_id": {
     "type": "string"
@@ -3541,6 +3358,64 @@
  },
  "agent.session.start_proposal": {
   "properties": {
+   "choice": {
+    "properties": {
+     "agent": {
+      "type": "string"
+     },
+     "device_requirements": {
+      "properties": {
+       "arch": {
+        "type": "string"
+       },
+       "chip": {
+        "type": "string"
+       },
+       "gpu": {
+        "type": "string"
+       },
+       "labels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "min_available_memory_bytes": {
+        "type": "integer"
+       },
+       "min_cpu_cores": {
+        "type": "integer"
+       },
+       "min_free_disk_bytes": {
+        "type": "integer"
+       },
+       "min_memory_bytes": {
+        "type": "integer"
+       },
+       "model": {
+        "type": "string"
+       },
+       "os": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "model": {
+      "type": "string"
+     },
+     "reasoning_effort": {
+      "type": "string"
+     },
+     "server_id": {
+      "type": "string"
+     },
+     "service_tier": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "proposal_id": {
     "type": "string"
    }
@@ -3936,7 +3811,7 @@
       "type": "string"
      },
      "kind": {
-      "description": "\"user_switch\" | \"plan_to_exec\" | \"exec_to_review\" | \"to_verifier\" | \"failover\"",
+      "description": "\"user_switch\", or what the caller of a turn named it",
       "type": "string"
      },
      "recent_commands": {
@@ -4111,15 +3986,8 @@
       "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
       "type": "string"
      },
-     "failover_chain": {
-      "description": "fallback profile IDs on 429 limits or transient outages",
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
      "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
+      "description": "\"inherit\", or the ID a caller gave it",
       "type": "string"
      },
      "model": {
@@ -4461,6 +4329,9 @@
           "provider_instance_id": {
            "type": "string"
           },
+          "service_tier": {
+           "type": "string"
+          },
           "ultracode": {
            "type": "boolean"
           }
@@ -4491,9 +4362,6 @@
        },
        "default_git_action": {
         "type": "string"
-       },
-       "fast_mode": {
-        "type": "boolean"
        },
        "favorite_models": {
         "description": "FavoriteModels is deprecated on MeshProfile (model favorites are now strictly per-device in NodeConfig.Integrations.FavoriteModels). Retained only for legacy JSON decoding during one-time origin-host adoption and cleared during…",
@@ -4605,6 +4473,33 @@
      },
      "origin_host_id": {
       "type": "string"
+     },
+     "remote_keys": {
+      "additionalProperties": {
+       "items": {
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "key": {
+          "type": "string"
+         },
+         "mods": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "description": "RemoteKeys are the rows of keys that the user changed in remote control, each a whole row, by the app it belongs to.",
+      "type": "object"
      },
      "revision": {
       "type": "integer"
@@ -4720,6 +4615,9 @@
           "provider_instance_id": {
            "type": "string"
           },
+          "service_tier": {
+           "type": "string"
+          },
           "ultracode": {
            "type": "boolean"
           }
@@ -4750,9 +4648,6 @@
        },
        "default_git_action": {
         "type": "string"
-       },
-       "fast_mode": {
-        "type": "boolean"
        },
        "favorite_models": {
         "description": "FavoriteModels is deprecated on MeshProfile (model favorites are now strictly per-device in NodeConfig.Integrations.FavoriteModels). Retained only for legacy JSON decoding during one-time origin-host adoption and cleared during…",
@@ -4864,6 +4759,33 @@
      },
      "origin_host_id": {
       "type": "string"
+     },
+     "remote_keys": {
+      "additionalProperties": {
+       "items": {
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "key": {
+          "type": "string"
+         },
+         "mods": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "description": "RemoteKeys are the rows of keys that the user changed in remote control, each a whole row, by the app it belongs to.",
+      "type": "object"
      },
      "revision": {
       "type": "integer"
@@ -6061,6 +5983,9 @@
        "type": "object"
       },
       "type": "array"
+     },
+     "serviceTierOverride": {
+      "type": "string"
      },
      "sessionId": {
       "type": "string"
@@ -7811,6 +7736,10 @@
      "networkProtocol": {
       "type": "string"
      },
+     "onlyUser": {
+      "description": "OnlyUser is set when nobody but the user may answer: no leading chat, no saved rule, and no permission mode.",
+      "type": "boolean"
+     },
      "parked": {
       "description": "Parked is set on a request of a bot, which goes on without the answer. The answer starts it again.",
       "type": "boolean"
@@ -8512,6 +8441,38 @@
   },
   "type": "object"
  },
+ "remote.look": {
+  "properties": {
+   "command": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "cwd": {
+    "type": "string"
+   },
+   "env": {
+    "additionalProperties": {
+     "type": "string"
+    },
+    "type": "object"
+   },
+   "max_output_bytes": {
+    "type": "integer"
+   },
+   "shell": {
+    "type": "string"
+   },
+   "stdin": {
+    "type": "string"
+   },
+   "timeout_ms": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
  "remotehost.app.open": {
   "properties": {
    "bundle_id": {
@@ -8629,6 +8590,29 @@
  },
  "remotehost.doctor": {
   "properties": {},
+  "type": "object"
+ },
+ "remotehost.file.drop": {
+  "properties": {
+   "lease_id": {
+    "type": "string"
+   },
+   "paths": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "x": {
+    "type": "number"
+   },
+   "y": {
+    "type": "number"
+   }
+  },
   "type": "object"
  },
  "remotehost.file.save_desktop": {
@@ -8756,6 +8740,10 @@
   "properties": {},
   "type": "object"
  },
+ "remotehost.privacy.cover_if_unused": {
+  "properties": {},
+  "type": "object"
+ },
  "remotehost.privacy.set": {
   "properties": {
    "mode": {
@@ -8782,10 +8770,6 @@
     "type": "string"
    }
   },
-  "type": "object"
- },
- "remotehost.screen_sharing.open": {
-  "properties": {},
   "type": "object"
  },
  "remotehost.settings.get": {
@@ -8855,8 +8839,20 @@
   "properties": {},
   "type": "object"
  },
+ "remotehost.text_field": {
+  "properties": {
+   "display_id": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
  "remotehost.unlock": {
   "properties": {
+   "cover": {
+    "description": "Cover hides the computer's own screen before it opens, for a viewer who is not at it.",
+    "type": "boolean"
+   },
    "password": {
     "type": "string"
    },
@@ -8909,6 +8905,21 @@
     "type": "boolean"
    },
    "pid": {
+    "type": "integer"
+   },
+   "window_id": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.window.preview": {
+  "properties": {
+   "display_id": {
+    "type": "integer"
+   },
+   "width": {
+    "description": "Width is the most pixels the picture may be wide.",
     "type": "integer"
    },
    "window_id": {

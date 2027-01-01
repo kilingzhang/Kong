@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"iter"
 	chat "kong/internal/ui/chat"
 	"strings"
 	"sync"
@@ -67,6 +68,7 @@ func (h *sidebarHost) IndexProjects() []agentproto.Project {
 func (h *sidebarHost) IndexSessions() []agentproto.Session {
 	return h.a.chatCtrl().AgentVisibleSessions()
 }
+func (h *sidebarHost) SessionRows() *agentproto.SessionRows { return h.a.chatCtrl().AgentSessionRows() }
 func (h *sidebarHost) IndexArchivedSessions() []agentproto.Session {
 	return h.a.chatCtrl().AgentVisibleArchivedSessions()
 }
@@ -98,6 +100,18 @@ func (h *sidebarHost) SessionSearchScope() agentproto.SessionSearchScope {
 }
 func (h *sidebarHost) CycleSessionSearchScope(query string, composing bool) agentproto.SessionSearchScope {
 	return h.a.chatCtrl().AgentCycleSessionSearchScope(query, composing)
+}
+func (h *sidebarHost) SessionSearchOpenedBy() string {
+	return h.a.chatCtrl().AgentSessionSearchOpenedBy()
+}
+func (h *sidebarHost) CycleSessionSearchOpenedBy(query string) string {
+	return h.a.chatCtrl().AgentCycleSessionSearchOpenedBy(query)
+}
+func (h *sidebarHost) SearchedSessions(archived bool) iter.Seq[*agentproto.Session] {
+	return h.a.chatCtrl().AgentSearchedSessions(archived)
+}
+func (h *sidebarHost) SessionOwnerName(tx locales.Messages, sess agentproto.Session) string {
+	return h.a.chatCtrl().AgentSessionOwnerName(tx, sess)
 }
 func (h *sidebarHost) SessionSearchSemanticEnabled() bool {
 	return h.a.chatCtrl().AgentSessionSearchSemanticEnabled()
@@ -281,11 +295,6 @@ func (h *sidebarHost) SidebarRooms() []sidebarui.RoomRow {
 			Waiting: h.a.roomUI().NeedsYou(e, tx), Status: h.a.roomUI().SidebarStatus(e, tx)}
 		r.Busy, r.BusySinceMs = h.a.roomBusy(e)
 		r.Looks = roomui.Looks(e)
-		for _, m := range e.Members {
-			if m.SessionID != "" {
-				r.MemberSessions = append(r.MemberSessions, m.SessionID)
-			}
-		}
 		out = append(out, r)
 	}
 	return out

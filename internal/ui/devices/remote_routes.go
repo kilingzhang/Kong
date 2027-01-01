@@ -140,7 +140,7 @@ func (d *Controller) RenderRemoteHostEditorDialog(c *ui.Context, p kit.Palette) 
 		d.host.InvalidateAllWindows()
 	}
 
-	ui.DialogBase(c.Key("remote-host-editor"), &st.EditorOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("remote-host-editor"), &st.EditorOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)
@@ -244,7 +244,7 @@ func (d *Controller) RenderRemoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 		d.host.InvalidateAllWindows()
 	}
 
-	ui.DialogBase(c.Key("remote-ssh-import-dialog"), &st.SSHImport.ImportOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("remote-ssh-import-dialog"), &st.SSHImport.ImportOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)

@@ -374,32 +374,6 @@ func renderRDHUDStutterChart(c *ui.Context, ch rdChromePalette, timeline []float
 	})
 }
 
-func (r *Controller) renderRDTouchGesturePill(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
-	bot := float32(16)
-	if r.remoteDesktopIsAppMode(st) {
-		bot = 52
-	} else if st.zoom > 1.01 {
-		bot = 64
-	}
-	lbl := tx.RemoteDesktopTouchModeAntiShort()
-	tip := tx.RemoteDesktopTouchAntiDrag()
-	active := !st.cursorClip.touch.isClassicDrag()
-	if !active {
-		lbl = tx.RemoteDesktopTouchModeClassicShort()
-		tip = tx.RemoteDesktopTouchClassicDrag()
-	}
-	btn := ui.ButtonBase(c.Key("rd-touch-drag-toggle")).Absolute().Bottom(bot).Left(12).
-		Height(32).Padding(0, 11).Radius(16).Center().
-		Background(ui.RGBA(17, 24, 34, 0.84)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
-		Label(lbl).Tooltip(tip).AccessSelected(active)
-	btn.Children(func() {
-		ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
-	})
-	btn.OnClick(func() {
-		r.remoteDesktopToggleTouchDragMode()
-	})
-}
-
 func (r *Controller) remoteDesktopDetailText(tx locales.Messages) string {
 	st := r.remoteDesktopState()
 	switch st.detail {

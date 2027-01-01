@@ -18,20 +18,17 @@ import (
 )
 
 type RemoteDeviceSettingsState struct {
-	ServerID        string
-	SrvConn         RemoteDevServerConnState
-	Status          kongproto.ServerStatus
-	FormState       RemoteDevFormState
-	LastErr         string
-	RemoteHost      kongproto.RemoteHostStatus
-	RemoteHostBusy  bool
-	ProfilesLoaded  bool
-	ProfilesLoading bool
-	CodexAgyBins    RemoteDevCodexAgyBinsState
-	ExtKongBins     RemoteDevExtKongBinsState
-	Profiles        []agentproto.ExecutionProfile
-	ClaudeForm      agentchat.ClaudeSettingsFormState
-	AgyForm         agentchat.AntigravitySettingsFormState
+	ServerID       string
+	SrvConn        RemoteDevServerConnState
+	Status         kongproto.ServerStatus
+	FormState      RemoteDevFormState
+	LastErr        string
+	RemoteHost     kongproto.RemoteHostStatus
+	RemoteHostBusy bool
+	CodexAgyBins   RemoteDevCodexAgyBinsState
+	ExtKongBins    RemoteDevExtKongBinsState
+	ClaudeForm     agentchat.ClaudeSettingsFormState
+	AgyForm        agentchat.AntigravitySettingsFormState
 }
 
 type RemoteDevFormState struct {
@@ -103,13 +100,6 @@ func (s *Controller) RemoteDeviceSettings(serverID string) *RemoteDeviceSettings
 		st.ExtKongBins.ExtCLIs = make(map[string]agentproto.ProviderBinaryState)
 	}
 	return st
-}
-
-func (s *Controller) StoreRemoteProfiles(serverID string, list []agentproto.ExecutionProfile) {
-	if r := s.RemoteDeviceSettings(kit.NormalizeServerID(serverID)); r != nil {
-		r.Profiles = list
-		r.ProfilesLoaded = true
-	}
 }
 
 func (s *Controller) LocalSettingsTargetLabelFor(tx locales.Messages, rawName string) string {
@@ -528,18 +518,6 @@ func (s *Controller) RefreshRemoteDeviceIntegrationsAsync(serverID string, force
 				s.host.InvalidateAllWindows()
 			})
 		}()
-	}
-
-	if !st.ProfilesLoading && (!st.ProfilesLoaded || force) {
-		st.ProfilesLoading = true
-		s.host.ListProfilesAsync(serverID, func(list []agentproto.ExecutionProfile, err error) {
-			st.ProfilesLoading = false
-			if err == nil {
-				st.Profiles = list
-				st.ProfilesLoaded = true
-			}
-			s.host.InvalidateAllWindows()
-		})
 	}
 
 	// Ensure Codex, Claude & Antigravity account/model statuses are fetched for this remote host.

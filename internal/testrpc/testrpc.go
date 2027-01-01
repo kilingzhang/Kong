@@ -111,3 +111,16 @@ func writeError(w http.ResponseWriter, apiErr *kongproto.APIError) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(apiErr)
 }
+
+// TakingUploads takes files as a computer does, and has the others of its
+// requests answered by next.
+func TakingUploads(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/fs/upload" {
+			next.ServeHTTP(w, req)
+			return
+		}
+		_, _ = io.Copy(io.Discard, req.Body)
+		_ = json.NewEncoder(w).Encode(map[string]string{"path": "/uploads/" + req.URL.Query().Get("filename")})
+	})
+}

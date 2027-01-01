@@ -15,7 +15,7 @@ func (s *Controller) scheduledTaskDeleteConfirmDialog(c *ui.Context, p kit.Palet
 		st.DeleteOpen = false
 		st.DeleteTaskID = ""
 	}
-	ui.DialogBase(c.Key("sched-task-delete-confirm"), &st.DeleteOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("sched-task-delete-confirm"), &st.DeleteOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
@@ -58,7 +58,7 @@ func (s *Controller) scheduledTaskRotateConfirmDialog(c *ui.Context, p kit.Palet
 		st.RotateOpen = false
 		st.RotateTaskID = ""
 	}
-	ui.DialogBase(c.Key("sched-task-rotate-confirm"), &st.RotateOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("sched-task-rotate-confirm"), &st.RotateOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)

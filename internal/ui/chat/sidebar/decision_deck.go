@@ -61,13 +61,32 @@ func (s *Controller) decisionDeckQueue() []agentproto.Session {
 		rank int
 	}
 	var ranked []rankedSess
+	rows := s.h.SessionRows()
 	for _, sess := range s.h.IndexSessions() {
-		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() ||
-			s.h.IsUntouchedEmptySession(sess) || !s.h.IsSessionInScope(sess) {
+		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() || s.h.IsUntouchedEmptySession(sess) {
 			continue
 		}
-		if r, ok := s.sessionAttentionRank(sess); ok {
-			ranked = append(ranked, rankedSess{sess: sess, rank: r})
+		// A helper is here with its own question, which is answered on its card.
+		own, approvals := s.OwnPendingCounts(sess)
+		row := sess
+		if !rows.Has(&sess) {
+			found, ok := s.h.FindSession(rows.Row(sess.ID))
+			if own == 0 || !ok {
+				continue
+			}
+			row = found
+		}
+		if !s.h.IsSessionInScope(row) {
+			continue
+		}
+		rank, ok := sidebarAttentionAwaitingInput, own > 0
+		if kit.SessionHasPendingApproval(sess, own, approvals) {
+			rank = sidebarAttentionPendingApproval
+		} else if _, room := s.roomRow(sess.ID); own == 0 && s.helpers(sess.ID).Waiting == 0 && !room {
+			rank, ok = s.sessionAttentionRank(sess)
+		}
+		if ok {
+			ranked = append(ranked, rankedSess{sess: sess, rank: rank})
 		}
 	}
 	slices.SortStableFunc(ranked, func(a, b rankedSess) int {

@@ -106,6 +106,9 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 		s.shelves.HoverCard = SidebarHoverCardState{}
 		return
 	}
+	if s.shelves.HoverCard.Pressed {
+		return
+	}
 	now := c.Now()
 	var sess agentproto.Session
 	if req != nil {
@@ -148,7 +151,16 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 		projectName = kit.ProjectDisplayName(tx, proj)
 		projectBadge = strings.TrimSpace(proj.Name)
 	}
-	prev := s.h.SessionPreviewInfo(sess.ID)
+	// A row shows the question of its helper, which is answered here too.
+	asked := sess
+	if helper, ok := s.h.FindSession(s.AsksInRow(sess)); ok {
+		asked = helper
+	}
+	prev := s.h.SessionPreviewInfo(asked.ID)
+	if help := s.RowHelp(tx, sess); help != "" && prev.StatusKind == "idle" {
+		// The chat rests, but what it said last is no result yet.
+		prev.StatusKind, prev.StatusTitle = "running", help
+	}
 	statusColors := kit.SidebarSessionStatusColors(t.Dark)
 	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
 
@@ -222,11 +234,7 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 				}
 				ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Grow(1).Children(func() {
-						if meta.orchestrator {
-							kit.AgentPlanRunIcon.StandardView(c, sideTones.Section).Shrink(0).Label(engineLabel)
-						} else {
-							kit.EngineBrandIcon(effEngine).StandardView(c, sideTones.Section).Shrink(0).Label(engineLabel)
-						}
+						kit.EngineBrandIcon(effEngine).StandardView(c, sideTones.Section).Shrink(0).Label(engineLabel)
 						ui.Text(c, modelLabel).FontSize(kit.FontLabel).TextColor(sideTones.Meta).
 							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					})
@@ -244,7 +252,8 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 					p:             p,
 					surf:          surf,
 					tx:            tx,
-					sess:          sess,
+					sess:          asked,
+					byHelper:      asked.ID != sess.ID,
 					sideTones:     sideTones,
 					statusColors:  statusColors,
 					prev:          prev,
@@ -269,15 +278,14 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 }
 
 type hoverCardMeta struct {
-	title        string
-	proj         agentproto.Project
-	hasProj      bool
-	checkout     kit.SessionCheckoutDisplay
-	effEngine    string
-	engineLabel  string
-	modelLabel   string
-	devices      kit.SessionDevices
-	orchestrator bool
+	title       string
+	proj        agentproto.Project
+	hasProj     bool
+	checkout    kit.SessionCheckoutDisplay
+	effEngine   string
+	engineLabel string
+	modelLabel  string
+	devices     kit.SessionDevices
 }
 
 func (s *Controller) effectiveSessionEngine(sess agentproto.Session) string {
@@ -312,29 +320,23 @@ func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.S
 		devices.Engine, devices.EngineLabel = effEngine, engineLabel
 	}
 	modelLabel := strings.TrimSpace(sel.ModelLabel)
-	if sel.Orchestrator {
-		engineLabel = tx.SchedOrcCapsuleLabel()
-		modelLabel = tx.SchedOrcCapsuleLabel()
-	} else {
-		if modelLabel == "" {
-			modelLabel = tx.AgentModelDefault()
-		}
-		if effort := strings.TrimSpace(sel.Effort); effort != "" {
-			if effortLbl := kit.AgentEffortLabel(tx, effort); effortLbl != "" {
-				modelLabel += " · " + effortLbl
-			}
+	if modelLabel == "" {
+		modelLabel = tx.AgentModelDefault()
+	}
+	if effort := strings.TrimSpace(sel.Effort); effort != "" {
+		if effortLbl := kit.AgentEffortLabel(tx, effort); effortLbl != "" {
+			modelLabel += " · " + effortLbl
 		}
 	}
 	return hoverCardMeta{
-		title:        title,
-		proj:         proj,
-		hasProj:      hasProj,
-		checkout:     checkout,
-		effEngine:    effEngine,
-		engineLabel:  engineLabel,
-		modelLabel:   modelLabel,
-		devices:      devices,
-		orchestrator: sel.Orchestrator,
+		title:       title,
+		proj:        proj,
+		hasProj:     hasProj,
+		checkout:    checkout,
+		effEngine:   effEngine,
+		engineLabel: engineLabel,
+		modelLabel:  modelLabel,
+		devices:     devices,
 	}
 }
 
@@ -344,6 +346,7 @@ type hoverCardPreviewSpec struct {
 	surf          kit.AgentSurfaceSpec
 	tx            locales.Messages
 	sess          agentproto.Session
+	byHelper      bool // sess works for the chat of the card
 	sideTones     kit.AgentSidebarTones
 	statusColors  kit.SidebarSessionColors
 	prev          SessionPreview
@@ -358,9 +361,7 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 	switch prev.StatusKind {
 	case "pending":
 		statusColor = statusColors.Pending
-		if !prev.CanQuickApprove {
-			statusColor = statusColors.AwaitingInput
-		} else if prev.RiskLevel == agentproto.ApprovalRiskHigh {
+		if prev.CanQuickApprove && prev.RiskLevel == agentproto.ApprovalRiskHigh {
 			statusColor = statusColors.Failed
 		}
 	case "stalled":
@@ -382,14 +383,14 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 			switch prev.StatusKind {
 			case "pending":
-				kit.RenderPixelPendingBeacon(c, 8, t.Dark, kit.SidebarStatusSpritePalette(statusColor))
+				kit.RenderPixelPendingBeacon(c, 8, statusColor)
 			case "running":
 				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, kit.SidebarStatusSpritePalette(statusColor), disableMotion)
 			case "stalled", "error", "plan_ready":
-				ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColor).Shrink(0)
+				kit.RenderStatusDot(c, 6, statusColor)
 			case "idle":
 				if spec.sess.HasUnread {
-					ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColor).Shrink(0)
+					kit.RenderStatusDot(c, 6, statusColor)
 				}
 			}
 			if prev.StatusTitle != "" {
@@ -402,6 +403,10 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 				renderApprovalRiskPill(c, t, p, tx, prev.RiskLevel, prev.RiskReason)
 			}
 		})
+		if spec.byHelper {
+			title := s.h.SessionTitleText(spec.sess.Title)
+			ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(sideTones.TitleActive).SingleLine().Ellipsis("…").MinWidth(0)
+		}
 		if prev.ChangedFiles > 0 || prev.AddedLines > 0 || prev.DeletedLines > 0 || prev.TestStatus != "" {
 			renderTriageDiffTestChips(c, p, sideTones, statusColors, tx, prev)
 		}

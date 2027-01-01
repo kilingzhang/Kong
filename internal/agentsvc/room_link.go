@@ -36,6 +36,8 @@ type Rooms interface {
 	ReportRestart(chats []agentproto.Session)
 	// Room finds a hive of this computer.
 	Room(id string) (agentproto.Room, bool)
+	// Rooms lists the hives of this computer, of one project or of all.
+	Rooms(projectID string) ([]agentproto.Room, error)
 	// RoomOf finds the hive of this computer that a chat is in.
 	RoomOf(sessionID string) (roomID, memberID string, ok bool)
 }

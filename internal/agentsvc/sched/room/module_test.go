@@ -105,7 +105,7 @@ func (h *fakeHost) UpdateSession(id string, fn func(*agentproto.Session)) (agent
 
 // WakeSession queues the wake. A second wake for a session whose first has
 // not started yet would wake it twice for one thing.
-func (h *fakeHost) WakeSession(_ context.Context, id, prompt string, _ *agentproto.ExecutionProfile, _ *agentproto.HandoffBundle) error {
+func (h *fakeHost) WakeSession(_ context.Context, id, prompt string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, w := range h.pending {

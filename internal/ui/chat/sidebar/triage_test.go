@@ -81,19 +81,21 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 	}, 288, 1200)
 	tt.Frame()
 
-	// Verify default All view keeps sessions in their stable buckets: no Attention shelf above Pinned,
-	// running pending/stalled sessions stay inside collapsed Working drawer, and no sidebar Decision Deck button exists.
+	// Verify default All view keeps sessions in their stable buckets: no Attention shelf above Pinned, running and
+	// stalled sessions stay inside collapsed Working drawer, one that asks the user stands on top of Recents, and no
+	// sidebar Decision Deck button exists.
 	if _, ok := tt.AccessByRole(ui.RoleTab, tx.SidebarFilterAttention()); !ok {
 		t.Fatalf("expected top Attention filter tab; texts=%v", tt.Texts())
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.DecisionDeckTitle()); ok {
 		t.Fatal("expected no Decision Deck button in sidebar All view")
 	}
-	for _, hiddenTitle := range []string{"Pending Question Task", "Stalled Approval Task", "Steady Running Turn"} {
+	for _, hiddenTitle := range []string{"Stalled Approval Task", "Steady Running Turn"} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, hiddenTitle); ok {
 			t.Fatalf("expected %q to remain inside collapsed Working drawer in All view", hiddenTitle)
 		}
 	}
+	bAsks, okAsks := tt.AccessByRole(ui.RoleButton, "Pending Question Task")
 	bPin1, okPin := tt.AccessByRole(ui.RoleButton, "Pinned Focus One")
 	bErr, okErr := tt.AccessByRole(ui.RoleButton, "Unread Failed Task")
 	bOK, okOK := tt.AccessByRole(ui.RoleButton, "Unread Completed Task")
@@ -102,6 +104,10 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 	if !okPin || !okErr || !okOK || !okRec || !okWork {
 		t.Fatalf("expected Pinned, Recents, and Working header rendered; ok=%v,%v,%v,%v,%v texts=%v",
 			okPin, okErr, okOK, okRec, okWork, tt.Texts())
+	}
+	if !okAsks || !(bPin1.Bounds.Y < bAsks.Bounds.Y && bAsks.Bounds.Y < bErr.Bounds.Y && bAsks.Bounds.Y < bOK.Bounds.Y && bAsks.Bounds.Y < bRec1.Bounds.Y) {
+		t.Fatalf("expected the session that asks the user on top of Recents; ok=%v pin=%.1f asks=%.1f err=%.1f ok=%.1f rec=%.1f",
+			okAsks, bPin1.Bounds.Y, bAsks.Bounds.Y, bErr.Bounds.Y, bOK.Bounds.Y, bRec1.Bounds.Y)
 	}
 	if !(bPin1.Bounds.Y < bOK.Bounds.Y && bPin1.Bounds.Y < bErr.Bounds.Y && bPin1.Bounds.Y < bRec1.Bounds.Y && bOK.Bounds.Y < bWorkHdr.Bounds.Y && bRec1.Bounds.Y < bWorkHdr.Bounds.Y) {
 		t.Fatalf("expected Pinned < Recents < Working header order, got pin=%.1f ok=%.1f err=%.1f rec=%.1f work=%.1f",
@@ -128,17 +134,17 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 			bPending.Bounds.Y, bStalled.Bounds.Y, bTabErr.Bounds.Y, bTabOK.Bounds.Y)
 	}
 
-	// Switch back to All view and verify expanding Working shows all 3 active turns below Recents.
+	// Switch back to All view and verify expanding Working shows both active turns below Recents.
 	clickRoleAtCenter(t, tt, ui.RoleTab, tx.SidebarFilterAll())
 	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
-	for _, runTitle := range []string{"Pending Question Task", "Stalled Approval Task", "Steady Running Turn"} {
+	for _, runTitle := range []string{"Stalled Approval Task", "Steady Running Turn"} {
 		bRun, okRun := tt.AccessByRole(ui.RoleButton, runTitle)
 		if !okRun || bRun.Bounds.Y <= bRec1.Bounds.Y {
 			t.Fatalf("expected %q expanded below Recents (%.1f), ok=%v y=%.1f", runTitle, bRec1.Bounds.Y, okRun, bRun.Bounds.Y)
 		}
 	}
 	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
-	for _, runTitle := range []string{"Pending Question Task", "Stalled Approval Task", "Steady Running Turn"} {
+	for _, runTitle := range []string{"Stalled Approval Task", "Steady Running Turn"} {
 		if _, stillVisible := tt.AccessByRole(ui.RoleButton, runTitle); stillVisible {
 			t.Fatalf("expected %q hidden when Working drawer collapsed", runTitle)
 		}
@@ -276,7 +282,7 @@ func TestSidebarDesktopTriageAttentionOrderingAndShelves(t *testing.T) {
 	}
 }
 
-func TestSidebarDesktopProjectGroupingQuietFoldAndPreview(t *testing.T) {
+func TestSidebarDesktopFolderProjectGroupingAndPreview(t *testing.T) {
 	now := time.Now()
 	baseMs := now.Add(-5 * time.Minute).UnixMilli()
 	runMs := now.Add(-1 * time.Minute).UnixMilli()
@@ -285,7 +291,7 @@ func TestSidebarDesktopProjectGroupingQuietFoldAndPreview(t *testing.T) {
 	sessions := []agentproto.Session{
 		{ID: "sess-beta-idle", ProjectID: "proj-beta", Title: "Beta Routine Cleanup", Status: "idle", UpdatedAt: baseMs},
 		{ID: "parent-omega", ProjectID: "proj-alpha", Title: "代号：样例", Status: "idle", PinnedAt: &pinTs, PinOrderKey: "1", UpdatedAt: baseMs},
-		{ID: "child-run", ProjectID: "proj-alpha", Title: "Child Active Runner", Status: "running", TurnStartedAt: &runMs, UpdatedAt: runMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+		{ID: "child-run", ProjectID: "proj-alpha", Title: "Child Active Runner", Status: "running", TurnStartedAt: &runMs, UpdatedAt: runMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"}},
 	}
 	for i := 1; i <= 8; i++ {
 		sessions = append(sessions, agentproto.Session{
@@ -294,7 +300,7 @@ func TestSidebarDesktopProjectGroupingQuietFoldAndPreview(t *testing.T) {
 			Title:     fmt.Sprintf("Quiet Child %d", i),
 			Status:    "idle",
 			UpdatedAt: baseMs - int64(i*60_000),
-			Lineage:   agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"},
+			Lineage:   agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"},
 		})
 	}
 
@@ -330,20 +336,15 @@ func TestSidebarDesktopProjectGroupingQuietFoldAndPreview(t *testing.T) {
 
 	tx := locales.In("zh-Hans")
 
-	// Verify quiet-tail folding on 9-child family: 1 running child shown + 8 quiet folded.
-	if !tt.HasText("Child Active Runner") {
-		t.Fatalf("expected active child visible in expanded 9-child family; texts=%v", tt.Texts())
+	// A folder does not open by itself because a chat in it works. Opened by the
+	// user it shows all of them.
+	if tt.HasText("Child Active Runner") || tt.HasText("Quiet Child 1") {
+		t.Fatalf("a folder opened by itself; texts=%v", tt.Texts())
 	}
-	if tt.HasText("Quiet Child 1") {
-		t.Fatalf("expected quiet children folded initially; texts=%v", tt.Texts())
-	}
-	foldLabel := tx.SidebarFamilyQuietFolded(8)
-	if !tt.HasText(foldLabel) {
-		t.Fatalf("expected quiet fold label %q; texts=%v", foldLabel, tt.Texts())
-	}
-	clickRoleAtCenter(t, tt, ui.RoleButton, foldLabel)
-	if !tt.HasText("Quiet Child 1") || !tt.HasText("Quiet Child 8") {
-		t.Fatalf("expected clicking quiet fold bar to reveal all 8 quiet children; texts=%v", tt.Texts())
+	shelves.FamilyExpanded = map[string]bool{"parent-omega": true}
+	tt.Frame()
+	if !tt.HasText("Child Active Runner") || !tt.HasText("Quiet Child 1") || !tt.HasText("Quiet Child 8") {
+		t.Fatalf("an open folder hides chats; texts=%v", tt.Texts())
 	}
 
 	// Verify Rich Hover Card renders in-memory live progress, command snippet, and changed files badge.
@@ -423,7 +424,7 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 		{ID: "pin-global-docs", ProjectID: "proj-kong", Title: "查找全局文档与产品目标", Branch: "main", UserSelection: eng("claude"), Status: "idle", PinnedAt: &d5, PinOrderKey: "1", UpdatedAt: d5},
 		{ID: "pin-publish", ProjectID: "proj-kong", Title: "Publish New Version", Branch: "main", UserSelection: eng("antigravity"), Status: "idle", PinnedAt: &h8, PinOrderKey: "2", UpdatedAt: h8},
 		{ID: "pin-omega", ProjectID: "proj-p1", Title: "代号：样例", Branch: "main", UserSelection: eng("claude"), Status: "idle", PinnedAt: &d2, PinOrderKey: "3", UpdatedAt: d2},
-		{ID: "omega-child-run", ProjectID: "proj-p1", Title: "订单结算状态同步核对", Branch: "feat/sync", UserSelection: eng("claude"), Status: "running", TurnStartedAt: &m15, UpdatedAt: m15, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "pin-omega"}},
+		{ID: "omega-child-run", ProjectID: "proj-p1", Title: "订单结算状态同步核对", Branch: "feat/sync", UserSelection: eng("claude"), Status: "running", TurnStartedAt: &m15, UpdatedAt: m15, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "pin-omega"}},
 		{ID: "pin-line", ProjectID: "proj-line", Title: "一口气做完", Branch: "main", UserSelection: eng("codex"), Status: "idle", PinnedAt: &h3, PinOrderKey: "4", UpdatedAt: h3},
 		{ID: "@game/pin-utility-x", ProjectID: "@game/proj-utility-x", Title: "示例模板整理、命令行对齐与依赖版本适配", UserSelection: eng("codex"), Status: "idle", PinnedAt: &d3, PinOrderKey: "5", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "pin-line"}, UpdatedAt: d3},
 		{ID: "@dev-remote/pin-mmo", ProjectID: "@dev-remote/proj-game", Title: "Single-player MMO design", UserSelection: eng("antigravity"), Status: "idle", PinnedAt: &d1, PinOrderKey: "6", UpdatedAt: d1},
@@ -446,7 +447,7 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 			UserSelection: eng("claude"),
 			Status:        "idle",
 			UpdatedAt:     d2 - int64(i*60_000),
-			Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "pin-omega"},
+			Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "pin-omega"},
 		})
 	}
 
@@ -674,12 +675,9 @@ func TestSemanticTriageHoverActionsAndGraceBridge(t *testing.T) {
 	}, 720, 760)
 	tt.Frame()
 
-	// 1. Default All view keeps sessions in their stable buckets and leaves running pending work in Working drawer;
+	// 1. Default All view keeps sessions in their stable buckets and what asks the user in Recents, also while it works;
 	// switching to the Attention tab applies structured priority (Pending > Stall > Error > Plan Ready > Unread) and excludes read sessions.
-	if _, ok := tt.AccessByRole(ui.RoleButton, "Approve Test Run"); ok {
-		t.Fatalf("expected pending running row to stay in collapsed Working drawer in All view; texts=%v", tt.Texts())
-	}
-	for _, title := range []string{"Retry Build Failure", "Compile Failure", "Plan Triage Spec", "Unread Legacy FYI Query", "Active Primary Work"} {
+	for _, title := range []string{"Approve Test Run", "Retry Build Failure", "Compile Failure", "Plan Triage Spec", "Unread Legacy FYI Query", "Active Primary Work"} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, title); !ok {
 			t.Fatalf("expected %q in Recents in All view; texts=%v", title, tt.Texts())
 		}
@@ -1113,11 +1111,11 @@ func TestSidebarRunningTabFlattensRunningChildWithoutFolder(t *testing.T) {
 		sessions: []agentproto.Session{
 			{ID: "sess-standalone", ProjectID: "proj-kong", Title: "Standalone Running Task", Status: "running", TurnStartedAt: &t1, UpdatedAt: t1},
 			{ID: "parent-omega", ProjectID: "proj-p1", Title: "代号：样例", Status: "idle", PinnedAt: &pinTs, PinOrderKey: "1", UpdatedAt: t3},
-			{ID: "child-run-1", ProjectID: "proj-p1-remote", Title: "P1 项目现状梳理", Status: "running", TurnStartedAt: &t2, UpdatedAt: t2, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
-			{ID: "child-run-2", ProjectID: "proj-p1", Title: "订单结算状态同步核对", Status: "running", TurnStartedAt: &t3, UpdatedAt: t3, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
-			{ID: "child-idle-1", ProjectID: "proj-p1", Title: "Idle Child 1", Status: "idle", UpdatedAt: t3 - 10_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
-			{ID: "child-idle-2", ProjectID: "proj-p1", Title: "Idle Child 2", Status: "idle", UpdatedAt: t3 - 20_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
-			{ID: "child-idle-3", ProjectID: "proj-p1", Title: "Idle Child 3", Status: "idle", UpdatedAt: t3 - 30_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+			{ID: "child-run-1", ProjectID: "proj-p1-remote", Title: "P1 项目现状梳理", Status: "running", TurnStartedAt: &t2, UpdatedAt: t2, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"}},
+			{ID: "child-run-2", ProjectID: "proj-p1", Title: "订单结算状态同步核对", Status: "running", TurnStartedAt: &t3, UpdatedAt: t3, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"}},
+			{ID: "child-idle-1", ProjectID: "proj-p1", Title: "Idle Child 1", Status: "idle", UpdatedAt: t3 - 10_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"}},
+			{ID: "child-idle-2", ProjectID: "proj-p1", Title: "Idle Child 2", Status: "idle", UpdatedAt: t3 - 20_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"}},
+			{ID: "child-idle-3", ProjectID: "proj-p1", Title: "Idle Child 3", Status: "idle", UpdatedAt: t3 - 30_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"}},
 		},
 	}
 
@@ -1214,15 +1212,15 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 
 				// Idle parent in P1 with running & attention children in p1-remote + idle child in P1
 				{ID: "parent-omega", ProjectID: "proj-p1", Title: "Idle Parent Folder", Status: "idle", PinnedAt: &pinTs, PinOrderKey: "3", UpdatedAt: t3},
-				{ID: "child-p1-run", ProjectID: "proj-p1-remote", Title: "Promoted Running Child", Status: "running", TurnStartedAt: &t2, UpdatedAt: t2, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
-				{ID: "child-p1-attn", ProjectID: "proj-p1-remote", Title: "Promoted Error Child", Status: "error", HasUnread: true, UpdatedAt: t1, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
-				{ID: "child-p1-idle", ProjectID: "proj-p1", Title: "Idle Folder Child", Status: "idle", UpdatedAt: t4, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-omega"}},
+				{ID: "child-p1-run", ProjectID: "proj-p1-remote", Title: "Promoted Running Child", Status: "running", TurnStartedAt: &t2, UpdatedAt: t2, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"}},
+				{ID: "child-p1-attn", ProjectID: "proj-p1-remote", Title: "Promoted Error Child", Status: "error", HasUnread: true, UpdatedAt: t1, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"}},
+				{ID: "child-p1-idle", ProjectID: "proj-p1", Title: "Idle Folder Child", Status: "idle", UpdatedAt: t4, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-omega"}},
 
 				// Active parent in ActiveFamily with 1 attention child, 1 running child, and 1 idle child
 				{ID: "active-fam-parent", ProjectID: "proj-active-fam", Title: "Active Family Parent", Status: "running", TurnStartedAt: &t1, UpdatedAt: t1},
-				{ID: "active-fam-child-attn", ProjectID: "proj-active-fam", Title: "Active Family Attention Child", Status: "idle", HasUnread: true, UpdatedAt: t2, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "active-fam-parent"}},
-				{ID: "active-fam-child-run", ProjectID: "proj-active-fam", Title: "Active Family Running Child", Status: "running", TurnStartedAt: &t3, UpdatedAt: t3, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "active-fam-parent"}},
-				{ID: "active-fam-child-idle", ProjectID: "proj-active-fam", Title: "Active Family Idle Child", Status: "idle", UpdatedAt: t4, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "active-fam-parent"}},
+				{ID: "active-fam-child-attn", ProjectID: "proj-active-fam", Title: "Active Family Attention Child", Status: "idle", HasUnread: true, UpdatedAt: t2, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "active-fam-parent"}},
+				{ID: "active-fam-child-run", ProjectID: "proj-active-fam", Title: "Active Family Running Child", Status: "running", TurnStartedAt: &t3, UpdatedAt: t3, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "active-fam-parent"}},
+				{ID: "active-fam-child-idle", ProjectID: "proj-active-fam", Title: "Active Family Idle Child", Status: "idle", UpdatedAt: t4, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "active-fam-parent"}},
 
 				// Project with only idle / older / settled sessions
 				{ID: "idle-only-recent", ProjectID: "proj-idle", Title: "Idle Repo Recent", Status: "idle", UpdatedAt: t2},

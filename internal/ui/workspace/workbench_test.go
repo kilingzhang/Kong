@@ -45,6 +45,9 @@ func (h *workbenchTestHost) CloseWireInspectorBlock(*kit.UIBlock)         {}
 func (h *workbenchTestHost) GitSummary(string, string, string, bool) (kongrpc.FSGitSummaryOutput, bool, string) {
 	return kongrpc.FSGitSummaryOutput{}, false, ""
 }
+func (h *workbenchTestHost) LastGitSummary(string, string, string) kongrpc.FSGitSummaryOutput {
+	return kongrpc.FSGitSummaryOutput{}
+}
 func (h *workbenchTestHost) GitPanelInitDiff(string, string, string, string) {}
 func (h *workbenchTestHost) GitPanelRefreshPane(string, bool)                {}
 func (h *workbenchTestHost) BrowserDestroyPage(any)                          {}

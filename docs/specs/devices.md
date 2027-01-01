@@ -127,7 +127,7 @@ Reached from its row, from the chat chip's hover card, from the status popover, 
 
 | Status | Sentence | Button |
 | --- | --- | --- |
-| Offline | It's turned off, asleep, or not on the internet. | **Wake** when another of your devices can wake it, else none (none can yet) |
+| Offline | It's turned off, asleep, or not on the internet. | **Wake** when another of your computers can wake it, else none (section 3.12) |
 | Slow link | A direct link is blocked, so Kong goes through a relay. Everything works, just slower. | **Check Network** |
 | Too many open files | It has almost run out of files Kong may keep open, so new commands and chats may soon fail. Restarting Kong frees them. | **Restart Server…** on this device, else none |
 | Needs update | It has an older Kong that can't work with this one. Update Kong on it. | None: a device that cannot talk to this one updates through its own updater (section 9) |
@@ -183,7 +183,7 @@ A chat lives on the device that runs its agent, and the device with the project 
 - The sidebar labels a chat with its device's name only when that is not this device, in the quiet metadata color. Its filter reads **Show chats from**: All devices, then each device. Chats of every device appear in Recents.
 - On a phone, an open chat names its device in the title bar instead, where its chip would be hidden; a new chat names it only in the chip.
 - Run on Another Device is offered when one more of your devices is known (two on a phone, whose projects live on the computer it goes through). A device that cannot open the files at all is listed but cannot be picked, and one with an older Kong says "Update Kong on it first"; one that needs file access shows **Set Up** beside it, and the warning under the list waits for its answer.
-- A scheduled task picks the same way, from its **Runs on** field.
+- A scheduled task picks its computer on the card of the agent that does its runs ([DESIGN.md](../../DESIGN.md) 5.1).
 - The banner says "sends when it's back" only for a chat that exists: its messages wait in the outbox. A new chat for an offline device shows the connection notice instead, since nothing would send it.
 - The hover card opens after the pointer rests on the chip for 350 ms and closes once it leaves both; a click keeps it open, and on touch a click opens it.
 
@@ -227,6 +227,14 @@ kong devices rename <device> <name>
 ```
 
 `asks`, `accept`, and `decline` answer the question on a device without a screen. `-S <device>` keeps naming a device and reaches it through this computer's server (2.5).
+
+### 3.12 A computer that sleeps
+
+A sleeping computer hears one thing: a wake-on-LAN packet from its own network. Every computer therefore tells the others, in its card, the hardware and broadcast addresses of its network interfaces while it is on. Another of the user's computers that is on and in the same network sends the packet (`mesh.wol.wake`, [wake.go](../../internal/client/gateway/wake.go)).
+
+- **Wake** shows only when such a computer is there. It is on the device's page, in the banner over a chat that needs the computer, in the sheet that sends files to it, and for a computer whose screen the user opens Kong wakes it without being asked.
+- Kong sends a few packets, because a network card that has just fallen asleep misses the first, and knocks until the computer is back. Then it connects and goes on by itself: the message is sent, the screen opens.
+- A computer that is not back after 75 seconds counts as not woken, and the sentence says why that may be: it is turned off, or its own settings do not let it wake over the network. Kong does not change those settings.
 
 ## 4. Code ownership
 

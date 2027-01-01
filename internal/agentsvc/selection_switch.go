@@ -285,9 +285,6 @@ func (s *Service) persistSteerSelection(
 		return changed
 	})
 	if err == nil && changed {
-		if hc := s.HookChain(); hc != nil {
-			hc.ClearSessionFailover(sessionID)
-		}
 		s.notifyIndexChanged(snap)
 	}
 }
@@ -306,9 +303,7 @@ func sameExecutionSelection(a, b agentproto.ExecutionProfile) bool {
 }
 
 // syncSelectionMutation keeps turn tracking and queued turns aligned after a
-// persisted selection changed. Failover history is cleared only by explicit
-// user selection writes: an automatic failover also persists its applied
-// profile, and clearing attempts there would restart the fallback chain.
+// persisted selection changed.
 func (s *Service) syncSelectionMutation(sessionID string, prior, updated agentproto.Session) {
 	if s == nil || sessionID == "" {
 		return
@@ -318,20 +313,6 @@ func (s *Service) syncSelectionMutation(sessionID string, prior, updated agentpr
 	}
 	s.setTurnTrackingSelection(sessionID, updated.EffectiveUserSelection())
 	s.retargetQueuedTurnSelection(sessionID, updated.EffectiveUserSelection(), updated.RuntimeMode)
-}
-
-// resetSelectionFailover starts a new failover chain from the selection the
-// user just chose. This must only run for explicit user mutations.
-func (s *Service) resetSelectionFailover(sessionID string, prior, updated agentproto.Session) {
-	if s == nil || sessionID == "" {
-		return
-	}
-	if sameExecutionSelection(prior.EffectiveUserSelection(), updated.EffectiveUserSelection()) {
-		return
-	}
-	if hc := s.HookChain(); hc != nil {
-		hc.ClearSessionFailover(sessionID)
-	}
 }
 
 // updateManagedSteerSelection keeps the managed provider snapshot in sync after

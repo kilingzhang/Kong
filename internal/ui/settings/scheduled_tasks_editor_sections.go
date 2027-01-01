@@ -34,8 +34,7 @@ func (e *editorPen) fields(c *ui.Context) {
 	if d.Flow == nil {
 		e.chat(c)
 	}
-	e.agent(c, projs)
-	e.place(c)
+	e.who(c, projs)
 	e.folder(c)
 	e.field(c, tx.SchedTaskFieldIssue(), func() {
 		s.host.RenderScheduleIssueField(c, c.Theme(), e.p, ScheduleIssueField{
@@ -43,24 +42,7 @@ func (e *editorPen) fields(c *ui.Context) {
 			Set: func(i *agentproto.ScheduledIssue) { d.Issue = i },
 		})
 	})
-}
-
-// place picks the computer the runs are on. Those of a Workflow are on the one
-// of its project.
-func (e *editorPen) place(c *ui.Context) {
-	s, d, tx := e.s, e.draft, e.tx
-	if d.Flow != nil {
-		return
-	}
-	e.field(c, tx.RunElsewhereRunsOn(), func() {
-		host := ""
-		if kit.NormalizeServerID(d.ServerID) != kit.LocalServerID {
-			host = s.SettingsTargetLabel(tx, d.ServerID)
-		}
-		kit.RenderDevicePlacementField(c, "sched-ed-placement", e.p, tx, &d.DevicePlacement, kit.DevicePlacementOptions{
-			HostLabel: host, Cards: s.host.GWMgr().DeviceNodeCards, Disabled: e.off,
-		})
-	})
+	e.runs(c)
 }
 
 // chat picks whether the runs go on in one chat, and in which.
@@ -81,7 +63,7 @@ func (e *editorPen) chat(c *ui.Context) {
 		return
 	}
 	options := []kit.SelectOption{{Label: tx.SchedTaskThreadCreateOnFirstRun()}}
-	for _, sess := range e.s.host.DestinationSessionsForProject(e.s.scheduledTaskProjectID(d)) {
+	for _, sess := range e.s.host.DestinationSessionsForProject(e.s.scheduledTaskProjectID(d), d.SessionID) {
 		_, id := kit.SplitServerEntityID(sess.ID)
 		name := cleanAgentLabel(strings.TrimSpace(sess.Title))
 		if name == "" {
@@ -94,10 +76,11 @@ func (e *editorPen) chat(c *ui.Context) {
 	})
 }
 
-// agent picks the model and the permissions. A chat that is there already has
-// its own.
-func (e *editorPen) agent(c *ui.Context, projs []agentproto.Project) {
-	s, d := e.s, e.draft
+// who is the agent that does the work, with its model and the computer it is
+// on, and what it may do. A chat that is there already has its own agent, and
+// the runs of a Workflow are on the computer of its project.
+func (e *editorPen) who(c *ui.Context, projs []agentproto.Project) {
+	s, d, tx := e.s, e.draft, e.tx
 	bound := d.Flow == nil && d.ThreadMode != agentproto.ScheduledThreadModeNewThread && d.SessionID != ""
 	if (bound || e.off) && e.ed.Picker.Open {
 		e.ed.Picker.Close()
@@ -106,16 +89,61 @@ func (e *editorPen) agent(c *ui.Context, projs []agentproto.Project) {
 	if folder, _ := kit.SplitServerEntityID(s.scheduledTaskProjectID(d)); serverID != kit.NormalizeServerID(folder) {
 		cwd = "" // the folder is on the project's computer
 	}
-	ui.Column(c.Key("agent")).FillWidth().Gap(6).Shrink(0).Children(func() {
-		s.RenderModelRuntimeFields(c, e.p, e.tx, kit.ModelRuntimeFieldsOpts{
-			Key: "sched-ed", ServerID: serverID, Cwd: cwd,
-			Engine: &d.Engine, Model: &d.Model, Effort: &d.Effort, ServiceTier: &d.ServiceTier, RuntimeMode: &d.RuntimeMode,
-			Picker: &e.ed.Picker, Disabled: e.off || bound,
-		})
+	fields := kit.ModelRuntimeFieldsOpts{
+		Key: "sched-ed", ServerID: serverID, Cwd: cwd,
+		Engine: &d.Engine, Model: &d.Model, Effort: &d.Effort, ServiceTier: &d.ServiceTier,
+		Picker: &e.ed.Picker, Disabled: e.off || bound,
+	}
+	place, on := kit.DevicePlacementOptions{Cards: s.host.GWMgr().DeviceNodeCards, Disabled: e.off}, ""
+	if kit.NormalizeServerID(d.ServerID) != kit.LocalServerID {
+		place.HostLabel = s.SettingsTargetLabel(tx, d.ServerID)
+	}
+	if d.Flow == nil {
+		on = kit.DevicePlacementName(tx, &d.DevicePlacement, place)
+	}
+	engine := agentproto.NormalizeEngine(d.Engine)
+	line := kit.WhoLine{
+		Key: "who", Palette: e.p, Field: true, Look: kit.WhoLook{Agent: engine}, Name: kit.EngineName(engine),
+		Runs: kit.JoinWords(on, s.ModelWords(tx, serverID, engine, d.Model, d.Effort)),
+	}
+	if e.off {
+		line.Faded = true
+	} else {
+		line.Card = &kit.WhoCard{Key: "sched-ed", Surface: kit.AgentSurfaces(1, c.Theme(), e.p), Build: func(func()) {
+			kit.RenderWhoHead(c, e.p, line.Look, line.Name, e.about())
+			if bound {
+				kit.RenderWhoHint(c, e.p, tx.SchedTaskBoundModelHint())
+			} else {
+				s.RenderAgentChoice(c, e.p, tx, fields)
+			}
+			if d.Flow == nil {
+				kit.RenderDevicePlacementPicks(c, "sched-ed-placement", e.p, tx, &d.DevicePlacement, place)
+			}
+		}}
+	}
+	e.field(c, tx.FlowPanelWho(), func() {
+		line.Render(c)
 		if bound {
-			e.hint(c, e.tx.SchedTaskBoundModelHint())
+			e.hint(c, tx.SchedTaskBoundModelHint())
 		}
 	})
+	fields.RuntimeMode = &d.RuntimeMode
+	s.renderRuntimeModeField(c, e.p, tx, fields)
+}
+
+// about says what the agent is there for: a chat of its own every time, one
+// that goes on, or the Workflow it does.
+func (e *editorPen) about() string {
+	switch d, tx := e.draft, e.tx; {
+	case d.Flow != nil:
+		return d.Flow.Name
+	case d.ThreadMode == agentproto.ScheduledThreadModeContinue:
+		return tx.SchedTaskThreadModeContinue()
+	case d.ThreadMode == agentproto.ScheduledThreadModeFreshSession:
+		return tx.SchedTaskThreadModeFresh()
+	default:
+		return tx.SchedTaskThreadModeNew()
+	}
 }
 
 // folder picks the copy of the project that new chats work in.

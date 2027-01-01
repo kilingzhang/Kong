@@ -318,18 +318,24 @@ func (c *ScheduledTasksController) TasksForSession(qualifiedSessionID string) []
 	return tasks
 }
 
-// TaskTitleByID looks up the title of a task that a session has a run of.
-func (c *ScheduledTasksController) TaskTitleByID(qualifiedSessionID, taskID string) string {
+// TaskByID looks up a task that a session has a run of.
+func (c *ScheduledTasksController) TaskByID(qualifiedSessionID, taskID string) (TaskOnServer, bool) {
 	taskID = strings.TrimSpace(taskID)
 	if c == nil || c.host == nil || taskID == "" {
-		return ""
+		return TaskOnServer{}, false
 	}
 	for task := range c.tasksOnServers(qualifiedSessionID) {
 		if task.ID == taskID {
-			return strings.TrimSpace(task.Title)
+			return task, true
 		}
 	}
-	return ""
+	return TaskOnServer{}, false
+}
+
+// TaskTitleByID looks up the title of a task that a session has a run of.
+func (c *ScheduledTasksController) TaskTitleByID(qualifiedSessionID, taskID string) string {
+	task, _ := c.TaskByID(qualifiedSessionID, taskID)
+	return strings.TrimSpace(task.Title)
 }
 
 // EntityOf names a chat or project that a task of serverID keeps: one of
@@ -372,19 +378,19 @@ func (c *ScheduledTasksController) ProjectsOnServer(serverID string) []agentprot
 	return out
 }
 
-// DestinationSessionsForProject returns the active chats of a project, wherever
-// they live.
-func (c *ScheduledTasksController) DestinationSessionsForProject(projectID string) []agentproto.Session {
+// DestinationSessionsForProject returns the chats of the user in a project,
+// wherever they live, and the one that is current whosever it is.
+func (c *ScheduledTasksController) DestinationSessionsForProject(projectID, current string) []agentproto.Session {
 	if c == nil || c.host == nil {
 		return nil
 	}
 	idx := c.host.IndexSnapshot()
 	out := make([]agentproto.Session, 0)
 	for _, sess := range idx.Sessions {
-		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsHiddenBotSession() || sess.IsCreation() {
+		if sess.ArchivedAt != nil || sess.ProjectID != projectID || sess.IsCreation() {
 			continue
 		}
-		if sess.ProjectID == projectID {
+		if _, id := c.host.SplitServerEntityID(sess.ID); !sess.IsHelper() || id == current {
 			out = append(out, sess)
 		}
 	}

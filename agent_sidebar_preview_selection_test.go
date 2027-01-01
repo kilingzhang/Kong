@@ -38,17 +38,6 @@ func TestSidebarHoverPreviewUpdatesAfterModelAndAgentSwitch(t *testing.T) {
 	gw.Handle("agent.session.set_selection", func(context.Context, string, json.RawMessage) (any, error) {
 		return nil, errors.New("simulated pending rpc")
 	})
-	gw.Handle("agent.orchestrator.enable", func(context.Context, string, json.RawMessage) (any, error) {
-		return map[string]any{
-			"orchestrator": map[string]any{
-				"enabled":       true,
-				"phase":         "plan",
-				"planner_slot":  agentproto.ProfileSlotPlanner,
-				"executor_slot": agentproto.ProfileSlotExecutor,
-			},
-		}, nil
-	})
-
 	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
 	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
@@ -208,17 +197,5 @@ func TestSidebarHoverPreviewUpdatesAfterModelAndAgentSwitch(t *testing.T) {
 	card = hoverRow()
 	if !hoverCardPopupContainsText(tt, card, codexLabel) || !hoverCardPopupContainsText(tt, card, wantSameEngineModel) {
 		t.Fatalf("expected immediate same-engine preview update %q / %q before RPC returns; texts=%v", codexLabel, wantSameEngineModel, tt.Texts())
-	}
-
-	// 5. Enabling Orchestrator updates hover preview card to Orchestrator capsule label.
-	a.chatCtrl().SelectComposerOrchestration(blk, pv, "orchestrator", true)
-	tt.Frame()
-
-	card = hoverRow()
-	if !hoverCardPopupContainsText(tt, card, tx.SchedOrcCapsuleLabel()) {
-		t.Fatalf("expected orchestrator label %q in hover card; texts=%v", tx.SchedOrcCapsuleLabel(), tt.Texts())
-	}
-	if hoverCardPopupContainsText(tt, card, wantSameEngineModel) {
-		t.Fatalf("stale model label remained in hover card after enabling orchestrator")
 	}
 }

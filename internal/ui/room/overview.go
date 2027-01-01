@@ -45,7 +45,7 @@ func (v *view) glance(c *ui.Context, size float32, maxMembers int) {
 	p, tx, e := v.p, v.tx, v.e
 	for _, line := range v.overviewWaiting() {
 		ui.Row(c).FillWidth().MinHeight(size + 10).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(p.Accent)
+			kit.RenderStatusDot(c, 6, kit.WaitingColor(c.Theme().Dark))
 			ui.Text(c, line.text).FontSize(size).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 	}
@@ -63,9 +63,8 @@ func (v *view) glance(c *ui.Context, size float32, maxMembers int) {
 	if total := len(e.Tasks); total > 0 {
 		done := e.DoneCount()
 		ui.Row(c).FillWidth().Height(24).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-			track := ui.Box(c).Grow(1).Height(4).Radius(2).Background(p.Border).Clip()
-			track.Children(func() {
-				ui.Box(c).WidthPercent(float32(done) * 100 / float32(total)).FillHeight().Radius(2).Background(p.Success)
+			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+				kit.RenderShareBar(c, "tasks", p, float32(done)/float32(total), p.Success)
 			})
 			ui.Text(c, tx.RoomTasksProgressFmt(strconv.Itoa(done), strconv.Itoa(total))).FontSize(kit.Smaller(size)).TextColor(p.Muted).SingleLine().Shrink(0)
 		})

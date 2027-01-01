@@ -53,6 +53,9 @@ func newRoomUITest(t *testing.T, w, h int) *roomUITest {
 	// Lyra is in a turn, started 75 seconds ago.
 	started := time.Now().Add(-75 * time.Second).UnixMilli()
 	for i := range snap.Sessions {
+		if snap.Sessions[i].ID != rt.ids[0] {
+			snap.Sessions[i].Lineage.Kind, snap.Sessions[i].Lineage.SpawnedBySessionID = agentproto.LineageKindRoomMember, rt.ids[0]
+		}
 		if snap.Sessions[i].ID == rt.ids[1] {
 			snap.Sessions[i].Status = "running"
 			snap.Sessions[i].TurnStartedAt = &started

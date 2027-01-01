@@ -322,35 +322,8 @@ func (v *view) composer(c *ui.Context) {
 	}
 	box.OnClick(func() { st.composer.input.Focus(c) })
 	box.Children(func() {
-		in := ui.TextAreaBase(c.Key("room-composer-in-"+v.args.BlockID), &st.composer.draft).Bind(&st.composer.input).FillWidth().MinWidth(0).Lines(1, 8).
-			MinHeight(kit.WorkspaceControlSize(c, 44)).FontSize(kit.FontReading).LineHeight(1.45).TextColor(p.Text).PlaceholderColor(p.Tertiary).
-			Placeholder(v.placeholder()).Label(tx.RoomComposerLabel()).Padding(12, 14, 4, 14)
-		kit.ApplyHD2DCrystalRim(box, v.args.Theme.Dark, c.Preferences().HighContrast, p, boxRadius, .68*kit.BoolToFloat(in.Focused()))
-		box.BorderWidth(1, 1, 1, 1)
-		from, to := in.TextSelection()
-		if edit := st.composer.edit; edit != nil {
-			in.ReplaceText(edit.from, edit.to, edit.text)
-			from, to = in.TextSelection()
-			// Words put here open no card.
-			st.composer.edit, st.composer.seen, st.composer.caret, st.composer.focus = nil, st.composer.draft, to, true
-		}
-		st.composer.follow(st.composer.draft, from, to)
-		if st.composer.focus {
-			st.composer.focus = false
-			st.composer.input.Focus(c)
-		}
-		in.OnTextKey(func(k ui.TextKey) bool {
-			switch {
-			case v.cardKey(k):
-				return true
-			case k.Key == ui.KeyEscape && k.Mods == 0 && v.leaveBring():
-				return true
-			case k.Key == ui.KeyEnter && k.Mods == 0:
-				st.composer.draft, st.composer.sendNow = k.Text(), true
-				return true
-			}
-			return false
-		})
+		text := ui.Column(c.Key("room-composer-text")).FillWidth().MinWidth(0).Padding(12, 14, 4, 14)
+		text.Children(func() { v.words(c, box, text) })
 		ui.Row(c.Key("room-composer-row")).FillWidth().MinWidth(0).Padding(0, 8, 8, 9).Gap(4).AlignItems(ui.Center).Children(func() {
 			size := kit.WorkspaceControlSize(c, 30)
 			add := ui.ButtonBase(c.Key("room-plus-"+v.args.BlockID)).Size(size, size).Radius(9).Center().Shrink(0).
@@ -381,6 +354,47 @@ func (v *view) composer(c *ui.Context) {
 			kit.BindTouchClickEnabled(c, btn, ready, v.send)
 		})
 	})
+}
+
+// words is the text of the composer, which shows formatted while it is typed.
+func (v *view) words(c *ui.Context, box, text ui.Element) {
+	p, tx, st := v.p, v.tx, v.st
+	in := ui.TextAreaBase(c.Key("room-composer-in-"+v.args.BlockID), &st.composer.draft).Bind(&st.composer.input).FillWidth().MinWidth(0).Lines(1, 8).
+		MinHeight(kit.WorkspaceControlSize(c, 44) - 16).FontSize(kit.FontReading).LineHeight(1.45).TextColor(p.Text).PlaceholderColor(p.Tertiary).
+		Placeholder(v.placeholder()).Label(tx.RoomComposerLabel())
+	kit.ApplyHD2DCrystalRim(box, v.args.Theme.Dark, c.Preferences().HighContrast, p, boxRadius, .68*kit.BoolToFloat(in.Focused()))
+	box.BorderWidth(1, 1, 1, 1)
+	from, to := in.TextSelection()
+	if edit := st.composer.edit; edit != nil {
+		in.ReplaceText(edit.from, edit.to, edit.text)
+		from, to = in.TextSelection()
+		// Words put here open no card.
+		st.composer.edit, st.composer.seen, st.composer.caret, st.composer.focus = nil, st.composer.draft, to, true
+	}
+	st.composer.typing.Space(in, &st.composer.draft)
+	st.composer.follow(st.composer.draft, from, to)
+	if st.composer.focus {
+		st.composer.focus = false
+		st.composer.input.Focus(c)
+	}
+	in.OnTextKey(func(k ui.TextKey) bool {
+		switch {
+		case v.cardKey(k):
+			return true
+		case k.Key == ui.KeyEscape && k.Mods == 0 && v.leaveBring():
+			return true
+		case k.Key == ui.KeyEnter && k.Mods == 0:
+			st.composer.draft, st.composer.sendNow = k.Text(), true
+			return true
+		case k.Key == ui.KeyEnter && k.Mods == ui.Shift:
+			return kit.ContinueList(k)
+		}
+		return st.composer.ink.Key(k)
+	})
+	st.composer.ink.Apply(c, text, in, &st.composer.draft, kit.MarkdownInkOpts{
+		Theme: kit.MarkdownThemeOf(v.ctrl.host, c, kit.MarkdownAnswer, kit.FontReading), LineHeight: 1.45, Bleed: 8, Lines: [2]int{1, 8},
+	})
+	st.composer.ink.Layer(c, in)
 }
 
 // ---- Bringing people in ----

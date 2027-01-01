@@ -157,6 +157,7 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 		pv.ScrollAnchor.LastDisclosureSeq = sv.Disclosures.DisclosureExpandSeq
 		pv.ScrollAnchor.HoldScrollFrames = 0
 		pv.ScrollAnchor.StreamRevealFrames = 0
+		pv.ScrollAnchor.carry = timelineCarry{}
 		clearAgentDisclosureAnchor(pv)
 		pv.ItemReveal = paneItemRevealState{}
 		pv.Creating.pendingChipLabel = ""
@@ -206,6 +207,12 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 		pv.ScrollAnchor.LastRenderedScrollY = pv.Scroll.Y
 	}
 
+	if pv.Scroll.Active() || scrollMovedByUser {
+		pv.ScrollAnchor.carry = timelineCarry{}
+	}
+	pv.carryWhatABotSays(sess, sv, sessionChanged)
+	carried := pv.stillCarried(c)
+
 	holdingDisclosure := pv.ScrollAnchor.HoldScrollFrames > 0
 	if holdingDisclosure && a.Host.AgentMotionDisabled(c) {
 		c.After(time.Millisecond)
@@ -216,7 +223,7 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 	maxYGrewWhilePinned := !pv.ScrollAnchor.PinnedTopFollow && !holdingDisclosure && pv.Creating.PinnedBottom && pv.Scroll.MaxY > prevMaxY && pv.Scroll.Y >= prevMaxY-1 && pv.Scroll.Y < pv.Scroll.MaxY-1
 	if pv.ScrollAnchor.PinnedTopFollow {
 		pv.Creating.PinnedBottom = false
-	} else if !sessionChanged && !pv.Scroll.Scrolling() && !maxYGrewWhilePinned && !holdingDisclosure {
+	} else if !sessionChanged && !pv.Scroll.Scrolling() && !maxYGrewWhilePinned && !holdingDisclosure && !carried {
 		if pv.Scroll.MaxY <= 1 {
 			pv.Creating.PinnedBottom = true
 		} else {
@@ -243,13 +250,14 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 
 func (a *Controller) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCtx) {
 	p, tones, tx := rc.P, rc.Tones, rc.Tx
-	blk, sv, sess, lane := rc.Blk, rc.Sv, rc.Sess, rc.lane
+	blk, sess, lane := rc.Blk, rc.Sess, rc.lane
 	sidePad, colMaxW := rc.sidePad, rc.ColMaxW
-	if sess.IsHiddenBotWork() {
-		ui.Row(c.Key("chat-bot-work-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
+	// A member of a hive has a line of its own above its chat.
+	if !a.Host.IsCompanionBlock(rc.Blk) && !sess.IsBotChat() && sess.IsHelper() && a.Host.RoomMemberName(sess.ID) == "" {
+		ui.Row(c.Key("chat-owner-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
 			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {
-			ui.Box(c.Key("chat-bot-work-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Children(func() {
-				a.renderBotWorkPeekBanner(c, p, tones, tx, blk, sess)
+			ui.Box(c.Key("chat-owner-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Children(func() {
+				a.renderOwnerBar(c, rc)
 			})
 		})
 	}
@@ -258,24 +266,6 @@ func (a *Controller) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCt
 			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {
 			ui.Box(c.Key("chat-fork-context-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Children(func() {
 				a.renderAgentForkContextBanner(c, p, tones, tx, blk, sess)
-			})
-		})
-	}
-	if orc := a.EffectiveSessionOrchestrator(sv, sess); orc != nil && orc.Enabled {
-		ui.Row(c.Key("chat-orc-strip-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
-			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {
-			ui.Box(c.Key("chat-orc-strip-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Children(func() {
-				viewStatus := ""
-				hasItems := false
-				if sv != nil {
-					viewStatus = sv.Status
-					hasItems = len(sv.Items) > 0 || len(sv.Sched.SchedulerEvents) > 0
-				}
-				a.Host.RenderOrchestratorTopStrip(c, OrchestratorTopStripOpts{
-					Palette: p, Tones: tones, Tx: tx, BlockID: blk.ID, SessionID: sess.ID,
-					ViewStatus: viewStatus, SessStatus: sess.Status, HasItemsOrEvents: hasItems,
-					MessageCount: sess.MessageCount, Orc: orc,
-				})
 			})
 		})
 	}
@@ -409,7 +399,7 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 			kit.RenderMobileTopScrollEdge(c, "chat-top-edge-"+blk.ID, p.Canvas, 18, a.Host.IsDesktopPlatform(), a.Host.Material() == 0)
 		}
 		followStream := pv.ScrollAnchor.StreamRevealFrames > 0
-		if !pv.ScrollAnchor.PinnedTopFollow && pv.Creating.PinnedBottom && !pv.Scroll.Active() && !touchActive && !holdingDisclosure && !pv.MdLayout.HasChatSelection && (followBottom || followStream) {
+		if !pv.ScrollAnchor.PinnedTopFollow && pv.Creating.PinnedBottom && !pv.Scroll.Active() && !touchActive && !holdingDisclosure && !pv.MdLayout.HasChatSelection && !pv.ScrollAnchor.carry.on && (followBottom || followStream) {
 			pv.Scroll.Y = math.MaxFloat32
 		}
 		if pv.ScrollAnchor.DisclosureAnimating && !pv.Creating.PinnedBottom {
@@ -423,7 +413,7 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 		pv.ScrollAnchor.LastSessionID = sess.ID
 		pv.ScrollAnchor.LastContentSeq = sv.ContentSeq
 
-		showJump := !pv.Creating.PinnedBottom && !holdingDisclosure && pv.Scroll.MaxY > 40 && (pv.Scroll.MaxY-pv.Scroll.Y) > 70
+		showJump := !pv.ScrollAnchor.carry.on && !pv.Creating.PinnedBottom && !holdingDisclosure && pv.Scroll.MaxY > 40 && (pv.Scroll.MaxY-pv.Scroll.Y) > 70
 		pendingLabel := a.agentPendingOverlayLabel(c, tx, pv, sess.ID)
 		noticeText := ""
 		if pendingLabel == "" {
@@ -502,9 +492,12 @@ func (a *Controller) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element
 		}
 		if !pv.MdLayout.ResizeFreeze.frozen {
 			if !pv.ScrollAnchor.PinnedTopFollow && pv.Creating.PinnedBottom && !sc.Active() && !holdingDisclosure && !pv.MdLayout.HasChatSelection && ((sc.MaxY > sc.Y+0.5) || (viewportShrank && sc.MaxY > 0)) {
-				sc.Y = sc.MaxY
+				if y := pv.carried(cc, sc.MaxY, r.H, a.Host.AgentMotionDisabled(cc)); y != sc.Y {
+					sc.Y = y
+					pv.ScrollAnchor.LastRenderedScrollY = y
+					cc.Invalidate()
+				}
 				pv.ScrollAnchor.LastMaxY = sc.MaxY
-				cc.Invalidate()
 			} else if !sc.Active() && sc.Y > sc.MaxY+0.5 {
 				// When the keyboard dismisses or composer shrinks, viewport height grows
 				// and sc.MaxY drops; clamp sc.Y so no empty void lingers below the last turn.
@@ -568,16 +561,18 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 				emptyLabel = tx.AgentSubagentRunsOnItsOwn()
 			}
 			ui.Column(c.Key("chat-session-empty-"+sess.ID)).FillWidth().Padding(48, 16, 24, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(36, 36).Radius(10).Center().
-					Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
-					if sess.IsSubagent() {
-						companionui.SubagentProviderIcon(sess.EffectiveUserSelection().Model, sess.EffectiveEngine()).DrawView(c, 18, tones.Secondary, 0, false)
-					} else if sess.IsSideChat() {
-						agentSideChatIcon.StandardView(c, tones.Secondary)
-					} else {
-						kit.RenderPixelPlanetBadge(c, 20, t.Dark, p)
-					}
-				})
+				if sess.IsSubagent() {
+					kit.RenderHelperFace(c, kit.HelperSeed(&sess), agentproto.HelperStatus(&sess), 36)
+				} else {
+					ui.Box(c).Size(36, 36).Radius(10).Center().
+						Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
+						if sess.IsSideChat() {
+							agentSideChatIcon.StandardView(c, tones.Secondary)
+						} else {
+							kit.RenderPixelPlanetBadge(c, 20, t.Dark, p)
+						}
+					})
+				}
 				ui.Text(c, emptyLabel).FontSize(kit.FontReading).TextColor(tones.Secondary).TextAlign(ui.Center)
 			})
 		}

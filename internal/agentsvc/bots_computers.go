@@ -35,6 +35,10 @@ type BotComputers struct {
 	// sessions, and PutDigest has it keep a newer one.
 	Digest    func(ctx context.Context, id, sessionID string) (agentproto.SessionDigest, bool, error)
 	PutDigest func(ctx context.Context, id string, d agentproto.SessionDigest) error
+	// Words asks another computer for what the user wrote on it, and Interests
+	// for its list of what they care about.
+	Words     func(ctx context.Context, id string, in agentproto.UserWordsInput) (agentproto.UserWordsResult, error)
+	Interests func(ctx context.Context, id string) (agentproto.InterestsNote, error)
 }
 
 // SetBotComputers gives bots the way to the user's other computers.
@@ -290,7 +294,7 @@ func usesComputer(method string) bool {
 // computer, when it names no other.
 func runsHere(tool string, args json.RawMessage) bool {
 	switch tool {
-	case agentproto.CtrlMCPToolRemoteExec, agentproto.CtrlMCPToolServiceStart, agentproto.CtrlMCPToolSecretRun:
+	case agentproto.CtrlMCPToolRemoteExec, agentproto.CtrlMCPToolRemoteControl, agentproto.CtrlMCPToolServiceStart, agentproto.CtrlMCPToolSecretRun:
 		return true
 	case agentproto.CtrlMCPToolBotRoutine:
 		// A watch's command runs unattended later, with no reviewer then.

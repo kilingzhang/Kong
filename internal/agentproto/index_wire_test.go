@@ -10,7 +10,6 @@ func TestProjectIndexForWireStripsServerInternalBlobsAndCapsPreviews(t *testing.
 	hugeDigest := strings.Repeat("context digest line ", 12000) // ~240 KB
 	hugePrompt := strings.Repeat("## Subagent instruction ", 400)
 	hugeResult := strings.Repeat("Found issue in module. ", 200)
-	hugePlan := strings.Repeat("Step details. ", 500)
 	hugeErr := strings.Repeat("err ", 300)
 	mergedAt := int64(1700000100)
 	startedAt := int64(1700000000)
@@ -30,13 +29,6 @@ func TestProjectIndexForWireStripsServerInternalBlobsAndCapsPreviews(t *testing.
 					MergeBackPrefix:   "prefix",
 					MergeBackPrefixes: []string{"p1", "p2"},
 					OwnTurnIDs:        []string{"t1", "t2"},
-				},
-				Schedulers: SessionSchedulers{
-					Orchestrator: &OrchestratorState{
-						Enabled:    true,
-						Phase:      "execute",
-						ActivePlan: hugePlan,
-					},
 				},
 				LastError: hugeErr,
 			},
@@ -98,9 +90,6 @@ func TestProjectIndexForWireStripsServerInternalBlobsAndCapsPreviews(t *testing.
 	// Root session with only internal SideChat fields has SideChat cleared.
 	if wire.Sessions[0].SideChat != nil {
 		t.Fatalf("expected internal-only SideChat to become nil on wire, got %+v", wire.Sessions[0].SideChat)
-	}
-	if len(wire.Sessions[0].Schedulers.Orchestrator.ActivePlan) > wireOrchestratorActivePlanMaxBytes {
-		t.Fatalf("expected ActivePlan capped at %d, got %d", wireOrchestratorActivePlanMaxBytes, len(wire.Sessions[0].Schedulers.Orchestrator.ActivePlan))
 	}
 	if len(wire.Sessions[0].LastError) > wireLastErrorMaxBytes {
 		t.Fatalf("expected LastError capped at %d, got %d", wireLastErrorMaxBytes, len(wire.Sessions[0].LastError))
@@ -196,8 +185,8 @@ func TestComputeAndApplyIndexDeltaRoundTrip(t *testing.T) {
 	if !changed {
 		t.Fatal("expected changed=true for session mutations")
 	}
-	if delta.ProjectsReplaced || delta.ProfilesReplaced {
-		t.Fatalf("expected projects/profiles untouched in delta, got %+v", delta)
+	if delta.ProjectsReplaced {
+		t.Fatalf("expected projects untouched in delta, got %+v", delta)
 	}
 	if len(delta.UpsertedSessions) != 2 || len(delta.RemovedSessionIDs) != 1 || delta.RemovedSessionIDs[0] != "s1" {
 		t.Fatalf("unexpected active session delta: %+v", delta)
@@ -248,7 +237,6 @@ func TestComputeAndApplyIndexDeltaRoundTrip(t *testing.T) {
 }
 
 func TestStripInternalSessionFieldsKeepsFullHydrateDetails(t *testing.T) {
-	fullPlan := strings.Repeat("Detailed step. ", 400) // > 4 KiB
 	fullPrompt := strings.Repeat("Subagent prompt text. ", 40)
 	sess := Session{
 		ID: "sess-1",
@@ -261,13 +249,6 @@ func TestStripInternalSessionFieldsKeepsFullHydrateDetails(t *testing.T) {
 			Prompt: fullPrompt,
 			Result: "ok",
 		},
-		Schedulers: SessionSchedulers{
-			Orchestrator: &OrchestratorState{
-				Enabled:    true,
-				Phase:      "execute",
-				ActivePlan: fullPlan,
-			},
-		},
 	}
 	cleaned := StripInternalSessionFields(sess)
 	if cleaned.SideChat == nil || cleaned.SideChat.CompletedTurnID != "turn-3" {
@@ -275,9 +256,6 @@ func TestStripInternalSessionFieldsKeepsFullHydrateDetails(t *testing.T) {
 	}
 	if cleaned.SideChat.ContextDigest != "" || len(cleaned.SideChat.MergeBackPrefixes) != 0 {
 		t.Fatalf("expected internal SideChat payloads stripped, got %+v", cleaned.SideChat)
-	}
-	if cleaned.Schedulers.Orchestrator.ActivePlan != fullPlan {
-		t.Fatal("expected full Orchestrator.ActivePlan preserved for hydrate")
 	}
 	if cleaned.ProviderSubagent.Prompt != fullPrompt {
 		t.Fatal("expected full ProviderSubagent.Prompt preserved for hydrate")

@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"sort"
 	"strings"
 
@@ -104,6 +105,9 @@ func (s *Service) sessionToolEnvironment(sessionID string) map[string]string {
 	}
 	if s.endpoints.endpoint != "" {
 		out["KONG_SERVER"] = s.endpoints.endpoint
+	}
+	if lock := s.StepLock(sid); lock != nil {
+		maps.Copy(out, lock.Env())
 	}
 	return out
 }

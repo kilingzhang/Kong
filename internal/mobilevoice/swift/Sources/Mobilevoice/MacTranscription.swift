@@ -41,6 +41,11 @@ final class MacTranscriptionService: Service, @unchecked Sendable {
     func stopRecording() throws -> Int64 { throw NativeError.unsupported }
     func cancelRecording() throws { throw NativeError.unsupported }
     func metering() throws -> Status { throw NativeError.unsupported }
+    func listen(locale: String, contextualTerms: [String], preferBuiltInMic: Bool, heard: @escaping @Sendable (Heard) -> Void) throws {
+        throw NativeError.unsupported
+    }
+    func finishListening() throws { throw NativeError.unsupported }
+    func cancelListening() throws { throw NativeError.unsupported }
     func openAppSettings() throws { throw NativeError.unsupported }
     func close() throws {}
 }

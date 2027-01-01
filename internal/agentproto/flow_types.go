@@ -113,8 +113,11 @@ type FlowWorker struct {
 	Same string `json:"same,omitempty"`
 	// Hive are the agents that do the node together with the one above, as a
 	// hive that it leads (docs/specs/hive.md). One that names no agent is
-	// another of the lead's own.
+	// another of the lead's own, and FlowRunAgent is that of the run.
 	Hive []FlowAgent `json:"hive,omitempty"`
+	// Names are what the agents of the hive are called, the one that leads
+	// first; Team fills in what they leave out.
+	Names []string `json:"names,omitempty"`
 }
 
 // FlowExit is an exit a node names itself: an answer of an Ask or a Branch,
@@ -251,6 +254,7 @@ func (n FlowNode) Clone() FlowNode {
 		who := *n.Who
 		who.Others = append([]FlowAgent(nil), who.Others...)
 		who.Hive = append([]FlowAgent(nil), who.Hive...)
+		who.Names = append([]string(nil), who.Names...)
 		n.Who = &who
 	}
 	if n.Needed != nil {

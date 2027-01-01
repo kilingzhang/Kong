@@ -365,11 +365,6 @@ type Host interface {
 	// LeaveSettings puts Settings away for what a link shows in the main window.
 	LeaveSettings()
 
-	// Execution Profiles
-	ExecutionProfilesRaw(serverID string) (profiles []agentproto.ExecutionProfile, localEmpty bool)
-	ListProfilesAsync(serverID string, onDone func([]agentproto.ExecutionProfile, error))
-	UpsertProfileAsync(serverID string, prof agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error))
-
 	// Scheduled Tasks
 	ScheduledTasksSnapshot(serverID string) ScheduledTasksServerSnapshot
 	ScheduledTasksServerIDs() []string
@@ -377,8 +372,13 @@ type Host interface {
 	ScheduledTasksAway() []string
 	// ScheduledTasksPageShows reports whether the window shows their page.
 	ScheduledTasksPageShows() bool
-	DestinationSessionsForProject(projectID string) []agentproto.Session
+	// DestinationSessionsForProject lists the chats a task can go on in: the
+	// user's own, and current.
+	DestinationSessionsForProject(projectID, current string) []agentproto.Session
 	ScheduledTaskEntityID(serverID, device, rawID string) string
+	// ScheduledTaskRuns lists the chats a task opened, limit at most and the
+	// newest first, and tells how many there are, the archive included.
+	ScheduledTaskRuns(taskID string, limit int) ([]agentproto.Session, int)
 	RefreshScheduledTasksAsync(serverID string)
 	UpsertScheduledTaskAsync(serverID string, input agentproto.ScheduledTaskUpsertInput, onDone func(agentproto.ScheduledTask, error))
 	SetScheduledTaskEnabledAsync(serverID, taskID string, enabled bool, onDone func(agentproto.ScheduledTask, error))

@@ -166,7 +166,7 @@ func (d *pen) fitsChip(c *ui.Context, b *board) {
 	chip.OnClick(func() { d.ctl.openFits(b) })
 	chip.Children(func() {
 		if offered {
-			ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Shrink(0).Background(d.p.Accent)
+			kit.RenderStatusDot(c.Key("dot"), 6, d.p.Accent)
 		}
 		d.line(c, words, kit.FontCaption, kit.WeightMedium, d.tones.Secondary)
 	})
@@ -318,7 +318,7 @@ func (d *pen) fitRow(c *ui.Context, b *board, f agentproto.FlowFit, takes, can b
 		offer := takes && f.Runs > 0 && !f.Kept
 		if offer {
 			ui.Row(c.Key("often")).FillWidth().Gap(7).AlignItems(ui.Start).Children(func() {
-				ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Margin(6, 0, 0, 0).Shrink(0).Background(d.p.Accent)
+				kit.RenderStatusDot(c.Key("dot"), 6, d.p.Accent).Margin(6, 0, 0, 0)
 				d.text(c, d.tx.FlowFitOften(f.Runs), kit.FontLabel, kit.WeightMedium, d.p.Text).LineHeight(1.42).Grow(1).Basis(0).MinWidth(0)
 			})
 		}
@@ -403,7 +403,7 @@ func (d *pen) phoneFits(c *ui.Context, b *board) {
 	offered := d.fitsOffered(b)
 	d.phoneRow(c, "fits", words, 44, func() {
 		if offered {
-			ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Shrink(0).Background(d.p.Accent)
+			kit.RenderStatusDot(c.Key("dot"), 6, d.p.Accent)
 		}
 		d.line(c, d.tx.FlowFitsCount(len(b.run.Fits)), kit.FontBody, kit.WeightMedium, d.p.Text).Shrink(0)
 		d.line(c, strings.TrimPrefix(words, d.tx.FlowFitsLine("")), kit.FontLabel, kit.WeightRegular, d.tones.Secondary).Grow(1).Basis(0).MinWidth(0)

@@ -136,6 +136,8 @@ func (s *screenAppProcess) handle(e screenapp.Event) {
 		a.invalidateAllWindows()
 	case e.Kind == screenapp.EventHostPrefs && e.Host != nil:
 		host.SaveHostRemoteDesktopPrefs(*e.Host)
+	case e.Kind == screenapp.EventWake && e.Host != nil:
+		host.WakeHost(e.Host.ID)
 	case e.Kind == screenapp.EventPrefs && e.Prefs != nil:
 		next := *e.Prefs
 		next.PanelHosts = a.prefs.RemoteDesktop.PanelHosts
@@ -163,7 +165,10 @@ func (a *app) screenAppContext() screenapp.Context {
 	}
 	for _, rec := range ctx.Hosts {
 		if conn, ok := a.gwMgr().RemoteConnSnapshot(rec.ID); ok {
-			ctx.Links[rec.ID] = screenapp.HostLink{Path: conn.LinkPath, Connected: conn.Connected, Connecting: conn.Connecting}
+			ctx.Links[rec.ID] = screenapp.HostLink{
+				Path: conn.LinkPath, Connected: conn.Connected, Connecting: conn.Connecting,
+				LastSeenMs: conn.Presence.LastSeenMs, Wake: a.gwMgr().WakeStateOf(rec.ID),
+			}
 		}
 	}
 	return ctx

@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 20
+const CurrentSchemaVersion = 22
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -79,13 +79,6 @@ type SessionRow struct {
 	UpdatedAtMs int64
 }
 
-// ExecutionProfileRow mirrors one row in execution_profiles.
-type ExecutionProfileRow struct {
-	ID          string
-	DataJSON    string
-	UpdatedAtMs int64
-}
-
 // AgentStoreMeta persists global agent store metadata in configs['agent_store_meta'].
 type AgentStoreMeta struct {
 	Revision             uint64   `json:"revision"`
@@ -98,7 +91,6 @@ type AgentStoreState struct {
 	Meta        AgentStoreMeta
 	Projects    []ProjectRow
 	Sessions    []SessionRow
-	Profiles    []ExecutionProfileRow
 	UpdatedAtMs int64
 }
 
@@ -478,6 +470,31 @@ type UserTraceRow struct {
 	Kind    string
 	Subject string
 	Detail  string
+}
+
+// UserWordsRow mirrors one row in user_words: a message the user wrote.
+type UserWordsRow struct {
+	ID        int64
+	AtMs      int64
+	SessionID string
+	BotID     string // written to this bot
+	Text      string
+}
+
+// InterestRow mirrors one row in interests: something the user cares about.
+type InterestRow struct {
+	ID        string
+	ChangedMs int64
+	DataJSON  string
+}
+
+// OwnWorkRow mirrors one row in bot_own_work: a piece of work a bot carries on
+// of its own accord.
+type OwnWorkRow struct {
+	ID       string
+	BotID    string
+	MadeMs   int64
+	DataJSON string
 }
 
 // BotSayingRow mirrors one row in bot_sayings: something a bot wanted to say

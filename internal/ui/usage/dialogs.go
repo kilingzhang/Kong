@@ -187,7 +187,7 @@ func (u *Controller) renderUsageModelDialog(
 
 	popBg, popBorder := u.host.PopoverSurface(t, p)
 
-	ui.DialogBase(c.Key("usage-model-dialog"), &u.Dialogs.ModelDialogOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("usage-model-dialog"), &u.Dialogs.ModelDialogOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		sheet, bodyMaxH := u.host.ConfigureAdaptiveDialog(c, backdrop, panel, 720)
 		panel.Clip().
@@ -288,7 +288,7 @@ func (u *Controller) renderUsagePriceOverridesDialog(
 	popBg, popBorder := u.host.PopoverSurface(t, p)
 	compact := u.host.Viewport().UsableW < 640
 
-	ui.DialogBase(c.Key("usage-price-dialog"), &u.Dialogs.PriceDialogOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("usage-price-dialog"), &u.Dialogs.PriceDialogOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		sheet, bodyMaxH := u.host.ConfigureAdaptiveDialog(c, backdrop, panel, 860)
 		panel.Clip().

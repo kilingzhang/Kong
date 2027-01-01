@@ -10,7 +10,6 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -79,43 +78,6 @@ func renderPreLoginPlistFile(binPath, stateDir string) (string, error) {
 	return tmpPath, nil
 }
 
-// ensureSystemUnlockReady unifies all system-level lock-screen unlock setup in
-// a single macOS administrator authorization step: installing the LoginWindow
-// LaunchAgent pointing at the stable Kong Server bundle AND enabling local
-// macOS Screen Sharing (screensharingd) if either is missing.
-func ensureSystemUnlockReady(ctx context.Context, serverDir, bundlePath, stateDir string) error {
-	needPreLogin := !isPreLoginAgentInstalled()
-	needSharing := !probeLocalScreenSharing("")
-	if !needPreLogin && !needSharing {
-		return nil
-	}
-	var cmds []string
-	if needPreLogin {
-		binPath, err := resolvePreLoginBinaryPath(serverDir, bundlePath)
-		if err != nil {
-			return err
-		}
-		tmpPath, err := renderPreLoginPlistFile(binPath, stateDir)
-		if err != nil {
-			return err
-		}
-		defer os.Remove(tmpPath)
-		cmds = append(cmds, fmt.Sprintf(
-			"mkdir -p %s && install -m 0644 -o root -g wheel %s %s",
-			shellQuoteSingle(filepath.Dir(preLoginLaunchAgentPath)),
-			shellQuoteSingle(tmpPath),
-			shellQuoteSingle(preLoginLaunchAgentPath),
-		))
-	}
-	if needSharing {
-		cmds = append(cmds,
-			"/bin/launchctl enable system/com.apple.screensharing 2>/dev/null || true",
-			"/bin/launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>/dev/null || /bin/launchctl kickstart -k system/com.apple.screensharing 2>/dev/null || true",
-		)
-	}
-	return runAdminShellScript(ctx, strings.Join(cmds, " && "))
-}
-
 // installPreLoginLaunchAgent installs a system-wide LaunchAgent scoped strictly
 // to the LoginWindow session pointing at the stable Kong Server executable.
 func installPreLoginLaunchAgent(ctx context.Context, serverDir, bundlePath, stateDir string) error {
@@ -146,12 +108,6 @@ func uninstallPreLoginLaunchAgent(ctx context.Context) error {
 	}
 	shellCmd := fmt.Sprintf("rm -f %s", shellQuoteSingle(preLoginLaunchAgentPath))
 	return runAdminShellScript(ctx, shellCmd)
-}
-
-func openScreenSharingSettings() error {
-	//archlint:allow ARCH-TCC non-TCC macOS Sharing daemon pane for pre-login loopback unlock
-	cmd := exec.Command("open", "x-apple.systempreferences:com.apple.Sharing-Settings.extension")
-	return cmd.Start()
 }
 
 func runAdminShellScript(ctx context.Context, shellCmd string) error {

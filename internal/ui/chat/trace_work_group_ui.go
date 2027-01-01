@@ -387,6 +387,7 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 					Tx:         tx,
 					ItemKey:    agentchat.ItemKey(g.Items[0]),
 					Proposal:   g.Items[0].SessionProposal,
+					Who:        a.proposalWho(c, p, tx, sessID, g.Items[0].SessionProposal),
 					BusyAction: a.SessionProposalBusyAction(g.Items[0].SessionProposal),
 					OnStart: func(proposalID string) {
 						a.AgentStartSessionProposal(sessID, proposalID, blockID)
@@ -402,6 +403,7 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 							T: t, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx,
 							Source: src, Style: AgentMarkdownPreviewStyle,
 							Tone: tone, ToneOverride: true, MaxLines: maxLines,
+							Title: maxLines == 1, FontSize: kit.FontBody, FontWeight: kit.WeightStrong,
 						})
 					},
 				})

@@ -95,10 +95,11 @@ A conversation begins with this, in this order, so that the start stays the same
 
 | Part | Limit in tokens |
 | --- | --- |
-| Character, voice, and one line for each ability (2.2) | 3,000 |
+| Character, voice, and one line for each ability (2.2) | 2,400 |
 | Descriptions of its tools | 4,000 |
 | `USER.md`, `IDENTITY.md`, and the Bot's own rules | 3,000 |
 | `MEMORY.md` and the memories that fit | 2,000 |
+| What the user cares about ([bot-initiative.md](bot-initiative.md) 3) | 600 |
 | **The desk**: what is under way, what waits for the user, promises, open offers, today's messages the Bot sent, routines by name | 1,500 |
 | A summary of the last conversation, and its last 20 messages word for word | 2,500 |
 
@@ -279,6 +280,8 @@ Whoever is thinking decides, in its own reasoning, and tells Kong with one tool,
 It gives the reason in a few words. **Why now?** shows them. Text nobody asked for and nobody decided on is not sent: Kong asks once what to do with it, and without an answer it stays in the record.
 
 **Kong delivers; it does not judge.** It finds the break, which needs the user to be there, picks the device, and puts what several Bots say about the same thing together. It never throws a message away. When something happened to the subject between the decision and the delivery, the message goes back to the Bot that wrote it, with what happened, and that Bot thinks again: it takes it back, or says something else. The same holds for everything told later.
+
+**The answer to the user is a break too.** When they write to the Bot while a message waits for one, the message follows the Bot's answer. Until then the Bot sees that something waits and what it is about, not the words: it cannot tell it twice, or offer to do what is done.
 
 **When the traces do not say enough** and it matters, it looks: into the user's recent actions, or into the place where the answer would be. It does so because it wants to know, as part of its work, not as a step somebody wrote down.
 

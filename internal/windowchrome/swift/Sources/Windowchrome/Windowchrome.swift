@@ -474,12 +474,12 @@ final class FullscreenChrome {
     }
 
     private func restore() {
-        for decoration in hosts.values { decoration.restore() }
+        for decoration in hosts.values { decoration.restore(titlebarTransparent: window?.titlebarAppearsTransparent ?? false) }
         hosts.removeAll()
     }
 }
 
-private final class HostDecoration {
+final class HostDecoration {
     let capsule: NSView
     let backgrounds: [(NSView, Bool)]
 
@@ -492,9 +492,15 @@ private final class HostDecoration {
         for (view, _) in backgrounds where !view.isHidden { view.isHidden = true }
     }
 
-    func restore() {
+    // The titlebar is back in the ordinary window. A transparent titlebar has its
+    // background hidden there and shown in fullscreen, so the state noted in
+    // fullscreen would lay it over the window's own title row.
+    func restore(titlebarTransparent: Bool) {
         capsule.removeFromSuperview()
-        for (view, hidden) in backgrounds { view.isHidden = hidden }
+        for (view, hidden) in backgrounds {
+            let isFill = NSStringFromClass(type(of: view)) == "NSTitlebarBackgroundView"
+            view.isHidden = isFill ? titlebarTransparent : hidden
+        }
     }
 }
 

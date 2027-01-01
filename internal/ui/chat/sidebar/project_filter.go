@@ -129,6 +129,16 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 					s.h.CycleSessionSearchScope(*s.searchQuery, false)
 				})
 			}
+			if by := s.h.SessionSearchOpenedBy(); by != agentproto.OpenedByAll {
+				ui.Button(c.Key("sidebar-search-widen-opened-by"), tx.SidebarSearchByAnyone()).
+					Height(24).Radius(6).Padding(0, 10).FontSize(kit.FontLabel).OnClick(func() {
+					for range 2 {
+						if s.h.SessionSearchOpenedBy() != agentproto.OpenedByAll {
+							s.h.CycleSessionSearchOpenedBy(*s.searchQuery)
+						}
+					}
+				})
+			}
 			if !s.h.SessionSearchSemanticEnabled() && s.h.SessionSearchSemanticAvailable() {
 				enableSemantic := ui.Button(c.Key("sidebar-search-enable-semantic"), tx.SidebarSearchEnableSemantic()).
 					Height(24).Radius(6).Padding(0, 10).FontSize(kit.FontLabel)
@@ -194,7 +204,7 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 		s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
 			t: t, p: p, tx: tx, sess: sess, active: sess.ID == activeSessionID,
 			keyPrefix: "search-sess-", searchHighlighted: i == hlIdx, recentPosition: -1, previews: &previews,
-			searchSubtitle: subtitle, searchSemantic: semantic,
+			searchSubtitle: subtitle, searchSemantic: semantic, owner: s.h.SessionOwnerName(tx, sess),
 		})
 	}
 	list.Children(func() {
@@ -257,24 +267,30 @@ func (s *Controller) renderAgentSidebarSearchControls(
 	buttonH := controlH - 4
 	ui.Row(c.Key("sidebar-search-controls")).FillWidth().Height(controlH).Shrink(0).
 		Padding(0, 4).Gap(6).AlignItems(ui.Center).Children(func() {
-		scopeBtn := ui.ButtonBase(c.Key("sidebar-search-scope")).
-			Height(buttonH).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).
-			KeepFocus().Label(scopeLabel).Tooltip(scopeTip).
-			AccessSelected(scope != agentproto.SessionSearchScopeActive)
-		switch {
-		case scopeBtn.Pressed():
-			scopeBtn.Background(p.Pressed)
-		case scopeBtn.Hovered():
-			scopeBtn.Background(p.Hover)
-		default:
-			scopeBtn.Background(p.Text.Alpha(0.06))
+		chip := func(key, label, tip string, on bool, press func()) {
+			btn := ui.ButtonBase(c.Key(key)).
+				Height(buttonH).Radius(6).Padding(0, 8).Gap(4).AlignItems(ui.Center).Shrink(0).
+				KeepFocus().Label(label).Tooltip(tip).AccessSelected(on)
+			switch {
+			case btn.Pressed():
+				btn.Background(p.Pressed)
+			case btn.Hovered():
+				btn.Background(p.Hover)
+			default:
+				btn.Background(p.Text.Alpha(0.06))
+			}
+			btn.Children(func() {
+				ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
+					TextColor(sideTones.Section).SingleLine()
+			})
+			btn.OnClick(press)
 		}
-		scopeBtn.Children(func() {
-			ui.Text(c, scopeLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
-				TextColor(sideTones.Section).SingleLine()
-		})
-		scopeBtn.OnClick(func() {
+		chip("sidebar-search-scope", scopeLabel, scopeTip, scope != agentproto.SessionSearchScopeActive, func() {
 			s.h.CycleSessionSearchScope(*s.searchQuery, false)
+		})
+		openedBy := s.h.SessionSearchOpenedBy()
+		chip("sidebar-search-opened-by", openedByLabel(tx, openedBy), tx.SidebarSearchOpenedBy(), openedBy != agentproto.OpenedByAll, func() {
+			s.h.CycleSessionSearchOpenedBy(*s.searchQuery)
 		})
 
 		semanticBtn := ui.ButtonBase(c.Key("sidebar-search-semantic")).
@@ -318,6 +334,17 @@ func (s *Controller) renderAgentSidebarSearchControls(
 			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, kit.MotionDisabled(s.h.Motion(), c))
 		}
 	})
+}
+
+func openedByLabel(tx locales.Messages, by string) string {
+	switch by {
+	case agentproto.OpenedByUser:
+		return tx.SidebarSearchByMe()
+	case agentproto.OpenedByAgents:
+		return tx.SidebarSearchByAgents()
+	default:
+		return tx.SidebarSearchByAnyone()
+	}
 }
 
 func sessionSearchScopeLabel(tx locales.Messages, scope agentproto.SessionSearchScope) string {

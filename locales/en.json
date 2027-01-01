@@ -754,6 +754,10 @@
   "sidebarSearchScopeAll": "All",
   "sidebarSearchIncludeUnarchived": "Include unarchived sessions",
   "sidebarSearchIncludeArchived": "Include archived sessions",
+  "sidebarSearchOpenedBy": "Whose sessions to search",
+  "sidebarSearchByAnyone": "By anyone",
+  "sidebarSearchByMe": "By me",
+  "sidebarSearchByAgents": "By agents",
   "sidebarSearchSemanticTag": "Semantic",
   "sidebarSearchSemanticOn": "Semantic search on",
   "sidebarSearchSemanticOff": "Semantic search off",
@@ -1678,14 +1682,6 @@
   "sidebarWorkingShelf": "Working",
   "sidebarWaiting": "Waiting",
   "sidebarStalled": "Stalled",
-  "sidebarSubagentsRunningCount": "{count, plural, one {# subagent} other {# subagents}}",
-  "@sidebarSubagentsRunningCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "sidebarPinnedShelf": "Pinned",
   "sidebarRecentsShelf": "Recents",
   "sidebarRecentlyReadShelf": "Just Read",
@@ -1700,6 +1696,83 @@
       }
     }
   },
+  "sidebarFlowStepFmt": "step {at} of {of}",
+  "@sidebarFlowStepFmt": {
+    "placeholders": {
+      "at": {
+        "type": "int"
+      },
+      "of": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarHelperAtWork": "1 helper at work",
+  "sidebarHelpersAtWorkFmt": "{working} of {all} helpers at work",
+  "@sidebarHelpersAtWorkFmt": {
+    "placeholders": {
+      "working": {
+        "type": "int"
+      },
+      "all": {
+        "type": "int"
+      }
+    }
+  },
+  "helperShowInList": "Show in My List",
+  "helperTakeOutOfList": "Take Out of My List",
+  "helperInList": "In my list",
+  "helperLabel": "Helper",
+  "helperStopHint": "Stop this helper",
+  "helpersTitle": "Helpers",
+  "helpersFinished": "Finished",
+  "helpersFailedFmt": "{count} failed",
+  "@helpersFailedFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "helperNeedsYou": "Needs you",
+  "helperFailed": "Failed",
+  "helperOpenBeside": "Open beside this chat",
+  "helperEarlierRuns": "Earlier runs",
+  "showMoreFmt": "Show {count} more",
+  "@showMoreFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "schedTaskRuns": "Runs",
+  "helperInOwner": "in {owner}",
+  "@helperInOwner": {
+    "placeholders": {
+      "owner": {
+        "type": "String"
+      }
+    }
+  },
+  "helperPartOf": "Part of {owner}",
+  "@helperPartOf": {
+    "placeholders": {
+      "owner": {
+        "type": "String"
+      }
+    }
+  },
+  "helperPartOfAway": "Part of a session on {computer}, which is not connected",
+  "@helperPartOfAway": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "helperPartOfGone": "What it was part of is gone",
+  "helperGoToOwnerHint": "Open what it is part of",
   "sidebarFamilyRunningCount": "{count} running",
   "@sidebarFamilyRunningCount": {
     "placeholders": {
@@ -5101,8 +5174,6 @@
     }
   },
   "composerPickerSearchAllPlaceholder": "Search agents or models…",
-  "composerPickerOrchestration": "Orchestration",
-  "composerPickerSearchWithOrchPlaceholder": "Search agents, models, or orchestration…",
   "composerPickerAgentLockedFmt": "This session already uses {agent}. Start a new chat to switch agents.",
   "@composerPickerAgentLockedFmt": {
     "placeholders": {
@@ -5112,7 +5183,6 @@
     }
   },
   "composerPickerEffortAuto": "Reasoning depth is managed automatically by this model.",
-  "agentSlashOrchestratorDesc": "Toggle two-phase Planner and Executor relay for this session",
   "agentGoalPauseAction": "Pause",
   "agentGoalTurnsBudgetFmt": "{used} / {budget} turns",
   "@agentGoalTurnsBudgetFmt": {
@@ -5134,103 +5204,6 @@
     }
   },
   "agentGoalPausedForBudget": "Paused at budget limit. Resume to extend or clear the goal.",
-  "schedProfilesBuiltInHeading": "Built-in Role Slots",
-  "schedProfilesSlotInherit": "Inherit",
-  "schedProfilesSlotInheritDesc": "Use the parent session's active provider and model.",
-  "schedProfilesSlotPlanner": "Planner",
-  "schedProfilesSlotPlannerDesc": "Plan work, split tasks, and review.",
-  "schedProfilesSlotExecutor": "Executor",
-  "schedProfilesSlotExecutorDesc": "Code edits and iterative test runs.",
-  "schedProfilesPermissionNote": "Permissions: inherits parent session (Full Access by default; no read-only downgrade).",
-  "schedOrcCapsuleLabel": "Orchestrator",
-  "schedOrcPickerDesc": "Planner designs and reviews; Executor implements",
-  "schedOrcEnableAction": "Enable Orchestrator",
-  "schedOrcPhasePlan": "Planning",
-  "schedOrcPhaseExecute": "Executing",
-  "schedOrcPhaseReview": "Plan Review",
-  "schedOrcPhaseFinished": "Finished",
-  "schedOrcPhaseReady": "Ready",
-  "schedOrcPhaseInactive": "Off",
-  "schedOrcPlannerLabel": "Planner",
-  "schedOrcExecutorLabel": "Executor",
-  "schedOrcSoftGateBanner": "Plan review due: executor is wrapping up before handing back to planner.",
-  "schedOrcConfigureRolesAction": "Configure Roles",
-  "schedOrcRoleSummaryFmt": "Planner: {planner} · Executor: {executor}",
-  "@schedOrcRoleSummaryFmt": {
-    "placeholders": {
-      "planner": {
-        "type": "String"
-      },
-      "executor": {
-        "type": "String"
-      }
-    }
-  },
-  "schedOrcPaneTitle": "Orchestrator",
-  "schedOrcOpenPaneAction": "Panel",
-  "schedOrcStagePlanShort": "Plan",
-  "schedOrcStageExecuteShort": "Execute",
-  "schedOrcStageReviewShort": "Review",
-  "schedOrcStepsFmt": "Steps: {used}",
-  "@schedOrcStepsFmt": {
-    "placeholders": {
-      "used": {
-        "type": "int"
-      }
-    }
-  },
-  "schedOrcFailuresFmt": "Consecutive failures: {count}",
-  "@schedOrcFailuresFmt": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "schedOrcPlanSection": "Active Plan",
-  "schedOrcPlanEmpty": "Planner is analyzing the task. Once submitted, the plan will appear here and hand off to the executor.",
-  "schedOrcEventsSection": "Handoff Log",
-  "schedOrcEventsEmpty": "No phase handoffs recorded yet.",
-  "schedOrcInactiveNotice": "Orchestrator is not enabled for this session.",
-  "schedOrcStatusPlanDesc": "Planner is breaking down the task and drafting the implementation plan.",
-  "schedOrcStatusExecuteDescFmt": "Executor is implementing the plan ({used} steps).",
-  "@schedOrcStatusExecuteDescFmt": {
-    "placeholders": {
-      "used": {
-        "type": "int"
-      }
-    }
-  },
-  "schedOrcStatusReviewDesc": "Planner is reviewing the execution results before wrapping up or iterating.",
-  "schedOrcStatusFinishedDesc": "This orchestration round has finished. Send a new message to start the next round.",
-  "schedOrcStatusReadyDesc": "Orchestrator is ready. Send a message to start planning.",
-  "schedOrcEventsTabCountFmt": "Handoff Log ({count})",
-  "@schedOrcEventsTabCountFmt": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "schedOrcEventEnabledTitle": "Orchestrator enabled",
-  "schedOrcEventDisabledTitle": "Orchestrator disabled",
-  "schedOrcEventPlanToExecTitle": "Plan submitted · Handed off to Executor",
-  "schedOrcEventExecToReviewTitle": "Execution wrapped up · Returned to Planner",
-  "schedOrcEventCadenceTitle": "Plan review check-in reached",
-  "schedOrcEventManualReviewTitle": "Planner review requested",
-  "schedOrcEventUserFollowUpTitle": "New user message · Returning to Planner",
-  "schedOrcEventTwoFailuresTitleFmt": "{count} consecutive command failures · Returned to Planner",
-  "@schedOrcEventTwoFailuresTitleFmt": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "schedEventPhaseHandoff": "Phase handoff",
-  "schedEventSoftGate": "Plan review requested",
-  "schedEventHotPromote": "Promoted to plan review",
-  "schedEventFailover": "Failover switched",
   "schedEventBudget": "Goal budget update",
   "schedEventGeneric": "Scheduler event",
   "schedGoalEventSetTitle": "Goal activated",
@@ -5265,10 +5238,6 @@
     }
   },
   "schedGoalEventTimeBudgetReached": "Time budget reached",
-  "schedGoalEventReviewRoutedTitle": "Goal check · Returned to Planner",
-  "schedGoalEventReviewContTitle": "Goal check · Planner continuing",
-  "schedGoalEventReviewDetail": "Reviewing changes and verification against the goal objective.",
-  "schedProfilesInheritFollows": "Follows session",
   "sessionDevicesTooltip": "{engine} runs on {agent} and works on the files on {files}.",
   "@sessionDevicesTooltip": {
     "placeholders": {
@@ -5545,7 +5514,6 @@
       }
     }
   },
-  "tdItemLineage": "Lineage",
   "tdItemSideChats": "Side chats",
   "tdItemUsageLimits": "Usage limits",
   "tdItemContextWindow": "Context window",
@@ -5609,32 +5577,6 @@
   "tdGitReasonNoUpstream": "No upstream branch configured.",
   "tdServerStop": "Stop server",
   "tdAutomationActiveGoal": "Active goal",
-  "tdParentSession": "Parent thread",
-  "tdLineageRunning": "Lineage · {count} running",
-  "@tdLineageRunning": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "tdLineagePreviousAgents": "Previous agents",
-  "tdLineageFailedCount": "{count} failed",
-  "@tdLineageFailedCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "tdLineageShowMore": "Show {count} more",
-  "@tdLineageShowMore": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "tdSideChatsRunning": "Side chats · {count} running",
   "@tdSideChatsRunning": {
     "placeholders": {
@@ -5901,9 +5843,8 @@
   "remoteHostUnlockFailed": "Couldn't unlock this Mac.",
   "remoteHostUnlockFailedReason": "Couldn't unlock this Mac: {reason}",
   "remoteHostUnlockNoPassword": "Couldn't read the saved password. Enter it again.",
-  "remoteHostUnlockRejected": "macOS rejected the sign-in. Check the password, and that this account may use Screen Sharing.",
-  "remoteHostUnlockStillLocked": "The password was accepted, but the screen is still locked. Try again in a moment.",
-  "remoteHostUnlockScreenSharingOff": "Screen Sharing is off on this Mac. Turn it on in System Settings > General > Sharing.",
+  "remoteHostUnlockRejected": "The lock screen refused the password. Check it and try again.",
+  "remoteHostUnlockStillLocked": "The password was entered, but the screen is still locked. Try again in a moment.",
   "remoteDesktopTitle": "Shared desktop",
   "remoteDesktopClose": "Close",
   "remoteDesktopConnecting": "Connecting to that computer's desktop…",
@@ -5975,7 +5916,6 @@
   "remoteDesktopBringBack": "Bring back here",
   "remoteDesktopScreenAppFailed": "Couldn't open this computer in its own app",
   "remoteDesktopFitWindow": "Fit to window",
-  "remoteDesktopMoreControls": "Controls",
   "remoteDesktopViewOnly": "View only",
   "remoteDesktopReconnect": "Reconnect",
   "remoteDesktopHideKeyboard": "Hide keyboard",
@@ -6022,9 +5962,90 @@
   "remoteDesktopConnModeKong": "Kong Server",
   "remoteDesktopConnModeAppleShare": "Apple Screen Sharing",
   "remoteDesktopStageConnecting": "Establishing encrypted remote stream…",
+  "remoteDesktopStageWaking": "It's not awake. Waking it up…",
+  "rdKeyBack": "Back",
+  "rdKeyForward": "Forward",
+  "rdKeyReload": "Reload",
+  "rdKeyAddress": "Address",
+  "rdKeyNewTab": "New Tab",
+  "rdKeyCloseTab": "Close Tab",
+  "rdKeyReopenTab": "Reopen Tab",
+  "rdKeyFind": "Find",
+  "rdKeyUndo": "Undo",
+  "rdKeyRedo": "Redo",
+  "rdKeyCopy": "Copy",
+  "rdKeyPaste": "Paste",
+  "rdKeySave": "Save",
+  "rdKeySelectAll": "Select All",
+  "rdKeyClose": "Close",
+  "rdKeyBold": "Bold",
+  "rdKeyFolderUp": "Folder Up",
+  "rdKeyNewFolder": "New Folder",
+  "rdKeyQuickLook": "Quick Look",
+  "rdKeyInterrupt": "Stop",
+  "rdKeyLastCommand": "Last Command",
+  "rdKeyClear": "Clear",
+  "rdKeyOpenFile": "Open File",
+  "rdKeyCommands": "Commands",
+  "rdKeyFindEverywhere": "Find in Files",
+  "rdKeyComment": "Comment",
+  "rdKeyRun": "Run",
+  "rdKeyBuild": "Build",
+  "rdKeySlideNext": "Next",
+  "rdKeySlidePrevious": "Previous",
+  "rdKeyShowStart": "Start Show",
+  "rdKeyShowEnd": "End Show",
+  "rdKeyPlay": "Play or Pause",
+  "rdKeySkipBack": "Skip Back",
+  "rdKeySkipAhead": "Skip Ahead",
+  "rdKeySearch": "Search",
+  "rdKeyAllWindows": "All Windows",
+  "rdKeyStartMenu": "Start Menu",
+  "rdKeySwitchApp": "Switch App",
+  "rdKeyShowDesktop": "Show Desktop",
+  "rdKeySpace": "Space",
+  "rdKeyAdd": "Add a Key",
+  "rdKeyAddNamed": "Add a Key for {app}",
+  "@rdKeyAddNamed": {"placeholders": {"app": {"type": "String"}}},
+  "rdKeyMoveFirst": "Move to Front",
+  "rdKeyRemove": "Remove",
+  "rdKeyReset": "Use Kong's Keys Again",
+  "rdKeyShortcut": "Shortcut",
+  "rdKeyLetter": "Letter",
+  "rdKeyName": "Name",
+  "rdKeyAddDone": "Add",
+  "remoteDesktopStageOffline": "Offline. Kong connects as soon as it's back.",
+  "remoteDesktopStageOfflineSeen": "Offline, last seen {time}. Kong connects as soon as it's back.",
+  "@remoteDesktopStageOfflineSeen": {"placeholders": {"time": {"type": "String"}}},
   "remoteDesktopStageStarting": "Starting hardware video stream…",
   "remoteDesktopKeyframeRefresh": "Refresh frame",
-  "remoteDesktopTrackpadGuide": "Trackpad area · Slide to move · Tap to click · Pinch to zoom",
+  "remoteDesktopPhoneChat": "Chat",
+  "remoteDesktopPhoneBack": "Back",
+  "remoteDesktopPhoneEnd": "End",
+  "remoteDesktopPhoneComputer": "Computer",
+  "remoteDesktopPhoneType": "Type",
+  "remoteDesktopPhoneVoice": "Talk",
+  "remoteDesktopPhoneMore": "More",
+  "remoteDesktopPhoneAsking": "The computer is asking something",
+  "remoteDesktopPhoneArrows": "Arrow keys",
+  "remoteDesktopPhoneListening": "Listening",
+  "remoteDesktopPhoneSaySomething": "Say what to type",
+  "remoteDesktopPhoneTypeOnly": "Type only",
+  "remoteDesktopPhoneTypeAndReturn": "Type and Return",
+  "remoteDesktopPhoneNoMicrophone": "Kong may not use the microphone.",
+  "remoteDesktopPhoneNoSpeech": "Kong may not turn speech into text.",
+  "remoteDesktopPhoneTalkFailed": "That did not work.",
+  "remoteDesktopPhoneCover": "Cover the computer's screen",
+  "remoteDesktopPhoneCoverAuto": "Turns on by itself when nobody uses it",
+  "remoteDesktopPhoneCovered": "The computer's screen is covered",
+  "remoteDesktopCoverLocks": "Locks the computer when you leave",
+  "remoteDesktopCoverStays": "Stays covered when you leave",
+  "remoteDesktopPhoneAutoCover": "Cover the screen when nobody uses the computer",
+  "remoteDesktopPhoneSound": "Play sound on this phone",
+  "remoteDesktopTabletSound": "Play sound on this device",
+  "remoteDesktopPhoneLock": "Lock the computer",
+  "remoteDesktopPhoneAllSettings": "All settings",
+  "remoteDesktopPhoneReadingSize": "Reading size",
   "remoteDesktopMetricRoute": "Route",
   "remoteDesktopMetricVideo": "Video",
   "remoteDesktopMetricResolution": "Resolution",
@@ -6033,8 +6054,6 @@
   "remoteDesktopToastAutoPickedApple": "Auto-selected Apple Screen Sharing",
   "remoteDesktopToastAppleShareStandard": "High performance unavailable, using standard mode",
   "remoteDesktopToastAutoFallbackKong": "Apple Screen Sharing unavailable, switched to Kong Server",
-  "remoteDesktopCollapseHUD": "Minimize controls",
-  "remoteDesktopExpandHUD": "Show controls",
   "remoteDesktopActualSize": "Actual size (1:1)",
   "remoteDesktopScaleToggle": "Scale: Fit / 1:1",
   "remoteDesktopClipboard": "Clipboard",
@@ -6080,18 +6099,29 @@
   "remoteDesktopToolbarClipboard": "Clipboard",
   "remoteDesktopToolbarCommands": "Commands",
   "remoteDesktopToolbarDebug": "Performance HUD",
-  "remoteDesktopDropOverlay": "Drop to send to remote Desktop",
-  "remoteDesktopDropSent": "Sent %d file(s) to remote Desktop",
-  "remoteDesktopDropSentSome": "Sent %d of %d files to remote Desktop",
-  "remoteDesktopDropFailed": "Could not send files to remote Desktop",
+  "remoteDesktopDropIntoWindow": "Let go over a window to drop it there",
+  "remoteDesktopDropOnDesktop": "Let go to send it to the desktop",
+  "remoteDesktopFilesSending": "{count, plural, one {Sending…} other {Sending # files…}}",
+  "@remoteDesktopFilesSending": {"placeholders": {"count": {"type": "int"}}},
+  "remoteDesktopFilesDropped": "{count, plural, one {Dropped into {app}} other {Dropped # files into {app}}}",
+  "@remoteDesktopFilesDropped": {"placeholders": {"count": {"type": "int"}, "app": {"type": "String"}}},
+  "remoteDesktopFilesNotTaken": "{app} takes no files there. Sent to the desktop of {computer}.",
+  "@remoteDesktopFilesNotTaken": {"placeholders": {"app": {"type": "String"}, "computer": {"type": "String"}}},
+  "remoteDesktopFilesOnDesktop": "{count, plural, one {On the desktop of {computer}} other {# files are on the desktop of {computer}}}",
+  "@remoteDesktopFilesOnDesktop": {"placeholders": {"count": {"type": "int"}, "computer": {"type": "String"}}},
+  "remoteDesktopFilesSome": "{sent} of {total} files are on the desktop of {computer}. The others did not arrive.",
+  "@remoteDesktopFilesSome": {"placeholders": {"sent": {"type": "int"}, "total": {"type": "int"}, "computer": {"type": "String"}}},
+  "remoteDesktopFilesFailed": "Nothing was sent. Try again.",
+  "remoteDesktopPhoneSend": "Send",
+  "remoteDesktopPhoneSendSub": "To its desktop",
+  "remoteDesktopPhoneSendPhotos": "Photos",
+  "remoteDesktopPhoneSendFiles": "Files",
   "remoteDesktopToastClipboardImagePulled": "Image copied from the remote computer clipboard",
   "remoteDesktopToastClipboardImageSent": "Image sent to the remote computer clipboard",
   "remoteDesktopDebugRTT": "Latency",
   "remoteDesktopDebugDecode": "Decode",
   "remoteDesktopDebugBitrate": "Bitrate",
   "remoteDesktopDebugStutters": "Stutters",
-  "remoteDesktopViewMode": "View mode",
-  "remoteDesktopViewModeDesktop": "Desktop",
   "remoteDesktopViewModeApp": "Apps",
   "remoteDesktopAppLibraryTitle": "App Library",
   "remoteDesktopAppSearchPlaceholder": "Search apps or windows…",
@@ -6180,10 +6210,6 @@
   "remoteDesktopHUDAdaptive": "Adaptive cap",
   "remoteDesktopMiniMonitor": "Mini monitor",
   "remoteDesktopMiniMonitorExit": "Restore window",
-  "remoteDesktopTouchAntiDrag": "Slide to scroll · Hold to drag",
-  "remoteDesktopTouchClassicDrag": "Classic left-drag",
-  "remoteDesktopTouchModeAntiShort": "Scroll gesture",
-  "remoteDesktopTouchModeClassicShort": "Drag gesture",
   "agySendBlockRefreshModels": "Refresh Antigravity models in Settings before sending.",
   "agySendBlockModelUnavailable": "That Antigravity model is no longer available. Choose another model.",
   "agySlashProviderCommandDesc": "Run Antigravity command",
@@ -7087,7 +7113,8 @@
   "agentStopConfirmCancel": "Keep running",
   "agentStopConfirmAction": "Stop task",
   "agentSwitchConfirmTitle": "Switch now?",
-  "agentSwitchConfirmBody": "Confirm to switch immediately: if the running agent supports live switching, this turn continues; otherwise Kong interrupts this turn and restarts it with the new selection. Cancel keeps the current selection and changes nothing.",
+  "agentSwitchConfirmBody": "Switch and continue: this turn goes on with the new selection, or restarts with it if the running agent cannot switch midway.\nSwitch next turn: this turn finishes as it is, and the new selection is used from the next one.",
+  "agentSwitchConfirmNextTurn": "Switch next turn",
   "agentSwitchConfirmCancel": "Keep current",
   "agentSwitchConfirmAction": "Switch and continue",
   "agentFastModeCooldown": "Fast mode cooling down",
@@ -7458,7 +7485,7 @@
   "catAgents": "Agents",
   "catSessions": "Sessions",
   "catTools": "Tools",
-  "searchKeywordsAgents": "agents add an agent keep agents up to date auto update automatic updates version sign in again login expired coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update uninstall account profile login auth role slots planner executor orchestrator ai provider openai model endpoint api key systemone noul",
+  "searchKeywordsAgents": "agents add an agent keep agents up to date auto update automatic updates version sign in again login expired coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update uninstall account profile login auth ai provider openai model endpoint api key systemone noul",
   "searchKeywordsSessions": "sessions workspaces follow-up queue steer running send voice microphone built-in archive archived threads auto-archive settled 3d 7d 30d restore delete import history sync worktree git branch cleanup resource protection cpu memory budget auto continue restart hide warnings prompt suggestions minimal stream",
   "searchKeywordsTools": "tools features phrase translate translation bilingual mobile devices simulator ios android emulator device hub agent-device ssh host kong cli path terminal shell zsh bash powershell font size line height cursor blink option alt copy right click scrollback exit",
   "resourceDiagnosticCPUReading": "CPU {used}% (limit {limit}%; 100% = one logical core)",
@@ -7849,7 +7876,6 @@
   "remoteHostAutoUnlockDialogDesc": "Enter this Mac's login password. It is stored encrypted in this Mac's Keychain and never synced.",
   "remoteHostAutoUnlockConfirm": "Enable",
   "remoteHostAutoUnlockReady": "Enabled · password saved in this Mac's Keychain",
-  "remoteHostAutoUnlockNeedSharing": "Turn on Screen Sharing in macOS Settings to enable lock-screen unlock.",
   "remoteHostAutoLockOnDisconnect": "Auto-lock after disconnect",
   "remoteHostAutoLockOnDisconnectDetail": "Automatically lock this Mac when the remote session ends.",
   "remoteHostSecuritySection": "Security",
@@ -7864,7 +7890,6 @@
   "remoteHostUnlockPasswordClear": "Clear",
   "remoteHostUnlockPasswordEdit": "Password",
   "remoteHostUnlockPasswordCancel": "Cancel",
-  "remoteHostEnableSharing": "Enable",
   "generalAdvancedHint": "Startup · Screensaver",
   "generalNotifTriggersTitle": "Position, alerts & sounds",
   "generalNotifTriggersHint": "In-app position · Statuses · Sounds",
@@ -7896,15 +7921,6 @@
   "@agentRowThroughOnFmt": {"placeholders": {"device": {"type": "String"}}},
   "agentRowManageFmt": "Manage {name}",
   "@agentRowManageFmt": {"placeholders": {"name": {"type": "String"}}},
-  "agentsOrchestrationHeading": "Orchestration",
-  "agentsRoleSlotsCountFmt": "{count} slots",
-  "@agentsRoleSlotsCountFmt": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "sessionsConversationHeading": "Conversation",
   "sessionsWorkspaceAdvancedHeading": "Workspace & Behavior",
   "sessionsImportHistoryDesc": "Import past conversations from Codex or Claude.",
@@ -8033,6 +8049,13 @@
   "networkAddress": "Device address",
   "networkAddressDetail": "Your other devices can reach this one at this address.",
   "devicesOfflineSentence": "It's turned off, asleep, or not on the internet.",
+  "sendFilesTitle": "Send to",
+  "sendFilesCount": "{count, plural, one {# file} other {# files}}",
+  "@sendFilesCount": {"placeholders": {"count": {"type": "int"}}},
+  "sendFilesNoComputer": "None of your computers is here yet. Add one in Settings, Devices.",
+  "devicesWake": "Wake",
+  "devicesStatusWaking": "Waking…",
+  "devicesWakeFailedSentence": "It didn't wake up. It may be turned off, or its settings don't let it wake over the network.",
   "devicesSlowSentence": "A direct link is blocked, so Kong goes through a relay. Everything works, just slower.",
   "devicesOpenFilesSentence": "It has almost run out of files Kong may keep open, so new commands and chats may soon fail. Restarting Kong frees them.",
   "devicesUpdateSentence": "It has an older Kong that can't work with this one. Update Kong on it.",
@@ -8308,6 +8331,10 @@
       }
     }
   },
+  "chatHostWakingBannerFmt": "Waking {host}. Your message sends when it's back.",
+  "@chatHostWakingBannerFmt": {"placeholders": {"host": {"type": "String"}}},
+  "chatHostWakeFailedBannerFmt": "{host} didn't wake up. Your message sends when it's back.",
+  "@chatHostWakeFailedBannerFmt": {"placeholders": {"host": {"type": "String"}}},
   "chatHostOfflineBannerFmt": "{host} is offline. Your message sends when it's back.",
   "@chatHostOfflineBannerFmt": {
     "placeholders": {
@@ -8411,7 +8438,6 @@
       }
     }
   },
-  "sysNotifSchedulerPlan": "Plan review handoff",
   "sysNotifSchedulerGoal": "Goal auto-continuation",
   "sysNotifOpenSession": "Open session",
   "sysNotifShowDetails": "Details",
@@ -8534,10 +8560,6 @@
   "ctrlMcpDeviceShotDone": "Captured device screenshot",
   "ctrlMcpDeviceCloseRunning": "Closing device",
   "ctrlMcpDeviceCloseDone": "Closed device",
-  "ctrlMcpPlanExitRunning": "Finalizing plan",
-  "ctrlMcpPlanExitDone": "Finalized plan",
-  "ctrlMcpPlanEnterRunning": "Returning to plan review",
-  "ctrlMcpPlanEnterDone": "Returned to plan review",
   "ctrlMcpGoalCompleteRunning": "Completing goal",
   "ctrlMcpGoalCompleteDone": "Marked goal complete",
   "ctrlMcpRoomOpenRunning": "Starting a hive",
@@ -8553,7 +8575,7 @@
   "ctrlMcpCopyTranscript": "Copy transcript",
   "sessionProposalOfferBadge": "Session offer",
   "sessionProposalWakeBadge": "Notify when done",
-  "sessionProposalAutoDeviceBadge": "Auto device",
+  "sessionProposalWhoAbout": "Works on this session once you start it.",
   "ctrlConfirmDeleteSessionsTitleFmt": "Delete {count} session(s) permanently?",
   "@ctrlConfirmDeleteSessionsTitleFmt": {
     "placeholders": {
@@ -8566,6 +8588,24 @@
   "ctrlConfirmDeleteWorktreeWarn": "Force removal of attached dirty worktrees",
   "ctrlConfirmDeleteScheduleTitle": "Delete scheduled task?",
   "ctrlConfirmDeleteScheduleButton": "Delete task",
+  "ctrlConfirmRemoteControlTitle": "Allow this chat to use remote control?",
+  "ctrlConfirmRemoteControlBody": "It sees the screen of your computers and presses the system popups its own work brings up, passwords included. Kong asks once for this chat, and the chats it starts are covered too.",
+  "ctrlConfirmRemoteControlButton": "Allow in this chat",
+  "remoteControlPasswordAsk": "Enter the password for {computer}. Kong types it into the password window and saves it on that computer. The agent never sees it.",
+  "@remoteControlPasswordAsk": { "placeholders": { "computer": { "type": "String" } } },
+  "remoteControlProgramPasswordAsk": "A program on {computer} asks for a password. Kong types what you enter and does not save it, because this window hands it to that program. The agent never sees it.",
+  "@remoteControlProgramPasswordAsk": { "placeholders": { "computer": { "type": "String" } } },
+  "remoteControlPasswordWrong": "{computer} did not take the password. Enter it again.",
+  "@remoteControlPasswordWrong": { "placeholders": { "computer": { "type": "String" } } },
+  "remoteControlUnlockAsk": "{computer} is locked. Enter its password to unlock it. Kong saves it on that computer. The agent never sees it.",
+  "@remoteControlUnlockAsk": { "placeholders": { "computer": { "type": "String" } } },
+  "ctrlMcpScreenRunning": "Using the screen…",
+  "ctrlMcpScreenLook": "Looked at the screen",
+  "ctrlMcpScreenClick": "Clicked on the screen",
+  "ctrlMcpScreenType": "Typed on the screen",
+  "ctrlMcpScreenPassword": "Entered the password",
+  "ctrlMcpScreenUsed": "Used the screen",
+  "ctrlMcpScreenFailed": "Could not use the screen",
   "ctrlConfirmRaiseModeTitle": "Raise session permission mode?",
   "ctrlConfirmRaiseModeButton": "Allow higher mode",
   "ctrlConfirmTargetModeFmt": "Requested mode: {mode}",
@@ -8650,7 +8690,6 @@
   "mobileRDPiPExpand": "Full Screen",
   "mobileRDPiPClose": "Minimize",
   "mobileRDReturnAgentReplied": "Agent replied · Shrink to PiP",
-  "mobileRDReturnBackToPiP": "Shrink to PiP & return to chat",
   "mobileRDSnapshotSendToAgent": "Send to Agent",
   "mobileRDSnapshotSentToast": "Snapshot attached to active chat",
   "mobileAppearancePresetGridHeading": "Signature Themes",
@@ -8745,14 +8784,6 @@
     }
   },
   "sidebarSettleReadConfirmAction": "Settle",
-  "sidebarFamilyQuietFolded": "{count, plural, one {# quiet child session} other {# quiet child sessions}}",
-  "@sidebarFamilyQuietFolded": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "sidebarPreviewChangedFiles": "{count, plural, one {# file changed} other {# files changed}}",
   "@sidebarPreviewChangedFiles": {
     "placeholders": {
@@ -9743,6 +9774,8 @@
   "botsKnowOutsideNote": "Its name and window title, on a Mac with screen memory on.",
   "botsKnowActs": "What you read, wrote, and answered",
   "botsKnowActsNote": "So a Bot does not tell you what you already know.",
+  "botsKnowWords": "What you write in chats",
+  "botsKnowWordsNote": "Kong learns from it once a night what you care about. It is kept for 14 days.",
   "botsKnowForget": "Forget what was recorded",
   "botsKnowForgetNote": "What you did here is kept for 14 days.",
   "botsKnowForgetTitle": "Forget what you did?",
@@ -9769,6 +9802,8 @@
   "botsKnowTakenUseful": "You called it useful",
   "botsKnowTakenNotNeeded": "You called it not needed",
   "botsWhyNow": "Why now?",
+  "botsBecauseCare": "Because you care about: {subject}",
+  "@botsBecauseCare": {"placeholders": {"subject": {"type": "String"}}},
   "botsWhyEndedWith": "Its work ended with this and it decided nothing, so it was not sent.",
   "botsWhyTested": "You tested this routine.",
   "botsWhyNoted": "Noted. Kong learns from it what you want to hear.",
@@ -9955,6 +9990,50 @@
   "botsCheckInNow": "Check in now",
   "botsCheckInNowFailed": "{name} couldn't check in",
   "@botsCheckInNowFailed": {"placeholders": {"name": {"type": "String"}}},
+  "botsCare": "What you care about",
+  "botsCareNote": "Kong learns this each night from what you write. Every Bot begins with it.",
+  "botsCareOff": "Kong does not learn from what you write now. You can switch it on in Settings > Bots.",
+  "botsCareFailed": "Couldn't load what you care about",
+  "botsCareEmpty": "Nothing yet. What you come back to on several days shows here.",
+  "botsCareActive": "On your mind",
+  "botsCareResting": "Resting",
+  "botsCareRestingNote": "Bots leave these alone",
+  "botsCareAdd": "Add something",
+  "botsCareAddNote": "Say what is on your mind. Your Bots keep it in view.",
+  "botsCareReadNow": "Read now",
+  "botsCareReading": "Reading what you wrote…",
+  "botsCareReadAt": "Last read: {time}",
+  "@botsCareReadAt": {"placeholders": {"time": {"type": "String"}}},
+  "botsCareReadFailed": "The last reading did not work. Kong tries again by itself. {error}",
+  "@botsCareReadFailed": {"placeholders": {"error": {"type": "String"}}},
+  "botsCareDays": "{count, plural, one {on # day} other {on # days}}",
+  "@botsCareDays": {"placeholders": {"count": {"type": "int"}}},
+  "botsCareQuote": "“{text}”",
+  "@botsCareQuote": {"placeholders": {"text": {"type": "String"}}},
+  "botsCareOpenChat": "Open the chat",
+  "botsCareYours": "You put this on the list.",
+  "botsCareOnly": "Only {name} knows this",
+  "@botsCareOnly": {"placeholders": {"name": {"type": "String"}}},
+  "botsCareJust": "only {name}",
+  "@botsCareJust": {"placeholders": {"name": {"type": "String"}}},
+  "botsCareOnlyNote": "For your health, your feelings, and what else stays between you two.",
+  "botsCareRest": "Let it rest",
+  "botsCareWake": "Take it up again",
+  "botsCareRemove": "Remove",
+  "botsCareRemoveTitle": "Remove this?",
+  "botsCareRemoveDesc": "{subject}\n\nBots no longer see it, and Kong does not bring it back by itself.",
+  "@botsCareRemoveDesc": {"placeholders": {"subject": {"type": "String"}}},
+  "botsCareEditTitle": "Change this",
+  "botsCareSubject": "What it is",
+  "botsCareSubjectHint": "A trip to the mountains",
+  "botsCareAbout": "What you want of it (optional)",
+  "botsCareKind": "Kind",
+  "botsCareProject": "Project",
+  "botsCareQuestion": "Question",
+  "botsCareWorry": "Worry",
+  "botsCarePlan": "Plan",
+  "botsCareTopic": "Topic",
+  "botsChatGone": "That chat is no longer on your devices",
   "botsMemory": "What it remembers",
   "botsMemoryNote": "{name} picks this up from your talks. It never keeps passwords or keys.",
   "@botsMemoryNote": {"placeholders": {"name": {"type": "String"}}},
@@ -10056,7 +10135,7 @@
   "botsTodayCheckIn": "Check-in",
   "botsTodayCard": "A card in the chat",
   "botsTodayWork": "Its own work",
-  "botsCheckInsDesc": "{name} looks at what is going on at these times and writes to you only when there is something to say.",
+  "botsCheckInsDesc": "{name} looks at what is going on at these times and writes to you only when there is something to say. While this is off, it also begins nothing of its own.",
   "@botsCheckInsDesc": {"placeholders": {"name": {"type": "String"}}},
   "botsFiles": "Files",
   "botsFileAgents": "Rules",
@@ -10075,7 +10154,8 @@
   "botsMeetAsk": "What should I look like, and what’s my name?",
   "botsMeetDone": "Looks good",
   "botsMeetSaving": "One moment…",
-  "botsMeetDrop": "Discard",
+  "botsMeetFailed": "Couldn’t create {name}",
+  "@botsMeetFailed": {"placeholders": {"name": {"type": "String"}}},
   "botsMeetDoneHello": "{name} it is. What’s my job?",
   "@botsMeetDoneHello": {"placeholders": {"name": {"type": "String"}}},
   "botsStartOver": "Start over",
@@ -10435,7 +10515,7 @@
       }
     }
   },
-  "botsUsageSource": "{source, select, talk {Talk} work {Work} routine {Routines} on_its_own {On its own} clerk {Small questions} other {Command reviews}}",
+  "botsUsageSource": "{source, select, talk {Talk} work {Work} routine {Routines} on_its_own {On its own} own_work {What you care about} upkeep {Upkeep} clerk {Small questions} other {Command reviews}}",
   "@botsUsageSource": {
     "placeholders": {
       "source": {
@@ -10825,9 +10905,6 @@
   "botsSessionsNoMatch": "No matching sessions",
   "botsSessionsOver": "Finished",
   "botsWorkBackToSessions": "Back to sessions",
-  "botsWorkInSessions": "In Sessions",
-  "botsWorkMoveToSessions": "Move to Sessions",
-  "botsWorkMoveToBot": "Move back to Bot",
   "botsWorkOpen": "Open session",
   "botsWorkOpenWide": "Open in Sessions",
   "botsWorkSayPlaceholder": "Message this session…",
@@ -10840,9 +10917,6 @@
   "botWorkBannerFrom": "Background task from {bot}",
   "@botWorkBannerFrom": {"placeholders": {"bot": {"type": "String"}}},
   "botWorkBannerFromFallback": "Background task from a Bot",
-  "botWorkBannerBack": "Back to {bot}",
-  "@botWorkBannerBack": {"placeholders": {"bot": {"type": "String"}}},
-  "botWorkBannerBackFallback": "Back to Bots",
   "botWorkBannerInBotWorkspace": "Stays in Bots",
   "sidebarFromBot": "Started by {bot}",
   "@sidebarFromBot": {"placeholders": {"bot": {"type": "String"}}},
@@ -11984,8 +12058,12 @@
   "@flowWhoHiveMore": {"placeholders": {}},
   "flowWhoHiveSame": "One more of the same",
   "@flowWhoHiveSame": {"placeholders": {}},
-  "flowWhoHiveHint": "They do this node together as a hive. The first one leads and hands out the work.",
-  "@flowWhoHiveHint": {"placeholders": {}},
+  "flowWhoAboutAlone": "Does this node on its own.",
+  "@flowWhoAboutAlone": {"placeholders": {}},
+  "flowWhoAboutLead": "Leads: it splits this node up and puts the work together.",
+  "@flowWhoAboutLead": {"placeholders": {}},
+  "flowWhoAboutMate": "Does its own part of this node.",
+  "@flowWhoAboutMate": {"placeholders": {}},
   "flowOpenHive": "Open the hive",
   "@flowOpenHive": {"placeholders": {}},
   "flowChangedWho": "Changed who does a node",
@@ -12116,7 +12194,7 @@
   "flowWhyListEmpty": "The list was empty.",
   "flowWhyAllDone": "{done} of {count} done.",
   "@flowWhyAllDone": {"placeholders": {"done": {"type": "String"}, "count": {"type": "String"}}},
-  "flowWhoHiveAlso": "Same as the one that leads",
+  "flowWhoHiveAlso": "Same as the leader",
   "@flowWhoHiveAlso": {"placeholders": {}},
   "flowOwnerOpenBot": "Open the Bot's chat",
   "@flowOwnerOpenBot": {"placeholders": {}},
@@ -12195,7 +12273,6 @@
   "@flowCostUsed": {"placeholders": {"count": {"type": "String"}}},
   "flowWhyComputer": "{name} is out of reach. The node goes on when it is back.",
   "@flowWhyComputer": {"placeholders": {"name": {"type": "String"}}},
-  "flowOnTitle": "Works on",
   "flowOnRuns": "The run's computer",
   "flowOnAway": "Cannot be reached",
   "flowDoGive": "Do it on another computer",

@@ -295,7 +295,7 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 			return fmt.Errorf("kongdb: record schema v9: %w", err)
 		}
 	}
-	for i, ddl := range []string{schemaV10RoomsDDL, schemaV11ChatHomeDDL, schemaV12IssuesDDL, schemaV13BotLogDDL, schemaV14BotMemoryDDL, schemaV15BotTalkDDL, schemaV16BotActivityDDL, schemaV17BotRuntimeDDL, schemaV18FlowsDDL, schemaV19FlowDeclinedDDL, schemaV20FlowsFollowedDDL} {
+	for i, ddl := range []string{schemaV10RoomsDDL, schemaV11ChatHomeDDL, schemaV12IssuesDDL, schemaV13BotLogDDL, schemaV14BotMemoryDDL, schemaV15BotTalkDDL, schemaV16BotActivityDDL, schemaV17BotRuntimeDDL, schemaV18FlowsDDL, schemaV19FlowDeclinedDDL, schemaV20FlowsFollowedDDL, schemaV21InterestsDDL, schemaV22OwnWorkDDL} {
 		v := 10 + i // these only add tables
 		if version >= v {
 			continue

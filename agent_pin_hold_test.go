@@ -22,6 +22,7 @@ type pinHold struct {
 	step      string
 	at        float32
 	placed    bool
+	rises     int // frames left for a message just sent to come up to its place
 	moves     []string
 }
 
@@ -67,9 +68,18 @@ func (p *pinHold) frames(n int) {
 			p.moves = append(p.moves, p.step+": gone")
 		case !p.placed:
 			p.placed, p.at = true, y
-			if y < 8 || y > 48 {
+			if p.rises == 0 && !atTheTop(y) {
 				p.moves = append(p.moves, fmt.Sprintf("%s: starts at %.0f", p.step, y))
 			}
+		case p.rises > 0:
+			p.rises--
+			if y > p.at+1 {
+				p.moves = append(p.moves, fmt.Sprintf("%s: falls back from %.0f to %.0f", p.step, p.at, y))
+			}
+			if p.rises == 0 && !atTheTop(y) {
+				p.moves = append(p.moves, fmt.Sprintf("%s: is only at %.0f", p.step, y))
+			}
+			p.at = y
 		case y-p.at > 1 || p.at-y > 1:
 			p.moves = append(p.moves, fmt.Sprintf("%s: %.0f to %.0f", p.step, p.at, y))
 			p.at = y
@@ -81,6 +91,15 @@ func (p *pinHold) frames(n int) {
 func (p *pinHold) hold(message string) {
 	p.message, p.placed = message, false
 }
+
+// rise names a message about to be sent: it comes up from the message box to
+// the top within a third of a second, and has to stand still from there on.
+func (p *pinHold) rise(message string) {
+	p.hold(message)
+	p.rises = 10
+}
+
+func atTheTop(y float32) bool { return y >= 8 && y <= 48 }
 
 func (p *pinHold) event(step, kind, id string, ev agentproto.SessionEvent) {
 	p.step = step
@@ -132,7 +151,7 @@ func (p *pinHold) lastSteps() {
 }
 
 func (p *pinHold) sendHere(text string) {
-	p.hold(text)
+	p.rise(text)
 	p.step = "sent"
 	p.a.chatCtrl().AgentSubmitPrompt(p.a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID, text, false)
 	p.frames(6)
@@ -161,7 +180,7 @@ func TestNewestMessageStaysAtTheTopWhileTheAnswerComesIn(t *testing.T) {
 		}},
 		{"sent from another device", func(p *pinHold) {
 			p.event("turn starts", "turn_started", "", agentproto.SessionEvent{})
-			p.hold(ask)
+			p.rise(ask)
 			p.arrives("u-live", ask, "")
 			p.firstSteps()
 			p.lastSteps()
@@ -196,7 +215,7 @@ func TestNewestMessageStaysAtTheTopWhileTheAnswerComesIn(t *testing.T) {
 		{"a second message from here", func(p *pinHold) {
 			p.sendHere(ask)
 			p.firstSteps()
-			p.hold(more)
+			p.rise(more)
 			p.step = "steered"
 			p.a.chatCtrl().AgentSubmitOrSteerMode(p.a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID, more, true)
 			p.frames(6)
@@ -205,7 +224,7 @@ func TestNewestMessageStaysAtTheTopWhileTheAnswerComesIn(t *testing.T) {
 		{"a second message from another device", func(p *pinHold) {
 			p.sendHere(ask)
 			p.firstSteps()
-			p.hold(more)
+			p.rise(more)
 			p.arrives("s-live", more, "steer")
 			p.lastSteps()
 		}},

@@ -18,8 +18,8 @@ func TestSchedulerEventCardRendersMarkdownTitle(t *testing.T) {
 		eventKind string
 		detail    string
 	}{
-		{name: "title only", eventKind: "soft_gate"},
-		{name: "title with preview", eventKind: "goal_resumed", detail: "Checked **lint** and `tests`"},
+		{name: "title only", eventKind: "stall_timeout"},
+		{name: "title with preview", eventKind: agentproto.EventKindProviderSwitch, detail: "Checked **lint** and `tests`"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctrl := NewController(nil)

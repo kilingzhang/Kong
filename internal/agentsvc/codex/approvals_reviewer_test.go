@@ -94,7 +94,7 @@ func TestTurnStartSendsApprovalsReviewerPerRuntimeMode(t *testing.T) {
 				RuntimeMode:          testCase.mode,
 				ResumeNativeThreadID: "thr-resumed",
 				Profile: agentproto.ExecutionProfile{
-					ID:     agentproto.ProfileSlotExecutor,
+					ID:     agentproto.ProfileSlotInherit,
 					Driver: agentproto.DriverCodex,
 					Model:  "gpt-5.4",
 				},

@@ -52,7 +52,6 @@ type TurnOptions struct {
 	Handoff              *HandoffBundle
 	AppendContext        []string
 	UserTurnContext      []string
-	AllowedTools         []string
 	IsSchedulerTurn      bool
 	Attachments          []string
 	Media                []MediaInput

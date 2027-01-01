@@ -20,6 +20,7 @@ const (
 	ToolBotGlance        = agentproto.CtrlMCPToolBotGlance
 	ToolBotRecall        = agentproto.CtrlMCPToolBotRecall
 	ToolBotKeep          = agentproto.CtrlMCPToolBotKeep
+	ToolBotCopy          = agentproto.CtrlMCPToolBotCopy
 	ToolBotOffer         = agentproto.CtrlMCPToolBotOffer
 	ToolBotReact         = agentproto.CtrlMCPToolBotReact
 	ToolBotProgress      = agentproto.CtrlMCPToolBotProgress
@@ -36,8 +37,6 @@ const (
 	ToolBrowser          = agentproto.CtrlMCPToolBrowser
 	ToolHandOver         = agentproto.CtrlMCPToolHandOver
 	ToolKongAPI          = agentproto.CtrlMCPToolKongAPI
-	ToolPlanExit         = agentproto.CtrlMCPToolPlanExit
-	ToolPlanEnter        = agentproto.CtrlMCPToolPlanEnter
 	ToolSessionRead      = agentproto.CtrlMCPToolSessionRead
 	ToolWorktreeStatus   = agentproto.CtrlMCPToolWorktreeStatus
 	ToolWorktreeHandoff  = agentproto.CtrlMCPToolWorktreeHandoff
@@ -46,6 +45,7 @@ const (
 	ToolDeviceScreenshot = "device_screenshot"
 	ToolDeviceClose      = "device_close"
 	ToolRemoteExec       = agentproto.CtrlMCPToolRemoteExec
+	ToolRemoteControl    = agentproto.CtrlMCPToolRemoteControl
 	ToolScheduleList     = "schedule_list"
 	ToolScheduleSave     = "schedule_save"
 	ToolScheduleRun      = "schedule_run"
@@ -72,7 +72,6 @@ func DirectToolNames() []string {
 // Machine-readable gateway error codes.
 const (
 	ErrCodeCapabilityDenied     = "capability_denied"
-	ErrCodeToolGated            = "tool_gated"
 	ErrCodeToolNotFound         = "tool_not_found"
 	ErrCodeHandlerNotRegistered = "handler_not_registered"
 	ErrCodeUnauthorized         = "unauthorized"
@@ -81,8 +80,6 @@ const (
 var (
 	// ErrCapabilityDenied is returned whenever a caller lacks permission for a tool or target.
 	ErrCapabilityDenied = errors.New(ErrCodeCapabilityDenied)
-	// ErrToolGated is returned synchronously when a GateToolsUntil soft gate blocks a tool call.
-	ErrToolGated = errors.New(ErrCodeToolGated)
 	// ErrToolNotFound is returned when a requested tool is not registered on the gateway.
 	ErrToolNotFound = errors.New(ErrCodeToolNotFound)
 	// ErrHandlerNotRegistered is returned when an authorized tool has no handler wired yet.
@@ -115,8 +112,6 @@ func (e *GatewayError) Is(target error) bool {
 	switch target {
 	case ErrCapabilityDenied:
 		return e.Code == ErrCodeCapabilityDenied
-	case ErrToolGated:
-		return e.Code == ErrCodeToolGated
 	case ErrToolNotFound:
 		return e.Code == ErrCodeToolNotFound
 	case ErrHandlerNotRegistered:
@@ -135,11 +130,6 @@ func IsCapabilityDenied(err error) bool {
 	return errors.Is(err, ErrCapabilityDenied)
 }
 
-// IsToolGatedError reports whether err represents a GateToolsUntil soft-gate refusal.
-func IsToolGatedError(err error) bool {
-	return errors.Is(err, ErrToolGated)
-}
-
 func capabilityDenied(toolName, msg string) error {
 	return &GatewayError{
 		Code:    ErrCodeCapabilityDenied,
@@ -153,7 +143,7 @@ type TargetCheck int
 
 const (
 	// TargetCallerSelf allows modifying only the caller's own state
-	// (e.g. plan_exit, plan_enter, goal_complete).
+	// (e.g. goal_complete).
 	TargetCallerSelf TargetCheck = iota
 	// TargetLineageRead allows read-only access to the caller's own session or sessions within its
 	// fork/sidechat lineage (enforced by the tool handler under store lookup).
@@ -197,10 +187,6 @@ type ToolDecl struct {
 
 var (
 	schemaGoalComplete = json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string","description":"Concise summary of what was accomplished."},"evidence":{"type":"string","description":"Concrete verification evidence (tests, commands, diffs)."}},"required":["summary","evidence"],"additionalProperties":false}`)
-
-	schemaOrcExitPlanMode = json.RawMessage(`{"type":"object","properties":{"plan":{"type":"string","description":"Approved implementation plan handed off to executor."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, key decisions/constraints, target files & symbols, verification commands, risks) when the executor runs on a different agent runtime."}},"required":["plan"],"additionalProperties":false}`)
-
-	schemaOrcEnterPlanMode = json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","description":"Why execution is returning to planner review."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, completed work, modified files & functions, verification results, remaining blockers & next step) when the planner runs on a different agent runtime."}},"required":["reason"],"additionalProperties":false}`)
 
 	schemaSessionRead = json.RawMessage(`{"type":"object","properties":{"session_id":{"type":"string","description":"Target session ID to read (defaults to \"self\")."},"item_id":{"type":"string","description":"Specific omitted item ID to read in full (supports text_offset paging)."},"text_offset":{"type":"integer","minimum":0,"description":"Unicode character offset for continuing long item text."},"view":{"type":"string","enum":["summary","messages","activity","export"],"description":"summary (metadata and token usage), messages (default), activity (all historical items), or export (complete transcript)."},"format":{"type":"string","enum":["markdown","json"],"description":"Export format when view is \"export\" (default \"markdown\")."},"include_limits":{"type":"boolean","description":"When view is \"summary\", also include cached account usage limits."},"after_position":{"type":"integer","minimum":-1,"description":"Read forward after this position (-1 starts from the beginning)."},"before_position":{"type":"integer","minimum":0,"description":"Read older items before this position (newest-first)."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Max items per page (default 20, max 100)."},"max_chars_per_item":{"type":"integer","minimum":1,"maximum":20000,"description":"Max characters per item (default 4000, max 20000)."}}}`)
 
@@ -247,30 +233,6 @@ func builtInCoreToolDecls() []ToolDecl {
 			CLIExposed:    false,
 			InputSchema:   schemaGoalComplete,
 			ExposeToModel: exposeGoalComplete,
-			TargetCheck:   TargetCallerSelf,
-			NoBotCheck:    true,
-		},
-		{
-			Name:          ToolPlanExit,
-			Domain:        "plan",
-			Action:        "exit",
-			Description:   "Finalize the current plan and transition the Orchestrator from planning to execution.",
-			Risk:          agentproto.CapabilityRiskWrite,
-			CLIExposed:    false,
-			InputSchema:   schemaOrcExitPlanMode,
-			ExposeToModel: exposeOrcExitPlanMode,
-			TargetCheck:   TargetCallerSelf,
-			NoBotCheck:    true,
-		},
-		{
-			Name:          ToolPlanEnter,
-			Domain:        "plan",
-			Action:        "enter",
-			Description:   "Hand control from executor back to planner review with a concise reason.",
-			Risk:          agentproto.CapabilityRiskWrite,
-			CLIExposed:    false,
-			InputSchema:   schemaOrcEnterPlanMode,
-			ExposeToModel: exposeOrcEnterPlanMode,
 			TargetCheck:   TargetCallerSelf,
 			NoBotCheck:    true,
 		},
@@ -358,6 +320,7 @@ func allBuiltInToolDecls() []ToolDecl {
 	base := builtInCoreToolDecls()
 	base = append(base, builtInBotToolDecls()...)
 	base = append(base, browserToolDecls()...)
+	base = append(base, remoteControlToolDecl())
 	base = append(base, roomToolDecls()...)
 	base = append(base, issueToolDecls()...)
 	base = append(base, flowToolDecls()...)
@@ -475,7 +438,7 @@ func builtInDeclByName(name string) (ToolDecl, bool) {
 }
 
 func allSchedulersNil(sess *agentproto.Session) bool {
-	return sess == nil || (sess.Schedulers.Goal == nil && sess.Schedulers.Orchestrator == nil)
+	return sess == nil || sess.Schedulers.Goal == nil
 }
 
 func hasControlOrHistoryTools(sess *agentproto.Session) bool {
@@ -495,23 +458,6 @@ func isGoalActive(sess *agentproto.Session) bool {
 		strings.EqualFold(strings.TrimSpace(sess.Schedulers.Goal.Status), "active")
 }
 
-func isOrchestratorActive(sess *agentproto.Session) bool {
-	return sess != nil &&
-		sess.Schedulers.Orchestrator != nil &&
-		sess.Schedulers.Orchestrator.Enabled
-}
-
-func normalizedOrchestratorPhase(sess *agentproto.Session) string {
-	if !isOrchestratorActive(sess) {
-		return ""
-	}
-	phase := strings.ToLower(strings.TrimSpace(sess.Schedulers.Orchestrator.Phase))
-	if phase == "" {
-		return "plan"
-	}
-	return phase
-}
-
 func buildCallerIdentity(sessionID string) CallerIdentity {
 	return CallerIdentity{SessionID: strings.TrimSpace(sessionID)}
 }
@@ -528,37 +474,9 @@ func isNonRootChild(sess *agentproto.Session) bool {
 
 // exposeGoalComplete implements:
 // - Root sessions ONLY (sidechats, subagents and room members started as children NEVER see goal_complete)
-// - Goal solo -> exposed
-// - Goal + Orchestrator -> exposed in plan/plan_review ONLY; HIDDEN in execute so Executor cannot bypass Planner sign-off
+// - Exposed while the Goal is active
 func exposeGoalComplete(sess *agentproto.Session) bool {
-	if !isGoalActive(sess) {
-		return false
-	}
-	if isNonRootChild(sess) {
-		return false
-	}
-	if isOrchestratorActive(sess) {
-		phase := normalizedOrchestratorPhase(sess)
-		return phase == "plan" || phase == "plan_review"
-	}
-	return true
-}
-
-// exposeOrcExitPlanMode exposes plan_exit during Orchestrator plan/plan_review.
-func exposeOrcExitPlanMode(sess *agentproto.Session) bool {
-	if !isOrchestratorActive(sess) {
-		return false
-	}
-	phase := normalizedOrchestratorPhase(sess)
-	return phase == "plan" || phase == "plan_review"
-}
-
-// exposeOrcEnterPlanMode exposes plan_enter during Orchestrator execute.
-func exposeOrcEnterPlanMode(sess *agentproto.Session) bool {
-	if !isOrchestratorActive(sess) {
-		return false
-	}
-	return normalizedOrchestratorPhase(sess) == "execute"
+	return isGoalActive(sess) && !isNonRootChild(sess)
 }
 
 type parsedToolArgs struct {
@@ -597,7 +515,7 @@ func checkTargetAccess(
 		}
 		if toolName == ToolGoalComplete {
 			if !exposeGoalComplete(liveSess) {
-				return capabilityDenied(toolName, "goal_complete is not permitted in the current session role or phase")
+				return capabilityDenied(toolName, "goal_complete is not permitted in the current session")
 			}
 		}
 		return nil

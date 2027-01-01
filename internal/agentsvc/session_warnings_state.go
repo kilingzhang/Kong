@@ -45,22 +45,10 @@ func (s *Service) clearSessionTurnDiff(sessionID string) {
 	s.turnRT.runtimeMu.Unlock()
 }
 
-func isExpectedOrchestratorModelResumeWarning(msg string) bool {
-	low := strings.ToLower(strings.TrimSpace(msg))
-	return strings.Contains(low, "this session was recorded with model") &&
-		strings.Contains(low, "but is resuming with")
-}
-
 func (s *Service) appendSessionWarning(sessionID, msg string) bool {
 	clean := strings.TrimSpace(msg)
 	if sessionID == "" || clean == "" {
 		return false
-	}
-	if isExpectedOrchestratorModelResumeWarning(clean) && s.store != nil {
-		if sess, _, ok := s.store.FindSession(sessionID); ok &&
-			sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled {
-			return false
-		}
 	}
 	key := agentproto.SessionWarningKey(clean)
 	s.turnRT.runtimeMu.Lock()

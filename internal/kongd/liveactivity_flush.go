@@ -16,6 +16,7 @@ import (
 	"kong/internal/transport/relay"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -469,7 +470,8 @@ func stringsForLiveActivityLocale(locale string) liveActivityStrings {
 
 type liveActivityCandidate struct {
 	sess      agentproto.Session
-	priority  int // 4=approval, 3=input, 2=failed, 1=running
+	opens     string // the chat to open: the one that asks, else sess
+	priority  int    // 4=approval, 3=input, 2=failed, 1=running
 	phase     string
 	startedAt int64
 }
@@ -485,7 +487,11 @@ func (p *liveActivityPusher) computeContentState(
 		projNames[pr.ID] = strings.TrimSpace(pr.Name)
 	}
 
-	cands, activeCount, attentionCount := p.collectLiveActivityCandidates(snap)
+	var elsewhere []agentproto.Session
+	if p.server.agent != nil {
+		elsewhere = p.server.agent.SessionsElsewhere()
+	}
+	cands, activeCount, attentionCount := p.collectLiveActivityCandidates(snap, elsewhere)
 	if len(cands) == 0 {
 		return buildCompletedLiveActivityState(rec, str, now), false
 	}
@@ -540,7 +546,7 @@ func (p *liveActivityPusher) computeContentState(
 			Project:     projNames[cand.sess.ProjectID],
 			Phase:       cand.phase,
 			StatusLabel: shortLabel(cand.phase),
-			DeepLink:    sessionDeepLink(rec.ServerID, cand.sess.ID),
+			DeepLink:    sessionDeepLink(rec.ServerID, cand.opens),
 		})
 	}
 
@@ -590,13 +596,33 @@ func (p *liveActivityPusher) computeContentState(
 	}, true
 }
 
-func (p *liveActivityPusher) collectLiveActivityCandidates(snap agentproto.IndexSnapshot) (cands []liveActivityCandidate, activeCount, attentionCount int) {
+// collectLiveActivityCandidates finds what works or needs the user here, one for
+// each row of the session list: a helper counts for the chat, the run, or the
+// schedule it works for (docs/specs/session-list.md 4), also when that one is on
+// another computer.
+func (p *liveActivityPusher) collectLiveActivityCandidates(snap agentproto.IndexSnapshot, elsewhere []agentproto.Session) (cands []liveActivityCandidate, activeCount, attentionCount int) {
+	all := slices.Concat(snap.Sessions, elsewhere)
+	rows := agentproto.RowsOf(all)
+	byID := make(map[string]int, len(all))
+	for i := range all {
+		byID[all[i].ID] = i
+	}
+	type row struct {
+		liveActivityCandidate
+		runs, asks bool
+	}
+	found := map[string]*row{}
+	var order []string
 	for _, sess := range snap.Sessions {
-		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsHiddenBotSession() {
+		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
+			continue
+		}
+		rowID := rows.Row(sess.ID)
+		if rowID == "" {
 			continue
 		}
 		hasApproval := sess.PendingApprovalCount > 0
-		hasInput := false
+		hasInput := sess.FlowsWaiting > 0
 		if p.server.agent != nil && (sess.PendingCount > 0 || sess.PendingApprovalCount > 0) {
 			for _, req := range p.server.agent.PendingRequests(sess.ID) {
 				if req.Kind == "user_input" || req.Kind == "ask_user" {
@@ -610,14 +636,8 @@ func (p *liveActivityPusher) collectLiveActivityCandidates(snap agentproto.Index
 		}
 
 		isRunning := sess.Status == "running" || sess.HasActiveWork()
-		isFailed := !isRunning && sess.SettledAt == nil && sess.HasUnread && sess.Status == "error"
-
-		if isRunning {
-			activeCount++
-		}
-		if hasApproval || hasInput || isFailed {
-			attentionCount++
-		}
+		// What a helper failed at is told by what it works for.
+		isFailed := !isRunning && sess.SettledAt == nil && sess.HasUnread && sess.Status == "error" && rowID == sess.ID
 
 		var prio int
 		var phase string
@@ -640,7 +660,36 @@ func (p *liveActivityPusher) collectLiveActivityCandidates(snap agentproto.Index
 		} else if sess.UpdatedAt > 0 {
 			startSec = sess.UpdatedAt / 1000
 		}
-		cands = append(cands, liveActivityCandidate{sess: sess, priority: prio, phase: phase, startedAt: startSec})
+		r := found[rowID]
+		if r == nil {
+			r = &row{}
+			found[rowID] = r
+			order = append(order, rowID)
+		}
+		r.runs = r.runs || isRunning
+		r.asks = r.asks || prio > 1
+		if prio > r.priority {
+			// The row is named after its owner, and opens what asks. An owner on
+			// another computer lends its name only: the link leads to this one.
+			chat, opens := all[byID[rowID]], rowID
+			if away := byID[rowID] >= len(snap.Sessions); away {
+				chat.ID, chat.ProjectID = sess.ID, sess.ProjectID
+			}
+			if prio > 2 || chat.ID != rowID {
+				opens = sess.ID
+			}
+			r.liveActivityCandidate = liveActivityCandidate{sess: chat, opens: opens, priority: prio, phase: phase, startedAt: startSec}
+		}
+	}
+	for _, id := range order {
+		r := found[id]
+		if r.runs {
+			activeCount++
+		}
+		if r.asks {
+			attentionCount++
+		}
+		cands = append(cands, r.liveActivityCandidate)
 	}
 	return cands, activeCount, attentionCount
 }

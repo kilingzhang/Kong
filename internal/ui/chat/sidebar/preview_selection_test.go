@@ -112,22 +112,4 @@ func TestHoverCardSelectionDisplayUpdates(t *testing.T) {
 	if popupContainsNamedNode(tt, card, wantCodexModel) || popupContainsNamedNode(tt, card, codexLabel) {
 		t.Fatalf("stale Codex selection %q / %q still rendered in hover card", codexLabel, wantCodexModel)
 	}
-
-	// Simulate Orchestrator enabled on the session.
-	host.selections["sess-1"] = SessionSelectionDisplay{
-		Engine:       agentproto.EngineAntigravity,
-		Orchestrator: true,
-	}
-	tt.Frame()
-
-	card, ok = tt.AccessByRole(ui.RolePopup, title)
-	if !ok {
-		t.Fatalf("missing hover card in orchestrator mode; texts=%v", tt.Texts())
-	}
-	if !popupContainsNamedNode(tt, card, tx.SchedOrcCapsuleLabel()) {
-		t.Fatalf("expected orchestrator label %q in hover card; access=%+v", tx.SchedOrcCapsuleLabel(), tt.AccessAll())
-	}
-	if popupContainsNamedNode(tt, card, "Orchestrator (Neon)") {
-		t.Fatalf("stale model label still rendered in orchestrator mode")
-	}
 }

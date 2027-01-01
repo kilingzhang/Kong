@@ -1,8 +1,8 @@
 // Model test for internal/agentsvc/sched/goal: the cross-engine Goal state
 // machine. It checks set/pause/resume/clear/complete lifecycle, budget guards
 // at turn start and after settlement, turn and token accounting, transient
-// failure retries, the (goal, stateSeq) continuation watermark, orchestrator
-// review routing, and goal_complete approval gating.
+// failure retries, the (goal, stateSeq) continuation watermark, and
+// goal_complete approval gating.
 //
 // The bridge drives the real goal.Module over a fake SchedulerHost with a
 // fixed clock plus an advance op, so deadline budgets are exercised exactly.
@@ -25,7 +25,6 @@ type Op =
   | "complete"
   | "advance"
   | "approval"
-  | "orc_state"
   | "room_state"
   | "snapshot";
 
@@ -53,8 +52,6 @@ interface Act {
   seconds: number;
   toolName: string;
   isUserInput: boolean;
-  orcEnabled: boolean;
-  orcPhase: string;
   roomEnabled: boolean;
   peerPending: boolean;
   delegatedWake: boolean;
@@ -64,10 +61,6 @@ interface EvView {
   session?: string;
   module?: string;
   kind?: string;
-  fromPhase?: string;
-  toPhase?: string;
-  fromSlot?: string;
-  toSlot?: string;
   targetTurnId?: string;
 }
 
@@ -85,7 +78,7 @@ interface GoalView {
 }
 
 interface Reply {
-  session: { id: string; orchestratorEnabled: boolean; phase: string; plannerSlot: string };
+  session: string;
   goal: GoalView;
   emitted: GoalView;
   events: EvView[];
@@ -98,15 +91,11 @@ interface Reply {
   } | null;
   action?: {
     kind: string;
-    tier: number;
     guardPriority: number;
     guardKey: string;
     stateSeq: number;
     nextPromptKind: string;
     eventKind: string;
-    profileId: string;
-    orcPhase: string;
-    handoffKind: string;
   } | null;
   result?: {
     summary: string;
@@ -123,10 +112,6 @@ interface Reply {
 
 interface Ev {
   kind: string;
-  fromPhase: string;
-  toPhase: string;
-  fromSlot: string;
-  toSlot: string;
   targetTurnId: string;
 }
 
@@ -141,8 +126,6 @@ interface State {
   usedTokens: number;
   timeUsedSeconds: number;
   offset: number;
-  orcEnabled: boolean;
-  orcPhase: string;
   roomEnabled: boolean;
   resumeOnWake: boolean;
   activeTurnID: string;
@@ -190,8 +173,6 @@ function baseAct(op: Op): Act {
     seconds: 0,
     toolName: "",
     isUserInput: false,
-    orcEnabled: false,
-    orcPhase: "",
     roomEnabled: false,
     peerPending: false,
     delegatedWake: false,
@@ -210,8 +191,6 @@ function initState(): State {
     usedTokens: 0,
     timeUsedSeconds: 0,
     offset: 0,
-    orcEnabled: false,
-    orcPhase: "",
     roomEnabled: false,
     resumeOnWake: false,
     activeTurnID: "",
@@ -243,10 +222,6 @@ function resetTracker(s: State): void {
 function pushEvent(s: State, kind: string, extra: Partial<Ev> = {}): void {
   s.events.push({
     kind,
-    fromPhase: extra.fromPhase ?? "",
-    toPhase: extra.toPhase ?? "",
-    fromSlot: extra.fromSlot ?? "",
-    toSlot: extra.toSlot ?? "",
     targetTurnId: extra.targetTurnId ?? "",
   });
 }
@@ -297,22 +272,17 @@ function backTool(name: string): string {
 }
 
 function exposed(s: State): boolean {
-  if (s.orcEnabled && s.orcPhase === "execute") return false;
   return s.present && s.status === "active";
 }
 
-function pauseAction(s: State, kind: string): NonNullable<Reply["action"]> {
+function pauseAction(kind: string): NonNullable<Reply["action"]> {
   return {
     kind: "",
-    tier: 30,
     guardPriority: 32,
     guardKey: "",
     stateSeq: 0,
     nextPromptKind: "",
     eventKind: kind,
-    profileId: "",
-    orcPhase: s.orcEnabled ? s.orcPhase : "",
-    handoffKind: "",
   };
 }
 
@@ -377,6 +347,7 @@ function apply(s: State, a: Act): Rule {
         break;
       }
       pause(s, "paused");
+      s.resumeOnWake = false;
       break;
     }
     case "resume": {
@@ -492,7 +463,7 @@ function apply(s: State, a: Act): Rule {
         const reason = a.errorText.trim() !== "" ? a.errorText.trim() : "turn failed";
         if (a.rateLimited) {
           pause(s, "usage_limited");
-          rule.action = pauseAction(s, "goal_paused");
+          rule.action = pauseAction("goal_paused");
           break;
         }
         if (a.transient) {
@@ -505,12 +476,12 @@ function apply(s: State, a: Act): Rule {
             transientReason = reason;
           } else {
             pause(s, "paused");
-            rule.action = pauseAction(s, "goal_paused");
+            rule.action = pauseAction("goal_paused");
             break;
           }
         } else {
           pause(s, "paused");
-          rule.action = pauseAction(s, "goal_paused");
+          rule.action = pauseAction("goal_paused");
           break;
         }
       } else {
@@ -520,22 +491,18 @@ function apply(s: State, a: Act): Rule {
       const kind = budgetKind(s);
       if (kind !== "") {
         pause(s, "budget_limited");
-        rule.action = pauseAction(s, "goal_paused");
+        rule.action = pauseAction("goal_paused");
         break;
       }
       if (a.delegatedWake || (s.roomEnabled && a.peerPending)) {
         s.resumeOnWake = true;
         rule.action = {
           kind: "deferred_to_peers",
-          tier: 30,
           guardPriority: 32,
           guardKey: "",
           stateSeq: 0,
           nextPromptKind: "",
           eventKind: "",
-          profileId: "",
-          orcPhase: s.orcEnabled ? s.orcPhase : "",
-          handoffKind: "",
         };
         break;
       }
@@ -548,41 +515,14 @@ function apply(s: State, a: Act): Rule {
       s.stateSeq++;
       s.lastFingerprint = fingerprint;
       s.hasEmitted = true;
-      if (s.orcEnabled && transientReason === "") {
-        const fromPhase = s.orcPhase;
-        s.orcPhase = "plan_review";
-        pushEvent(s, "phase_handoff", {
-          fromPhase,
-          toPhase: "plan_review",
-          toSlot: "planner",
-          targetTurnId: turnID,
-        });
-        rule.action = {
-          kind: "continue_turn",
-          tier: 30,
-          guardPriority: 32,
-          guardKey: "goal",
-          stateSeq: s.stateSeq,
-          nextPromptKind: "goal_review",
-          eventKind: "phase_handoff",
-          profileId: "planner",
-          orcPhase: "plan_review",
-          handoffKind: "exec_to_review",
-        };
-      } else {
-        rule.action = {
-          kind: "continue_turn",
-          tier: 30,
-          guardPriority: 32,
-          guardKey: "goal",
-          stateSeq: s.stateSeq,
-          nextPromptKind: transientReason !== "" ? "goal_transient" : "goal_continue",
-          eventKind: "",
-          profileId: "",
-          orcPhase: s.orcPhase,
-          handoffKind: "",
-        };
-      }
+      rule.action = {
+        kind: "continue_turn",
+        guardPriority: 32,
+        guardKey: "goal",
+        stateSeq: s.stateSeq,
+        nextPromptKind: transientReason !== "" ? "goal_transient" : "goal_continue",
+        eventKind: "",
+      };
       break;
     }
     case "complete": {
@@ -595,10 +535,6 @@ function apply(s: State, a: Act): Rule {
         break;
       }
       if (!s.present || s.status !== "active") {
-        rule.errorKind = "capability_denied";
-        break;
-      }
-      if (s.orcEnabled && s.orcPhase === "execute") {
         rule.errorKind = "capability_denied";
         break;
       }
@@ -615,12 +551,6 @@ function apply(s: State, a: Act): Rule {
       if (a.isUserInput) break;
       if (backTool(a.toolName) !== "goal_complete") break;
       rule.decision = isRoot && exposed(s) ? "allow" : "deny";
-      break;
-    }
-    case "orc_state": {
-      if (!isRoot) break;
-      s.orcEnabled = a.orcEnabled;
-      s.orcPhase = a.orcEnabled ? a.orcPhase.trim() || "execute" : "";
       break;
     }
     case "room_state": {
@@ -643,10 +573,6 @@ function checkEvents(rep: Reply, s: State): void {
     expect(g.session ?? "", `event-${i}-session`).toEqual(ROOT);
     expect(g.module ?? "", `event-${i}-module`).toEqual("goal");
     expect(g.kind ?? "", `event-${i}-kind`).toEqual(w.kind);
-    expect(g.fromPhase ?? "", `event-${i}-from-phase`).toEqual(w.fromPhase);
-    expect(g.toPhase ?? "", `event-${i}-to-phase`).toEqual(w.toPhase);
-    expect(g.fromSlot ?? "", `event-${i}-from-slot`).toEqual(w.fromSlot);
-    expect(g.toSlot ?? "", `event-${i}-to-slot`).toEqual(w.toSlot);
     expect(g.targetTurnId ?? "", `event-${i}-turn`).toEqual(w.targetTurnId);
   }
 }
@@ -666,18 +592,14 @@ function checkView(got: GoalView, s: State, label: string): void {
 
 function checkBase(rep: Reply, s: State, useChild: boolean): void {
   if (useChild) {
-    expect(rep.session.id, "child-session-id").toEqual(CHILD);
-    expect(rep.session.orchestratorEnabled, "child-orc-enabled").toEqual(false);
-    expect(rep.session.phase ?? "", "child-orc-phase").toEqual("");
+    expect(rep.session, "child-session-id").toEqual(CHILD);
     checkView(rep.goal, initState(), "child-goal");
     expect((rep.events ?? []).length, "child-events").toEqual(0);
     expect(rep.eventCount, "child-event-count").toEqual(0);
     expect(rep.exposed, "child-exposed").toEqual(false);
     return;
   }
-  expect(rep.session.id, "session-id").toEqual(ROOT);
-  expect(rep.session.orchestratorEnabled, "orc-enabled").toEqual(s.orcEnabled);
-  expect(rep.session.phase ?? "", "orc-phase").toEqual(s.orcEnabled ? s.orcPhase : "");
+  expect(rep.session, "session-id").toEqual(ROOT);
   checkView(rep.goal, s, "goal");
   checkEvents(rep, s);
   expect(rep.eventCount, "event-count-total").toEqual(s.events.length);
@@ -742,9 +664,6 @@ export default test<Act, State, { goal: typeof goalHost }>({
     out.push(choice({ ...baseAct("complete"), summary: "", evidence: "tests pass" }, 1));
     out.push(choice({ ...baseAct("complete"), summary: "done", evidence: "tests pass", useChild: true }, 1));
 
-    out.push(choice({ ...baseAct("orc_state"), orcEnabled: true, orcPhase: "execute" }, 1));
-    out.push(choice({ ...baseAct("orc_state"), orcEnabled: true, orcPhase: "plan" }, 1));
-    out.push(choice({ ...baseAct("orc_state"), orcEnabled: false }, 1));
 
     out.push(choice({ ...baseAct("approval"), toolName: "goal_complete" }, 1));
     out.push(choice({ ...baseAct("approval"), toolName: "mcp__kong__goal_complete" }, 1));
@@ -786,15 +705,11 @@ export default test<Act, State, { goal: typeof goalHost }>({
       } else {
         assert(rep.action !== undefined && rep.action !== null, "action", "missing settled action");
         expect(rep.action!.kind, "action-kind").toEqual(rule.action.kind);
-        expect(rep.action!.tier ?? 0, "action-tier").toEqual(rule.action.tier);
         expect(rep.action!.guardPriority ?? 0, "action-priority").toEqual(rule.action.guardPriority);
         expect(rep.action!.guardKey ?? "", "action-guard-key").toEqual(rule.action.guardKey);
         expect(rep.action!.stateSeq ?? 0, "action-state-seq").toEqual(rule.action.stateSeq);
         expect(rep.action!.nextPromptKind ?? "", "action-prompt").toEqual(rule.action.nextPromptKind);
         expect(rep.action!.eventKind ?? "", "action-event").toEqual(rule.action.eventKind);
-        expect(rep.action!.profileId ?? "", "action-profile").toEqual(rule.action.profileId);
-        expect(rep.action!.handoffKind ?? "", "action-handoff").toEqual(rule.action.handoffKind);
-        expect(rep.action!.orcPhase ?? "", "action-orc-phase").toEqual(rule.action.orcPhase);
       }
     }
     if (a!.op === "before_turn") {

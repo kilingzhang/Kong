@@ -129,6 +129,8 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 			t: t, p: p, tx: tx, blockID: blockID, path: fp.path,
 			data: fp.richView.sqliteData, state: &fp.richView.sqliteUI,
 		})
+	case fp.writesFormatted():
+		ex.renderFilePreviewMarkdownWriting(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: blockID, fp: fp, paneW: paneW})
 	case fp.kind == fileKindMarkdown && fp.mdView.mdPreviewMode:
 		ex.renderFilePreviewMarkdownBody(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: blockID, fp: fp, paneW: paneW})
 	case fp.edState.Buffer != nil:

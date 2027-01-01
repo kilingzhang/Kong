@@ -18,7 +18,7 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 	gwRev := s.h.GatewayStateRev()
 	searchRev := s.h.SessionSearchRev()
 	tasksRev := s.h.TasksRev()
-	searchScope := s.h.SessionSearchScope()
+	searchScope, openedBy := s.h.SessionSearchScope(), s.h.SessionSearchOpenedBy()
 	semanticEnabled := s.h.SessionSearchSemanticEnabled()
 	sessCount := len(s.h.IndexSessions())
 	projCount := len(s.h.IndexProjects())
@@ -36,6 +36,7 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 		cache.searchRev == searchRev &&
 		cache.tasksRev == tasksRev &&
 		cache.searchScope == searchScope &&
+		cache.searchOpenedBy == openedBy &&
 		cache.semanticEnabled == semanticEnabled &&
 		cache.sessionCount == sessCount &&
 		cache.projectCount == projCount &&
@@ -62,6 +63,7 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 		searchRev:       searchRev,
 		tasksRev:        tasksRev,
 		searchScope:     searchScope,
+		searchOpenedBy:  openedBy,
 		semanticEnabled: semanticEnabled,
 		sessionCount:    sessCount,
 		projectCount:    projCount,
@@ -278,24 +280,30 @@ func (s *Controller) renderQuickPaletteSearchFilters(c *ui.Context, qc quickPale
 	buttonH := rowH - 8
 	ui.Row(c.Key("quick-palette-search-filters")).FillWidth().Height(rowH).Shrink(0).
 		Padding(0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-		scopeBtn := ui.ButtonBase(c.Key("quick-palette-scope")).
-			Height(buttonH).Radius(7).Padding(0, 9).Gap(4).AlignItems(ui.Center).
-			KeepFocus().Label(scopeLabel).Tooltip(scopeTip).
-			AccessSelected(scope != agentproto.SessionSearchScopeActive)
-		switch {
-		case scopeBtn.Pressed():
-			scopeBtn.Background(p.Pressed)
-		case kit.TouchHover(c, scopeBtn):
-			scopeBtn.Background(surf.RowHover)
-		default:
-			scopeBtn.Background(surf.SegmentTrackBg)
+		chip := func(key, label, tip string, on bool, press func()) {
+			btn := ui.ButtonBase(c.Key(key)).
+				Height(buttonH).Radius(7).Padding(0, 9).Gap(4).AlignItems(ui.Center).Shrink(0).
+				KeepFocus().Label(label).Tooltip(tip).AccessSelected(on)
+			switch {
+			case btn.Pressed():
+				btn.Background(p.Pressed)
+			case kit.TouchHover(c, btn):
+				btn.Background(surf.RowHover)
+			default:
+				btn.Background(surf.SegmentTrackBg)
+			}
+			btn.Children(func() {
+				ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
+					TextColor(tones.Secondary).SingleLine()
+			})
+			btn.OnClick(press)
 		}
-		scopeBtn.Children(func() {
-			ui.Text(c, scopeLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
-				TextColor(tones.Secondary).SingleLine()
-		})
-		scopeBtn.OnClick(func() {
+		chip("quick-palette-scope", scopeLabel, scopeTip, scope != agentproto.SessionSearchScopeActive, func() {
 			s.h.CycleSessionSearchScope(s.palette.PaletteQuery, false)
+		})
+		openedBy := s.h.SessionSearchOpenedBy()
+		chip("quick-palette-opened-by", openedByLabel(tx, openedBy), tx.SidebarSearchOpenedBy(), openedBy != agentproto.OpenedByAll, func() {
+			s.h.CycleSessionSearchOpenedBy(s.palette.PaletteQuery)
 		})
 
 		semanticBtn := ui.ButtonBase(c.Key("quick-palette-semantic")).
@@ -558,7 +566,15 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 				titleTxt.FontWeight(titleWeight)
 			}
 		}
-		if entry.subtitle == "" {
+		if entry.owner != "" {
+			in := tx.HelperInOwner(entry.owner)
+			ui.Text(c, in).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").
+				MaxWidthPercent(35).Shrink(0).Tooltip(in)
+		}
+		if entry.subtitle == "" && entry.owner != "" {
+			titleTxt.Shrink(1)
+			ui.Box(c).Grow(1)
+		} else if entry.subtitle == "" {
 			titleTxt.Grow(1)
 		} else {
 			titleTxt.Shrink(1)
@@ -618,7 +634,7 @@ func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit
 	tones := kit.AgentChatTones(s.h.Material(), t, p)
 	surf := s.h.AgentSurfaces(t, p)
 
-	ui.DialogBase(c.Key("quick-palette"), &s.palette.PaletteOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("quick-palette"), &s.palette.PaletteOpen, func(backdrop, panel ui.Element) {
 		touch := s.h.UseTouchUI(c)
 		sheet, sheetMaxListH := s.h.ConfigureAdaptiveDialog(c, backdrop, panel, 540)
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))

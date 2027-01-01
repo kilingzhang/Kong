@@ -246,7 +246,7 @@ func (d *Controller) RenderSSHPromptOverlay(c *ui.Context, p kit.Palette) {
 	}
 
 	entry.DialogOpen = true
-	ui.DialogBase(c.Key("ssh-prompt-"+entry.id), &entry.DialogOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("ssh-prompt-"+entry.id), &entry.DialogOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderCol := t.Text.Alpha(.13)

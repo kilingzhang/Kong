@@ -1,15 +1,14 @@
 package issues
 
 import (
-	"fmt"
-	"math"
+	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -40,55 +39,33 @@ var (
 	awayIcon     = icon("wifi.slash", `<path d="M2 2l12 12M8 12.6h.01M5.6 10.2a3.4 3.4 0 0 1 4.2-.4M3.4 7.6a6.6 6.6 0 0 1 2.4-1.5M8.6 5.6a6.6 6.6 0 0 1 4 2"/>`)
 )
 
-func markSVG(inner string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">` + inner + `</svg>`))
+// mark is a task's: a ring in the pixels of Kong's own sign. How much of it is
+// filled says how far the task is through its stages; its color says what is
+// happening right now.
+type mark struct {
+	kind     pixelart.RingKind
+	step, of int
 }
 
-const ringLine = `<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/>`
+// markSide is how large a mark is where it stands among words.
+const markSide = float32(14)
 
-// A task's mark is a ring. How much of it is filled says how far the task is
-// through its stages; its colour says what is happening right now.
-var (
-	ringNew = markSVG(`<path d="M6.86 2.11A6 6 0 0 1 9.14 2.11M11.36 3.03A6 6 0 0 1 12.97 4.64M13.89 6.86A6 6 0 0 1 13.89 9.14M12.97 11.36A6 6 0 0 1 11.36 12.97` +
-		`M9.14 13.89A6 6 0 0 1 6.86 13.89M4.64 12.97A6 6 0 0 1 3.03 11.36M2.11 9.14A6 6 0 0 1 2.11 6.86M3.03 4.64A6 6 0 0 1 4.64 3.03" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>`)
-	ringOpen    = markSVG(ringLine + `<circle cx="8" cy="8" r="2" fill="currentColor"/>`)
-	ringBlocked = markSVG(ringLine + `<path d="M5 8H11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`)
-	ringDropped = markSVG(ringLine + `<path d="M5.8 5.8L10.2 10.2M10.2 5.8L5.8 10.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`)
-	ringSame    = markSVG(ringLine + `<path d="M5.5 10.5L10.5 5.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`)
-	discDone    = markSVG(`<circle cx="8" cy="8" r="6.75" fill="currentColor"/>` +
-		`<path d="M5.2 8.2L7.2 10.2L10.9 6" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`)
-)
-
-type ringPart struct{ step, of int }
-
-var ringFills struct {
-	sync.Mutex
-	made map[ringPart]*ui.SVG
+// stageMarkOf shows a stage among the ones of a project.
+func stageMarkOf(stage string, stages []string) mark {
+	if stage == "" {
+		return mark{kind: pixelart.RingNew}
+	}
+	if i := slices.Index(stages, stage); i >= 0 {
+		return mark{kind: pixelart.RingPart, step: i + 1, of: len(stages)}
+	}
+	return mark{kind: pixelart.RingOpen}
 }
 
-// ringAt is the ring of a task that is at one of several stages, from 1.
-func ringAt(step, of int) *ui.SVG {
-	ringFills.Lock()
-	defer ringFills.Unlock()
-	key := ringPart{step, of}
-	if svg := ringFills.made[key]; svg != nil {
-		return svg
+func (m mark) draw(c *ui.Context, size float32, tone ui.Color) ui.Element {
+	if m.kind == pixelart.RingPart {
+		return kit.RenderRingPart(c, m.step, m.of, size, tone)
 	}
-	fill := `<circle cx="8" cy="8" r="3.5" fill="currentColor"/>`
-	if step < of {
-		turn := 2 * math.Pi * float64(step) / float64(of)
-		large := 0
-		if turn > math.Pi {
-			large = 1
-		}
-		fill = fmt.Sprintf(`<path d="M8 8L8 4.5A3.5 3.5 0 %d 1 %.3f %.3fZ" fill="currentColor"/>`, large, 8+3.5*math.Sin(turn), 8-3.5*math.Cos(turn))
-	}
-	if ringFills.made == nil {
-		ringFills.made = map[ringPart]*ui.SVG{}
-	}
-	svg := markSVG(ringLine + fill)
-	ringFills.made[key] = svg
-	return svg
+	return kit.RenderRingMark(c, m.kind, size, tone)
 }
 
 // pen has the app's look for one frame. What draws with it is given the frame's
@@ -139,79 +116,66 @@ func (d *pen) tone(act string) ui.Color {
 	case agentproto.IssueCompleted:
 		return d.p.Success
 	}
-	return d.p.Text.Alpha(.42)
-}
-
-// stageRing is the ring that shows a stage among the ones of a project.
-func stageRing(stage string, stages []string) *ui.SVG {
-	for i, s := range stages {
-		if s == stage {
-			return ringAt(i+1, len(stages))
-		}
-	}
-	return ringOpen
+	return d.p.Text.Alpha(.55)
 }
 
 // ring draws a task's mark.
 func (d *pen) ring(c *ui.Context, key any, t *task, size float32) {
-	svg := ringOpen
-	switch {
-	case t.act == agentproto.IssueCompleted:
-		svg = discDone
-	case t.act == agentproto.IssueNotPlanned:
-		svg = ringDropped
-	case t.act == agentproto.IssueDuplicate:
-		svg = ringSame
-	case t.Stage != "":
-		svg = stageRing(t.Stage, d.ctl.stagesOf(t.Project))
-	case t.act == agentproto.IssueNotStarted:
-		svg = ringNew
-	}
-	if t.act == actGone {
+	m := stageMarkOf(t.Stage, d.ctl.stagesOf(t.Project))
+	switch t.act {
+	case actGone:
 		d.actMark(c, key, actGone)
 		return
+	case agentproto.IssueCompleted:
+		m.kind = pixelart.RingDone
+	case agentproto.IssueNotPlanned:
+		m.kind = pixelart.RingDropped
+	case agentproto.IssueDuplicate:
+		m.kind = pixelart.RingSame
+	default:
+		if t.Stage == "" && t.act != agentproto.IssueNotStarted {
+			m.kind = pixelart.RingOpen
+		}
 	}
-	ui.Box(c.Key(key)).Size(size, size).Center().Shrink(0).Children(func() {
-		ui.Image(c, svg).Size(size, size).TextColor(d.tone(t.act))
-	})
+	ui.Box(c.Key(key)).Shrink(0).Children(func() { m.draw(c, size, d.tone(t.act)) })
 }
 
 // actMark is the small mark of an activity or an ending, as the bands show it.
 func (d *pen) actMark(c *ui.Context, key any, act string) {
 	p := d.p
 	ui.Box(c.Key(key)).Size(16, 16).Center().Shrink(0).Children(func() {
+		m := mark{kind: pixelart.RingNew}
 		switch act {
 		case agentproto.IssueWaiting:
-			ui.Box(c.Key("dot")).Size(8, 8).Radius(4).Background(d.st.Pending)
+			kit.RenderPixelPendingBeacon(c, markSide, d.st.Pending)
+			return
 		case agentproto.IssueWorking:
 			kit.RenderPixelOrbitSpinner(c, 11, d.th.Dark, kit.SidebarStatusSpritePalette(d.st.Running), d.still)
-		case agentproto.IssueBlocked:
-			ui.Image(c, ringBlocked).Size(14, 14).TextColor(p.Danger)
+			return
 		case agentproto.IssueInReview:
 			kit.WSPullRequestIcon.DrawView(c, 13, d.st.PlanReady, 0, true)
-		case agentproto.IssueStopped:
-			ui.Box(c.Key("dot")).Size(8, 8).Radius(4).Background(p.Text.Alpha(.3))
-		case agentproto.IssueCompleted:
-			ui.Image(c, discDone).Size(14, 14).TextColor(p.Success)
-		case agentproto.IssueNotPlanned:
-			ui.Image(c, ringDropped).Size(14, 14).TextColor(p.Text.Alpha(.42))
-		case agentproto.IssueDuplicate:
-			ui.Image(c, ringSame).Size(14, 14).TextColor(p.Text.Alpha(.42))
+			return
 		case actGone:
 			trashIcon.DrawView(c, 12, p.Text.Alpha(.5), sfsymbols.Medium, true)
-		default:
-			ui.Image(c, ringNew).Size(14, 14).TextColor(p.Text.Alpha(.42))
+			return
+		case agentproto.IssueBlocked:
+			m.kind = pixelart.RingBlocked
+		case agentproto.IssueStopped:
+			m.kind = pixelart.RingStopped
+		case agentproto.IssueCompleted:
+			m.kind = pixelart.RingDone
+		case agentproto.IssueNotPlanned:
+			m.kind = pixelart.RingDropped
+		case agentproto.IssueDuplicate:
+			m.kind = pixelart.RingSame
 		}
+		m.draw(c, markSide, d.tone(act))
 	})
 }
 
 // stageMark shows a stage without a task.
 func (d *pen) stageMark(c *ui.Context, stage string, stages []string, tone ui.Color) {
-	svg := ringNew
-	if stage != "" {
-		svg = stageRing(stage, stages)
-	}
-	ui.Image(c, svg).Size(16, 16).TextColor(tone)
+	stageMarkOf(stage, stages).draw(c, 16, tone)
 }
 
 // bars draw a priority as three bars; Urgent has them all in red.

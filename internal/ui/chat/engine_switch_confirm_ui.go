@@ -143,7 +143,9 @@ func (a *Controller) closeAgentSwitchConfirm() {
 	a.Host.InvalidateAllWindows()
 }
 
-func (a *Controller) confirmAgentSwitch(tx locales.Messages) {
+// confirmAgentSwitch applies the pick the dialog asks about: to the running turn
+// at once, or with nextTurn only from the turn after it.
+func (a *Controller) confirmAgentSwitch(tx locales.Messages, nextTurn bool) {
 	st := a.State.MediaModals.SwitchConfirm
 	if !st.Open || st.SessionID == "" {
 		return
@@ -163,11 +165,13 @@ func (a *Controller) confirmAgentSwitch(tx locales.Messages) {
 	}
 	active := a.agentSessionTurnActive(st.SessionID, a.State.Sessions[st.SessionID])
 	if st.Reset {
-		a.applyComposerSelectionReset(blk, pv)
+		a.applyComposerSelectionReset(blk, pv, nextTurn)
 	} else {
-		a.applyComposerEngineAndModelSelection(tx, blk, pv, st.ServerID, st.Engine, st.Model, st.ClosePopover)
+		a.applyComposerEngineAndModelSelection(tx, blk, pv, composerPick{
+			ServerID: st.ServerID, Engine: st.Engine, Model: st.Model, ClosePopover: st.ClosePopover, NextTurn: nextTurn,
+		})
 	}
-	if !active || !a.agentSessionTurnActive(st.SessionID, a.State.Sessions[st.SessionID]) {
+	if nextTurn || !active || !a.agentSessionTurnActive(st.SessionID, a.State.Sessions[st.SessionID]) {
 		return
 	}
 	sel := a.AgentResolveTurnSelection(st.SessionID, blk.ID, st.Engine, st.Model, "", "", "")
@@ -208,8 +212,8 @@ func (a *Controller) chatBlockForSessionPrefer(sessionID, preferredBlockID strin
 	return a.findChatBlockForSession(sessionID)
 }
 
-// AgentSwitchConfirmOverlay renders the confirmation shown when the running
-// turn must be interrupted before a newly selected engine or model can apply.
+// AgentSwitchConfirmOverlay asks what a newly selected engine or model means for
+// the running turn: switch it now, leave it and switch from the next, or neither.
 func (a *Controller) AgentSwitchConfirmOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	st := &a.State.MediaModals.SwitchConfirm
 	if !st.Open {
@@ -219,11 +223,12 @@ func (a *Controller) AgentSwitchConfirmOverlay(c *ui.Context, t *ui.Theme, p kit
 	tones := a.Host.AgentChatTones(t, p)
 	surf := a.Host.AgentSurfaces(t, p)
 	closeDialog := a.closeAgentSwitchConfirm
-	confirmDialog := func() { a.confirmAgentSwitch(tx) }
+	confirmDialog := func() { a.confirmAgentSwitch(tx, false) }
+	nextTurnDialog := func() { a.confirmAgentSwitch(tx, true) }
 
-	ui.DialogBase(c.Key("agent-switch-confirm"), &st.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("agent-switch-confirm"), &st.Open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
-		sheet, _ := a.Host.ConfigureAdaptiveDialog(c, backdrop, panel, 400)
+		sheet, _ := a.Host.ConfigureAdaptiveDialog(c, backdrop, panel, 440)
 		panel.Column().
 			Background(surf.PopoverBg).
 			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.30)).
@@ -248,7 +253,9 @@ func (a *Controller) AgentSwitchConfirmOverlay(c *ui.Context, t *ui.Theme, p kit
 				ui.Text(c, tx.AgentSwitchConfirmTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 				ui.Text(c, tx.AgentSwitchConfirmBody()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 			})
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).Wrap().Justify(ui.End).AlignItems(ui.Center).Children(func() {
+				kit.SettingsButton(c, "agent-switch-confirm-next-turn", p, tx.AgentSwitchConfirmNextTurn()).
+					MinHeight(btnH).OnClick(nextTurnDialog)
 				kit.SettingsButton(c, "agent-switch-confirm-cancel", p, tx.AgentSwitchConfirmCancel()).
 					MinHeight(btnH).OnClick(closeDialog)
 				kit.SettingsPrimaryButton(c, "agent-switch-confirm-action", p, tx.AgentSwitchConfirmAction()).

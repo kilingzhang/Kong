@@ -262,27 +262,23 @@ func SubagentProviderIcon(model, engine string) kit.IconRef {
 	}
 }
 
-// RenderSubagentAvatar draws a circular provider avatar with an optional live status indicator dot.
-func RenderSubagentAvatar(c *ui.Context, opts SubagentAvatarOpts) ui.Element {
-	p, tones, model, engine, status, size, showDot :=
-		opts.Palette, opts.Tones, opts.Model, opts.Engine, opts.Status, opts.Size, opts.ShowDot
-	avatar := ui.Box(c).Size(size, size).Radius(size/2).Center().Shrink(0).
-		Background(tones.CardBg).Border(0.75, tones.CardBorder)
-	icon := SubagentProviderIcon(model, engine)
-	avatar.Children(func() {
-		iconSize := max(float32(10), size*0.64)
-		icon.DrawView(c, iconSize, tones.Secondary, 0, false).AccessHidden(true)
-		if showDot {
-			dotSize := float32(6)
-			if size >= 20 {
-				dotSize = 7
-			}
-			dotColor := SubagentStatusTone(p, tones, status)
-			ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(dotSize, dotSize).Radius(dotSize/2).
-				Background(dotColor).Border(1, tones.CardBg).AccessHidden(true)
-		}
-	})
-	return avatar
+// renderHelperMark says who a helper is and how it stands: its character, or a
+// dot for a workflow of an engine, which has no seed.
+func renderHelperMark(c *ui.Context, p kit.Palette, tones kit.AgentTones, seed, status string, size float32) {
+	if seed == "" {
+		kit.RenderStatusDot(c, 6, SubagentStatusTone(p, tones, status))
+		return
+	}
+	kit.RenderHelperFace(c, seed, status, size)
+}
+
+// helperSeedOf is the seed of a session that works for a chat, empty for a
+// workflow of an engine.
+func helperSeedOf(sess *agentproto.Session) string {
+	if IsWorkflowSession(*sess) {
+		return ""
+	}
+	return kit.HelperSeed(sess)
 }
 
 // SubagentMetaForItem resolves the subagent metadata and matching active child Session for it.
@@ -317,6 +313,8 @@ type subagentTooltipArgs struct {
 	promptSource string
 	resultSource string
 	status       string
+	// seed is empty for a workflow of an engine.
+	seed string
 }
 
 const (
@@ -445,7 +443,7 @@ func (ctrl *Controller) renderSubagentCardContent(c *ui.Context, o subagentCardC
 	}
 
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, args.status)).Shrink(0)
+		renderHelperMark(c, p, tones, args.seed, args.status, 18)
 		if md, ok := ctrl.renderAgentLine(c, args.blockID, args.title, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
@@ -721,6 +719,7 @@ type subagentRowView struct {
 	stopHint       string
 	confirmKey     string
 	rowKey         string
+	seed           string // empty for a workflow of an engine
 	active         bool
 	canOpen        bool
 	isWorkflow     bool
@@ -793,9 +792,12 @@ func (ctrl *Controller) resolveSubagentRowView(c *ui.Context, args SubagentRowAr
 	if stopSID == ctrl.host.LocalServerID() && sess != nil && sess.ProjectID != "" && sess.ProjectHost == "" {
 		stopSID, _ = ctrl.host.SplitServerEntityID(sess.ProjectID)
 	}
-	stopHint := tx.AgentSubagentStopHint()
+	stopHint, seed := tx.AgentSubagentStopHint(), firstNonEmptyString(kit.SubagentSeed(meta), it.ID)
+	if sess != nil {
+		seed = kit.HelperSeed(sess)
+	}
 	if isWorkflow {
-		stopHint = tx.AgentWorkflowStopHint()
+		stopHint, seed = tx.AgentWorkflowStopHint(), ""
 	}
 	return subagentRowView{
 		meta: meta, sess: sess, status: status, title: title, roleTag: roleTag,
@@ -804,14 +806,20 @@ func (ctrl *Controller) resolveSubagentRowView(c *ui.Context, args SubagentRowAr
 		promptSource: promptSource, previewSource: previewSource, targetID: targetID, blkSessionID: blkSessionID,
 		wfSummary:  WorkflowProgressSummary(tx, EffectiveSubagentWorkflow(meta, sess)),
 		stopTaskID: stopTaskID, stopHint: stopHint, confirmKey: blockID + ":subagent:" + stopTaskID,
-		rowKey: firstNonEmptyString(it.ID, targetID, "item"), active: active, canOpen: targetID != "",
+		rowKey: firstNonEmptyString(it.ID, targetID, "item"), seed: seed, active: active, canOpen: targetID != "",
 		isWorkflow: isWorkflow, showStopAction: active && stopTaskID != "" && ctrl.host.SupportsStopTask(stopSID, rowEngine),
 	}
 }
 
+// renderSubagentRowGutter draws what a row starts with: the helper's character,
+// or how a workflow of an engine stands.
 func (ctrl *Controller) renderSubagentRowGutter(
 	c *ui.Context, args SubagentRowArgs, v subagentRowView, rowFont float32, dark, disableMotion bool,
 ) {
+	if v.seed != "" {
+		ui.Box(c).Margin(0, 4, 0, 0).Shrink(0).Children(func() { kit.RenderHelperFace(c, v.seed, v.status, 16) })
+		return
+	}
 	p, tones := args.Palette, args.Tones
 	_, secondary, tertiary := kit.PixelAccents(dark, p)
 	switch {
@@ -850,7 +858,7 @@ func (ctrl *Controller) renderSubagentRowGutter(
 					kit.RenderPixelStateDot(c, 6, base, hi, true, disableMotion)
 				})
 			default:
-				ui.Box(c).Size(8, 8).Radius(4).Center().Background(p.Canvas).Children(func() {
+				ui.Box(c).Size(10, 10).Radius(5).Center().Background(p.Canvas).Children(func() {
 					ui.Box(c).Size(4, 4).Background(tones.Tertiary.Alpha(0.55))
 				})
 			}
@@ -926,7 +934,7 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 				t: t, p: p, tones: tones, tx: tx, title: v.title, model: v.model, effort: v.effort,
 				rowKey:      v.rowKey,
 				statusLabel: v.statusLabel, elapsedLabel: v.elapsedLabel, branch: v.branch, worktree: v.worktree,
-				envLabel: v.envLabel, blockID: blockID, promptSource: v.promptSource, resultSource: v.previewSource, status: v.status,
+				envLabel: v.envLabel, blockID: blockID, promptSource: v.promptSource, resultSource: v.previewSource, status: v.status, seed: v.seed,
 			})
 			if showStop {
 				ctrl.host.RenderStopTaskButton(c, StopTaskButtonOpts{

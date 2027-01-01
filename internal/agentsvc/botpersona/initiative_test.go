@@ -22,7 +22,7 @@ func TestTextsNameNoToolCalls(t *testing.T) {
 	texts := map[string]string{
 		"check-in": CheckIn(true, false), "pat": CheckIn(true, true), "news": News, "follow-up": Followup,
 		"abilities": Abilities(), "helper abilities": HelperAbilities(), "guidance": Guidance,
-		"job for the user": Job("Scout", "", "user"), "job for the bot": Job("Scout", "", "me"), "job for nobody": Job("Scout", "/tmp/talk.md", "none"),
+		"job for the user": Job("Scout", "", "user", false), "job for the bot": Job("Scout", "", "me", false), "job for nobody": Job("Scout", "/tmp/talk.md", "none", true),
 	}
 	tools := []string{"session_list", "session_read", "session_send", "session_start", "bot_report", "bot_progress", "kong_api", "personal_apps", "glance", "recall", "bot_memory", "say(", "work("}
 	for name, text := range texts {
@@ -36,9 +36,13 @@ func TestTextsNameNoToolCalls(t *testing.T) {
 		t.Fatal("the one thing a bot asks about first is gone")
 	}
 	for answer, want := range map[string]string{"user": "texted to the user exactly as you write it", "me": "goes to Scout, not to the user", "none": "only what you decide"} {
-		if got := Job("Scout", "", answer); !strings.Contains(got, want) {
+		if got := Job("Scout", "", answer, false); !strings.Contains(got, want) {
 			t.Errorf("a helper that answers %q is told:\n%s", answer, got)
 		}
+	}
+	// What the bot began itself stops where the user's own work begins.
+	if own := Job("Scout", "", "none", true); strings.Contains(own, "merged into the main branch") || !strings.Contains(own, "never push, merge, release, or install") {
+		t.Errorf("a helper of the bot's own work is told:\n%s", own)
 	}
 }
 

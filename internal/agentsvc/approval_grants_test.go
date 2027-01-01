@@ -90,7 +90,7 @@ func TestAllowForSessionIsRememberedByKong(t *testing.T) {
 	expect("back in the mode it was given in", sess.ID, "go test", once, false)
 
 	// What Kong itself refuses stays refused.
-	chain := NewHookChain(NewProfileRegistry())
+	chain := NewHookChain()
 	chain.Register(&stubSchedulerModule{id: "goal", order: OrderGoal, approvalFn: func(context.Context, *agentproto.Session, ApprovalRequest) (ApprovalDecision, error) {
 		return ApprovalDecision{Action: ApprovalDeny, Reason: "gate"}, nil
 	}})

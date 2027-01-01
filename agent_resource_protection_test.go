@@ -1,10 +1,10 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	chat "kong/internal/ui/chat"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,8 +18,8 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
-	orchestratorui "kong/internal/ui/orchestrator"
 )
 
 func TestSessionResourceComposerAndTimeline(t *testing.T) {
@@ -38,7 +38,7 @@ func TestSessionResourceComposerAndTimeline(t *testing.T) {
 		t.Fatalf("manual release path = %t/%t/%t", can, repeat, queue)
 	}
 	meta := agentproto.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_paused", ResourceUsage: &resourcediag.Exceedance{CPUExceeded: true, CPUPercent: 110.5, MemoryExceeded: true, MemoryBytes: 8 << 20, Limits: resourcediag.Limits{CPUPercent: 75, MemoryBytes: 5 << 20}}}
-	title, detail := orchestratorui.ResolveSchedulerEventCopy(a.msg(), &meta, "", "")
+	title, detail := toolcards.ResolveSchedulerEventCopy(a.msg(), &meta, "", "")
 	if title != a.msg().ResourceLimitManual() || !strings.Contains(detail, "110.5") || !strings.Contains(detail, "75.0") || !strings.Contains(detail, "8.0 MiB") || !strings.Contains(detail, "5.0 MiB") {
 		t.Fatalf("missing measured values: %q %q", title, detail)
 	}

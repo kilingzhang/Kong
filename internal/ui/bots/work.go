@@ -64,7 +64,7 @@ func (ctl *Controller) renderWorkMark(c *ui.Context, p kit.Palette, tx locales.M
 		case w.Running:
 			kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, kit.SidebarStatusSpritePalette(tone), kit.MotionDisabled(ctl.host.Motion(), c))
 		case w.Waiting:
-			ui.Box(c.Key("dot")).Size(8, 8).Radius(4).Background(tone)
+			kit.RenderStatusDot(c.Key("dot"), 8, tone)
 		case w.Failed:
 			kit.StatusErrorIcon.DrawView(c, 16, tone, 0, true)
 		default:
@@ -91,8 +91,8 @@ func workNotes(tx locales.Messages, p kit.Palette, w WorkSession) []workNote {
 	}
 	switch {
 	case w.ShowInSessions:
-		notes = append(notes, workNote{tx.BotsWorkInSessions(), p.Tertiary})
-	case !w.CanMoveToSessions:
+		notes = append(notes, workNote{tx.HelperInList(), p.Tertiary})
+	case !w.MayShowInList:
 		notes = append(notes, workNote{tx.BotWorkBannerInBotWorkspace(), p.Tertiary})
 	}
 	return notes
@@ -173,13 +173,13 @@ func (ctl *Controller) stopWork(tx locales.Messages, e agentchat.BotEntry, w Wor
 	ctl.whenThere(tx, e, tx.BotsWorkStop(), func() { ctl.host.StopWorkSession(w.ID) })
 }
 
-// workMove names the way between the user's sessions and the Bot's, whichever
-// is open to w.
+// workMove names what takes w into the user's list, or back out of it,
+// whichever is open to it.
 func workMove(tx locales.Messages, w WorkSession) (label string, icon kit.IconRef) {
 	if w.ShowInSessions {
-		return tx.BotsWorkMoveToBot(), kit.BotIcon
+		return tx.HelperTakeOutOfList(), kit.AgentListMinusIcon
 	}
-	return tx.BotsWorkMoveToSessions(), kit.MobileSessionsIcon
+	return tx.HelperShowInList(), kit.AgentListPlusIcon
 }
 
 func (ctl *Controller) moveWork(tx locales.Messages, e agentchat.BotEntry, w WorkSession) {
@@ -194,7 +194,7 @@ func (ctl *Controller) workSessionMenuItems(tx locales.Messages, e agentchat.Bot
 		return kit.ActionSheetItem{Label: label, Icon: &icon, Run: run}
 	}
 	items := []kit.ActionSheetItem{item(tx.BotsWorkOpenWide(), kit.ExternalOpenIcon, func() { ctl.host.OpenWorkSession(w.ID) })}
-	if w.CanMoveToSessions {
+	if w.MayShowInList {
 		label, icon := workMove(tx, w)
 		items = append(items, item(label, icon, func() { ctl.moveWork(tx, e, w) }))
 	}

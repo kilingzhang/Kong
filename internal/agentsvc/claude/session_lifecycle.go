@@ -185,17 +185,16 @@ func (s *Session) currentTurnID() string {
 }
 
 type claudeStartConfig struct {
-	model           string
-	effort          string
-	fastMode        bool
-	fastModeSet     bool
-	ultracode       bool
-	contextWindow   string
-	alwaysThinking  *bool
-	allowedTools    []string
-	disallowedTools []string
-	mcpURL          string
-	mcpTok          string
+	model          string
+	effort         string
+	fastMode       bool
+	fastModeSet    bool
+	ultracode      bool
+	contextWindow  string
+	alwaysThinking *bool
+	allowedTools   []string
+	mcpURL         string
+	mcpTok         string
 }
 
 type claudeLaunchRuntime struct {
@@ -230,17 +229,15 @@ func (s *Session) prepareStartConfigLocked() claudeStartConfig {
 	s.mcp.openedPermissionMode = ""
 	s.mcp.activePermissionMode = ""
 	return claudeStartConfig{
-		model:           s.model,
-		effort:          s.effort,
-		fastMode:        tier == "fast",
-		fastModeSet:     tier == "standard" || tier == "default",
-		ultracode:       s.ultracode || tier == "ultracode",
-		contextWindow:   s.contextWindow,
-		alwaysThinking:  alwaysThinking,
-		allowedTools:    append([]string(nil), s.mcp.allowedTools...),
-		disallowedTools: append([]string(nil), s.mcp.disallowedTools...),
-		mcpURL:          s.mcp.mcpEndpointURL,
-		mcpTok:          s.mcp.mcpBearerToken,
+		model:          s.model,
+		effort:         s.effort,
+		fastMode:       tier == "fast",
+		fastModeSet:    tier == "standard" || tier == "default",
+		ultracode:      s.ultracode || tier == "ultracode",
+		contextWindow:  s.contextWindow,
+		alwaysThinking: alwaysThinking,
+		mcpURL:         s.mcp.mcpEndpointURL,
+		mcpTok:         s.mcp.mcpBearerToken,
 	}
 }
 
@@ -319,17 +316,13 @@ func (s *Session) bootProcessAttempt(
 	freshSID, resumeID, resumeAt string,
 	forkSession bool,
 ) (*claudeSDK.Session, string, error) {
-	disallowed := append([]string(nil), startCfg.disallowedTools...)
+	var disallowed []string
 	settingSources := ""
 	if s.attachedWorkspace {
 		if s.project == nil {
 			settingSources = "user"
 		}
-		for _, tool := range localOnlyTools {
-			if !slices.Contains(disallowed, tool) {
-				disallowed = append(disallowed, tool)
-			}
-		}
+		disallowed = slices.Clone(localOnlyTools)
 	}
 	spec := buildClaudeLaunchSpec(settings.LaunchParams{
 		ExecutablePath:        rt.exePath,

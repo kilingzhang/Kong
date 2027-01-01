@@ -6,6 +6,7 @@
 package screenapp
 
 import (
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 )
@@ -31,6 +32,9 @@ type HostLink struct {
 	Path       string `json:"path,omitempty"`
 	Connected  bool   `json:"connected,omitempty"`
 	Connecting bool   `json:"connecting,omitempty"`
+	// LastSeenMs is when a computer that is out of reach was last there.
+	LastSeenMs int64             `json:"last_seen_ms,omitempty"`
+	Wake       gateway.WakeState `json:"wake,omitempty"`
 }
 
 // CommandKind names what the main app asks of a screen app.
@@ -60,6 +64,8 @@ const (
 	EventReady     EventKind = "ready"
 	EventReport    EventKind = "report"
 	EventHostPrefs EventKind = "host_prefs"
+	// EventWake asks the main app to wake Host.
+	EventWake EventKind = "wake"
 	// EventPrefs carries Remote Desktop options changed in the screen app.
 	EventPrefs EventKind = "prefs"
 	// EventDock asks the main app to take the screen into its side panel.

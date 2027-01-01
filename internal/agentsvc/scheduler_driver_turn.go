@@ -45,7 +45,7 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 			return in.sess, "", err
 		}
 		s.releaseTurnSlot(sessionID)
-		return s.handleSynchronousStartError(ctx, sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.isScheduledOverride, resolveErr)
+		return s.handleSynchronousStartError(ctx, sessionID, in.effProfile, in.isScheduledOverride, resolveErr)
 	}
 	in.providerModel = providerModel
 	in.forceModel = forceModel
@@ -78,7 +78,7 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 			return in.sess, "", tErr
 		}
 		s.releaseTurnSlot(sessionID)
-		return s.handleSynchronousStartError(ctx, sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.isScheduledOverride, err)
+		return s.handleSynchronousStartError(ctx, sessionID, in.effProfile, in.isScheduledOverride, err)
 	}
 
 	if prep, ok := in.drv.(SessionTurnPrepHook); ok && existing != nil && managed == existing {
@@ -133,12 +133,11 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 func (s *Service) handleSynchronousStartError(
 	ctx context.Context,
 	sessionID string,
-	prompt string,
 	effProfile agentproto.ExecutionProfile,
-	isSchedulerTurn bool,
 	isScheduledOverride bool,
 	startErr error,
 ) (agentproto.Session, string, error) {
+	// A Goal pauses on a usage limit, though the turn never began.
 	isRL, isTrans := classifyFaultError(startErr.Error())
 	if (isRL || isTrans) && s.HookChain() != nil {
 		if latest, _, ok := s.store.FindSession(sessionID); ok {
@@ -157,24 +156,7 @@ func (s *Service) handleSynchronousStartError(
 				IsTransientFault: isTrans,
 			}
 			sessCopy := agentproto.CloneSession(latest)
-			action, hcErr := s.HookChain().RunOnTurnSettled(ctx, &sessCopy, outcome)
-			if hcErr == nil && action.Kind == SettledRetryWithFailover && action.ProfileOverride != nil {
-				if action.TimelineEvent != nil {
-					s.EmitSchedulerEvent(sessionID, *action.TimelineEvent)
-				}
-				nextOpts := agentproto.TurnOptions{
-					ProfileOverride: action.ProfileOverride,
-					Handoff:         action.Handoff,
-					AppendContext:   action.AppendContext,
-					UserTurnContext: action.UserTurnContext,
-					IsSchedulerTurn: true,
-				}
-				nextPrompt := strings.TrimSpace(action.NextPrompt)
-				if nextPrompt == "" {
-					nextPrompt = prompt
-				}
-				return s.executeScheduledOrDirectTurn(ctx, sessionID, nextPrompt, nextOpts)
-			}
+			_, _ = s.HookChain().RunOnTurnSettled(ctx, &sessCopy, outcome)
 		}
 	}
 
@@ -197,7 +179,7 @@ func (s *Service) handleSynchronousStartError(
 		st.LastErrorClass = errClass
 		st.LastErrorResetAt = errResetAt
 		st.LastErrorActionURL = ""
-		if !st.IsSideChat() {
+		if agentproto.TellsUser(st) {
 			st.HasUnread = true
 		}
 	})
@@ -208,7 +190,6 @@ func (s *Service) handleSynchronousStartError(
 	if !ownerElsewhere(failed) {
 		s.noteTurnStartFailed(ctx, failed, effProfile, startErr)
 	} // else noteTurnNotStarted does
-	_ = isSchedulerTurn
 	return failed, "", startErr
 }
 
@@ -242,7 +223,7 @@ func (s *Service) beginTurnTracking(
 	}
 	tr := &activeTurnTracking{
 		prompt:              prompt,
-		activeProfile:       profile.Clone(),
+		selection:           turnSelection{latest: profile.Clone()},
 		isSchedulerTurn:     isSchedulerTurn,
 		isScheduledOverride: isScheduledOverride,
 		direction:           direction,
@@ -264,7 +245,7 @@ func (s *Service) beginTurnTracking(
 }
 
 // setTurnTrackingSelection keeps the active turn's profile aligned with a
-// newer user selection so automatic failover and retry use the model the user
+// newer user selection, so that what comes after the turn uses the model the user
 // actually chose instead of the one the turn started with.
 func (s *Service) setTurnTrackingSelection(sessionID string, profile agentproto.ExecutionProfile) {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
@@ -273,9 +254,33 @@ func (s *Service) setTurnTrackingSelection(sessionID string, profile agentproto.
 	profile = agentproto.NormalizeExecutionProfile(profile)
 	s.sched.schedMu.Lock()
 	if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
-		tr.activeProfile = profile.Clone()
+		tr.selection.latest = profile.Clone()
 	}
 	s.sched.schedMu.Unlock()
+}
+
+// keepTurnSelection has the running turn, and every message into it, stay with
+// the selection it runs on. It ends with the turn, or when the user switches now.
+func (s *Service) keepTurnSelection(sessionID string, keep bool) {
+	running := s.activeTurn(sessionID) != ""
+	s.sched.schedMu.Lock()
+	defer s.sched.schedMu.Unlock()
+	tr := s.sched.turnTrackBySess[sessionID]
+	if tr == nil {
+		if !keep || !running {
+			return
+		}
+		tr = &activeTurnTracking{startedAt: time.Now()}
+		s.sched.turnTrackBySess[sessionID] = tr
+	}
+	tr.selection.kept = keep
+}
+
+func (s *Service) turnKeepsSelection(sessionID string) bool {
+	s.sched.schedMu.Lock()
+	defer s.sched.schedMu.Unlock()
+	tr := s.sched.turnTrackBySess[sessionID]
+	return tr != nil && tr.selection.kept
 }
 
 func (s *Service) setTurnTrackingSubagentWake(sessionID string, isWake bool) {
@@ -420,13 +425,13 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 			}, nil
 		}
 		if _, isCtrl := BuiltInControlToolBaseName(req.ToolName); isCtrl {
-			// Kong's own control MCP tools (goal_complete, orc_*, room_*, session_read)
+			// Kong's own control MCP tools (goal_complete, room_*, session_read)
 			// are already gated by ctrlmcp lock-held capability policy and HookChain; never
 			// block autonomous runs with a user permission modal in workspace-write/default mode.
 			return agentproto.RequestDecision{Action: "accept"}, nil
 		}
 		// Check the live provider session's effective RuntimeMode (not just sess.RuntimeMode) so a
-		// restricted planner phase (`plan.RuntimeModeOverride = "read-only"`) on a full-access session
+		// restricted turn (`plan.RuntimeModeOverride = "read-only"`) on a full-access session
 		// is never silently auto-approved.
 		effRuntimeMode := agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
 		if livePS := s.activeProviderSession(sess.ID); livePS != nil && strings.TrimSpace(livePS.RuntimeMode()) != "" {

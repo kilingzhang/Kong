@@ -220,7 +220,7 @@ func (d *pen) nothing(c *ui.Context) {
 		}
 	}
 	ui.Column(c.Key("nothing")).Fill().Center().Gap(10).Children(func() {
-		kit.WorkflowIcon.DrawView(c, 26, d.tones.Tertiary, sfsymbols.Medium, true)
+		kit.RenderEmptyMark(c, d.p)
 		d.text(c, word, kit.FontBody, kit.WeightRegular, d.tones.Tertiary).MaxWidth(360).TextAlign(ui.Center)
 	})
 }
@@ -445,6 +445,7 @@ func (d *pen) runTop(c *ui.Context, b *board, room float32) {
 	// What is not needed to steer the run shows only in the room the rest
 	// leaves: first what changed, then what it used, then its Workflow.
 	tight, spare := room < tightW, room-tightW-nameW
+	endAway := room < 300 // the menu has it
 	fits := func(w float32) bool {
 		if spare < w {
 			return false
@@ -467,6 +468,9 @@ func (d *pen) runTop(c *ui.Context, b *board, room float32) {
 	}
 	// Where the run stands; a press brings that node into view.
 	state := ui.ButtonBase(c.Key("state")).Height(22).Padding(0, 9).Radius(11).Gap(5).AlignItems(ui.Center).Shrink(0).KeepFocus().FocusRing(false).Label(words).Background(tone.Alpha(.12))
+	if tight {
+		state.Shrink(1).MinWidth(40) // the buttons beside it stay whole
+	}
 	at := b.focus()
 	if state.Disabled(at == nil); at != nil {
 		if kit.TouchHover(c, state) {
@@ -475,7 +479,7 @@ func (d *pen) runTop(c *ui.Context, b *board, room float32) {
 		state.OnClick(func() { d.goTo(b, at) })
 	}
 	state.Children(func() {
-		d.line(c, words, kit.FontCaption, kit.WeightMedium, tone.Mix(d.p.Text, .25))
+		d.line(c, words, kit.FontCaption, kit.WeightMedium, tone.Mix(d.p.Text, .25)).MinWidth(0)
 	})
 	// What the run changed against its Workflow. Without the room it is in
 	// the menu, as what the run used always is.
@@ -520,6 +524,9 @@ func (d *pen) runTop(c *ui.Context, b *board, room float32) {
 		if tight {
 			items = append(items, d.linkItems(e)...)
 		}
+		if endAway && f.State != agentproto.FlowOver {
+			items = append(items, menuItem{line: true}, menuItem{icon: &stopIcon, label: d.tx.FlowEnd(), danger: true, run: do(agentproto.FlowDoEnd)})
+		}
 		if id := e.ID; f.State == agentproto.FlowOver {
 			items = append(items, menuItem{line: true}, menuItem{icon: &trashIcon, label: d.tx.FlowRemove(), danger: true, run: func() { d.ctl.asked = id }})
 		}
@@ -529,9 +536,10 @@ func (d *pen) runTop(c *ui.Context, b *board, room float32) {
 	case agentproto.FlowOver:
 	case agentproto.FlowPaused:
 		button("resume", playIcon, d.tx.FlowResume(), d.p.Text, do(agentproto.FlowDoResume))
-		button("end", stopIcon, d.tx.FlowEnd(), d.tones.Secondary, do(agentproto.FlowDoEnd))
 	default:
 		button("pause", pauseIcon, d.tx.FlowPause(), d.tones.Secondary, do(agentproto.FlowDoPause))
+	}
+	if f.State != agentproto.FlowOver && !endAway {
 		button("end", stopIcon, d.tx.FlowEnd(), d.tones.Secondary, do(agentproto.FlowDoEnd))
 	}
 }

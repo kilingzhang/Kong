@@ -78,7 +78,7 @@ func (d *devicePair) until(what string, ok func() bool) {
 }
 
 // person is somebody in the row of a message box that starts a hive: a name,
-// and the agent it runs on, with its computer when that is another one.
+// and the agent it runs on, after its computer when that is another one.
 type person struct {
 	name, runs string
 	bounds     ui.Rect
@@ -87,8 +87,8 @@ type person struct {
 func (d *devicePair) team() (out []person) {
 	d.tt.Frame()
 	for _, info := range d.tt.AccessAll() {
-		if engine, _, _ := strings.Cut(info.Description, " · "); info.Role == ui.RolePopUpButton && info.Bounds.H > 0 &&
-			slices.Contains([]string{"Codex", "Claude", "Antigravity"}, engine) {
+		words := strings.Split(info.Description, " · ")
+		if info.Role == ui.RolePopUpButton && info.Bounds.H > 0 && slices.Contains([]string{"Codex", "Claude", "Antigravity"}, words[len(words)-1]) {
 			out = append(out, person{info.Name, info.Description, info.Bounds})
 		}
 	}
@@ -193,9 +193,9 @@ func TestTheMessageBoxStartsAHive(t *testing.T) {
 		t.Fatalf("the card says nothing about %s; texts=%v", second.name, d.tt.Texts())
 	}
 	d.press(ui.RoleRadio, "build-box")
-	d.until("it moved to build-box", func() bool { return d.runs() == "Codex, Codex · build-box" })
+	d.until("it moved to build-box", func() bool { return d.runs() == "Codex, build-box · Codex" })
 	d.press(ui.RoleRadio, "Claude")
-	d.until("it runs on Claude there", func() bool { return d.runs() == "Codex, Claude · build-box" })
+	d.until("it runs on Claude there", func() bool { return d.runs() == "Codex, build-box · Claude" })
 	d.snapshot("hive-start-card")
 	d.tt.Key(0, ui.KeyEscape)
 	d.settle()

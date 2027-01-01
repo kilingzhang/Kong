@@ -169,6 +169,26 @@ func TestMobileBotsTab(t *testing.T) {
 	if !tt.HasText(tx.BotsMeetHello()) {
 		t.Fatalf("a new Bot should say hello; texts=%v", tt.Texts())
 	}
+
+	// Going back leaves nothing of it in the list, and the next one is new.
+	if err := tt.Click(tx.BotsFieldName()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Scout")
+	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	for range 6 {
+		tt.Frame()
+	}
+	if tt.HasText("Scout") || tt.HasText(tx.BotsSayHello()) {
+		t.Fatalf("a Bot that is not saved should not be in the list; texts=%v", tt.Texts())
+	}
+	clickNamed(t, tt, ui.RoleButton, tx.BotsNewBot())
+	for range 6 {
+		tt.Frame()
+	}
+	if name, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsFieldName()); !ok || name.Value != "" {
+		t.Fatalf("the next new Bot should start without a name; field=%+v", name)
+	}
 }
 
 // TestPhoneConnectApps goes from the phone's Bots tab to Connect apps and the

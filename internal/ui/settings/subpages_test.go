@@ -88,39 +88,6 @@ func TestTerminalSettingsRenderAndSummary(t *testing.T) {
 	}
 }
 
-func TestExecutionProfilesApplyModelSelectionAndRender(t *testing.T) {
-	t.Parallel()
-	host := newFakeHost()
-	s := New(host)
-	tx := locales.In("en")
-	s.applyProfileModelSelectionFor(tx, kit.LocalServerID, agentproto.ExecutionProfile{
-		ID:            agentproto.ProfileSlotPlanner,
-		Driver:        agentproto.DriverClaude,
-		Model:         "claude-opus-4-6",
-		ContextWindow: "1m",
-		Ultracode:     true,
-	}, agentproto.DriverCodex, "codex:default", "gpt-5.3-codex")
-	if len(host.upsertedProf) != 1 {
-		t.Fatalf("expected 1 upserted profile, got %d", len(host.upsertedProf))
-	}
-	got := host.upsertedProf[0]
-	if got.ContextWindow != "" || got.Ultracode || got.AlwaysThinking != nil {
-		t.Fatalf("expected Claude-only extras cleared on Codex switch: %+v", got)
-	}
-
-	s.Navigate(CategoryIndex("agents"))
-	s.Nav.Subpage = "agent_profiles"
-	tt := ui.NewTester(func(c *ui.Context) {
-		_, p, _ := host.ApplyTheme(c)
-		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
-		s.RenderBody(c, p, card)
-	}, 920, 640)
-	tt.Frame()
-	if !tt.HasText(tx.SchedProfilesSlotPlanner()) {
-		t.Fatalf("expected Planner slot in profiles subpage, texts=%v", tt.Texts())
-	}
-}
-
 func TestScheduledTasksDraftConversionDeliveriesAndRender(t *testing.T) {
 	t.Parallel()
 	host := newFakeHost()

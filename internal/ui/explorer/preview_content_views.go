@@ -377,6 +377,9 @@ func (ex *Controller) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p ki
 	}
 	fp.edState.SoftWrap = fp.softWrap
 	fp.edState.ReadOnly = !fp.edit.editing
+	if buf := fp.edState.Buffer; buf != nil && fp.mdView.writing.Colors(buf) {
+		buf.SetLanguage(editor.LanguageForText(kit.RemotePathBase(fp.path), buf.String()))
+	}
 	fp.edState.NoScrollPastEnd = true
 	fp.edState.KeepScrollbars = true
 	ex.bindFilePreviewEditorSaveShortcut(fp)

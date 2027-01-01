@@ -189,6 +189,10 @@ func (s *Service) settleBotRequest(ctx context.Context, req *agentproto.PendingR
 	if req.Card != nil {
 		return nil, false // about a computer: only the user says
 	}
+	if req.OnlyUser {
+		req.Card = &agentproto.RequestCard{Title: botCardTitle(s.botMessages(sess.ID), *req), Why: req.Reason}
+		return nil, false
+	}
 	a.InPlace = a.Kind == botaction.KindFiles &&
 		botaction.FilesInside(s.botFolders(sess, proj), firstNonEmptyString(a.Cwd, s.resolveSessionCwd(sess, proj)), a.Files)
 	switch mode := agentproto.NormalizeRuntimeMode(sess.RuntimeMode); {

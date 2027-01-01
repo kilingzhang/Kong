@@ -16,14 +16,16 @@ import (
 
 // WorkSession describes one session a Bot started for its work.
 type WorkSession struct {
-	ID                string
-	Title             string
-	ProjectName       string
-	Running           bool
-	Waiting           bool
-	Failed            bool
-	ShowInSessions    bool
-	CanMoveToSessions bool
+	ID             string
+	Title          string
+	ProjectName    string
+	Running        bool
+	Waiting        bool
+	Failed         bool
+	ShowInSessions bool
+	MayShowInList  bool
+	// Archived is one that comes back from the archive when it is opened.
+	Archived bool
 	// UpdatedAt is when it last did something. While it runs, when it was
 	// created, so that running sessions keep their places.
 	UpdatedAt int64
@@ -79,11 +81,14 @@ type Host interface {
 	OpenSession(qualifiedSessionID string)
 	// BotWorkSessions lists the sessions botID started on serverID, the latest first.
 	BotWorkSessions(serverID, botID string) []WorkSession
+	// ArchivedBotWork lists what a Bot started that is in the archive, limit at
+	// most and the newest first, and tells how many there are.
+	ArchivedBotWork(serverID, botID string, limit int) ([]WorkSession, int)
 	// OpenWorkSession opens one of a Bot's work sessions in the Sessions workbench.
 	OpenWorkSession(qualifiedSessionID string)
 	// OpenSessionAnywhere opens the user's session with this ID, whichever
-	// computer it is on.
-	OpenSessionAnywhere(rawSessionID string)
+	// computer it is on. It reports false when none of them has it any more.
+	OpenSessionAnywhere(rawSessionID string) bool
 	// StopWorkSession interrupts the running turn of a Bot's work session.
 	StopWorkSession(qualifiedSessionID string)
 	// SetWorkSessionShowInSessions moves a Bot's work session into or back out of Sessions.
@@ -158,7 +163,11 @@ type Controller struct {
 	voice   voiceState
 	confirm confirmState
 	prompt  promptState
-	apps    appsState
+	// care is the interest being added or changed, and careTurn counts the
+	// changes of the list, which every Bot's page shows.
+	care     careEdit
+	careTurn int
+	apps     appsState
 	// copied is the value a Copy button took last.
 	copied   string
 	copiedAt time.Time
@@ -193,6 +202,9 @@ func (ctl *Controller) RenderOverlays(c *ui.Context, p kit.Palette) {
 	}
 	if ctl.prompt.open {
 		ctl.renderPrompt(c, p)
+	}
+	if ctl.care.open {
+		ctl.renderCareEdit(c, p)
 	}
 	if ctl.confirm.open {
 		ctl.renderConfirm(c, p)

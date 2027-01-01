@@ -410,14 +410,14 @@ func TestAgentSteerBubbleRunsSingleTurnTimer(t *testing.T) {
 	}
 }
 
-func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
+func TestAgentTurnWorkedMsForCumulativeGoalRelay(t *testing.T) {
 	base := time.Date(2026, 11, 20, 10, 0, 0, 0, time.Local)
 	u1 := &chat.AgentRenderItem{ID: "u1", Kind: "user", TurnID: "t1", Text: "Refactor auth", SentAtMs: base.UnixMilli()}
-	a1 := &chat.AgentRenderItem{ID: "a1", Kind: "assistant", TurnID: "t1", Text: "Plan ready", Completed: true}
-	u2 := &chat.AgentRenderItem{ID: "u2", Kind: "user", TurnID: "t2", Text: "Execute the approved plan and verify your changes.", SentAtMs: base.Add(62 * time.Second).UnixMilli()}
+	a1 := &chat.AgentRenderItem{ID: "a1", Kind: "assistant", TurnID: "t1", Text: "First step done", Completed: true}
+	u2 := &chat.AgentRenderItem{ID: "u2", Kind: "user", TurnID: "t2", Text: "Continue working on the active goal (turn 2).", SentAtMs: base.Add(62 * time.Second).UnixMilli()}
 	uSteer := &chat.AgentRenderItem{ID: "u2s", Kind: "user", TurnID: "t2", Phase: "steer", Text: "Keep one button", SentAtMs: base.Add(120 * time.Second).UnixMilli()}
-	a2 := &chat.AgentRenderItem{ID: "a2", Kind: "assistant", TurnID: "t2", Text: "Executor done", Completed: true}
-	u3 := &chat.AgentRenderItem{ID: "u3", Kind: "user", TurnID: "t3", Text: "Executor handed back for planner review. Reason: steer", SentAtMs: base.Add(245 * time.Second).UnixMilli()}
+	a2 := &chat.AgentRenderItem{ID: "a2", Kind: "assistant", TurnID: "t2", Text: "Second step done", Completed: true}
+	u3 := &chat.AgentRenderItem{ID: "u3", Kind: "user", TurnID: "t3", Text: "Continue working on the active goal (turn 3).", SentAtMs: base.Add(245 * time.Second).UnixMilli()}
 	a3 := &chat.AgentRenderItem{ID: "a3", Kind: "assistant", TurnID: "t3", Text: "All checks passed", Completed: true}
 
 	// 1) Immediately after t1 finishes and t2 starts (even before u2 enters sv.Items),
@@ -435,7 +435,7 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 	}
 	nowDuringT2 := base.Add(95 * time.Second)
 	if got, live := agentUserMetaWorkedMsFor(sv, u1, nowDuringT2); got != 95_000 || !live {
-		t.Fatalf("live before handoff user item = (%d, %t), want (95000, true)", got, live)
+		t.Fatalf("live before the next user item = (%d, %t), want (95000, true)", got, live)
 	}
 
 	// 2) Once u2 + mid-turn steer are in sv.Items and t2 is still running,
@@ -443,10 +443,10 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 	sv.Items = []*chat.AgentRenderItem{u1, a1, u2, uSteer}
 	nowDuringSteer := base.Add(150 * time.Second)
 	if got, live := agentUserMetaWorkedMsFor(sv, u1, nowDuringSteer); got != 150_000 || !live {
-		t.Fatalf("live during executor turn = (%d, %t), want (150000, true)", got, live)
+		t.Fatalf("live during the second turn = (%d, %t), want (150000, true)", got, live)
 	}
 	if got, live := agentUserMetaWorkedMsFor(sv, uSteer, nowDuringSteer); got != 0 || live {
-		t.Fatalf("mid-turn steer inside executor turn = (%d, %t), want (0, false)", got, live)
+		t.Fatalf("mid-turn steer inside the second turn = (%d, %t), want (0, false)", got, live)
 	}
 
 	// 3) After t2 -> t3 completes and settles to idle, u1 reports the full wall-clock
@@ -488,8 +488,8 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 			Status: "idle",
 			Items: []*chat.AgentRenderItem{
 				{ID: "u1", Kind: "user", TurnID: "t1", Text: "Refactor auth"},
-				{ID: "u2", Kind: "user", TurnID: "t2", Text: "Execute the approved plan and verify your changes."},
-				{ID: "u3", Kind: "user", TurnID: "t3", Text: "Executor handed back for planner review. Reason: done"},
+				{ID: "u2", Kind: "user", TurnID: "t2", Text: "Continue working on the active goal (turn 2)."},
+				{ID: "u3", Kind: "user", TurnID: "t3", Text: "Continue working on the active goal (turn 3)."},
 			},
 			Disclosures: agentchat.SessionDisclosureCore{
 				TurnDurationMs: map[string]int64{

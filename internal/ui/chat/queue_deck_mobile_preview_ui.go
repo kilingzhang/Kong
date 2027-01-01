@@ -60,8 +60,12 @@ func (a *Controller) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQ
 								})
 							})
 						} else {
-							a.renderUserMessageMarkdown(c, inlineMC, a.agentQueuedTurnPreviewLine(item)).
-								Grow(1).MinWidth(0).MaxHeight(a.Host.ContentFontSize()*a.Host.ProseLineHeight() + 2).Clip()
+							line := a.agentQueuedTurnPreviewLine(item)
+							ui.Box(c.Key("queued-inline-" + blk.ID + "-" + item.ID)).Grow(1).MinWidth(0).Children(func() {
+								md := a.renderUserMessageMarkdown(c, inlineMC, line).
+									FillWidth().MinWidth(0).MaxHeight(a.Host.ContentFontSize()*a.Host.ProseLineHeight() + 2).Clip()
+								a.renderQueuedPreviewFade(c, md, line, 1, cardBg, blk.ID+"-"+item.ID)
+							})
 						}
 					} else {
 						ui.Text(c, preview).FontSize(kit.FontBody).TextColor(p.Text).
@@ -148,24 +152,30 @@ func (a *Controller) renderCompactQueuedTurnPreview(c *ui.Context, mc userMessag
 			md = a.renderUserMessageMarkdown(c, mc, preview).
 				FillWidth().MinWidth(0).MaxHeight(2 * lineH).Clip()
 		}
-		w := md.LayoutBounds().W
-		if w <= 0 {
-			return
-		}
 		measurePreview := preview
 		if len(refs) > 0 {
 			measurePreview = AgentSessionTitleText(preview)
 		}
-		span := ui.Span{Text: measurePreview, Size: a.Host.ContentFontSize()}
-		_, oneH := c.MeasureText(0, ui.Span{Text: "Ag", Size: span.Size})
-		if _, h := c.MeasureText(w, span); oneH <= 0 || h <= 2.5*oneH {
-			return
-		}
-		ui.Box(c.Key("queued-preview-fade-" + key)).Absolute().Right(0).Bottom(0).
-			Width(64).Height(lineH).IgnoreInput(true).
-			LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-				{Color: cardBg.Alpha(0), At: 0},
-				{Color: cardBg, At: 0.75},
-			}})
+		a.renderQueuedPreviewFade(c, md, measurePreview, 2, cardBg, key)
 	})
+}
+
+// renderQueuedPreviewFade fades out the end of the last line of md where text
+// has more lines than it shows.
+func (a *Controller) renderQueuedPreviewFade(c *ui.Context, md ui.Element, text string, lines int, cardBg ui.Color, key string) {
+	w := md.LayoutBounds().W
+	if w <= 0 {
+		return
+	}
+	span := ui.Span{Text: text, Size: a.Host.ContentFontSize()}
+	_, oneH := c.MeasureText(0, ui.Span{Text: "Ag", Size: span.Size})
+	if _, h := c.MeasureText(w, span); oneH <= 0 || h <= (float32(lines)+.5)*oneH {
+		return
+	}
+	ui.Box(c.Key("queued-preview-fade-" + key)).Absolute().Right(0).Bottom(0).
+		Width(64).Height(a.Host.ContentFontSize() * a.Host.ProseLineHeight()).IgnoreInput(true).
+		LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+			{Color: cardBg.Alpha(0), At: 0},
+			{Color: cardBg, At: 0.75},
+		}})
 }

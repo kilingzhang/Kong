@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,9 @@ func TestAHiveDoesANode(t *testing.T) {
 	if h.Lead.SessionID != lead || h.Title != "Test · Build" || h.Shared || h.After != "" || len(h.With) != 2 || h.With[0].Agent != agentproto.EngineClaude {
 		t.Fatalf("the node's hive: %+v", h.NodeHive)
 	}
+	if named := agentproto.RoomMemberNames("build")[:3]; h.NamesFrom != "build" || !slices.Equal(h.Names, named) {
+		t.Fatalf("its agents are %v by %q, want %v as in the drawing", h.Names, h.NamesFrom, named)
+	}
 	for _, want := range []string{"Build the export.", "Wanted:\nSomething.", "- A file of 10 MB exports"} {
 		if !strings.Contains(h.Goal, want) {
 			t.Fatalf("the goal of the hive lacks %q:\n%s", want, h.Goal)
@@ -111,6 +115,32 @@ func TestAHiveDoesANode(t *testing.T) {
 	b.hive(2, finish("Fixed."))
 	if f = b.play(f.ID); f.State != agentproto.FlowOver || way(f) != "start1 build1 check1 build2 check2 end1" {
 		t.Fatalf("the run: %s, %s", f.State, way(f))
+	}
+}
+
+func TestAHiveLedByAnotherAgent(t *testing.T) {
+	b := newBench(t)
+	b.agent = silent
+	d := hiveDrawing()
+	names := d.Nodes[1].Who.Team("build")
+	d.Nodes[1].Who.Lead("build", 0)
+	d.Nodes[1].Who.Hive[0].Computer = "gpu"
+	run := agentproto.FlowAgent{Agent: agentproto.EngineCodex, Model: "gpt-5.4"}
+	f, err := b.m.Begin(context.Background(), you, nil, agentproto.FlowBegin{
+		Change: "led", Owner: agentproto.FlowOwner{Kind: agentproto.FlowOwnerTrial}, Drawing: &d, Name: "Test", ProjectID: "p1", Who: run,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.play(f.ID)
+	h := b.hives[0]
+	if want := []string{names[1], names[0], names[2]}; !slices.Equal(h.Names, want) {
+		t.Fatalf("its agents are %v, want %v: everybody keeps their name", h.Names, want)
+	}
+	// The one that led is still the agent of the run, wherever it works.
+	run.Computer = "gpu"
+	if h.With[0] != run {
+		t.Fatalf("beside the lead works %+v, want %+v", h.With[0], run)
 	}
 }
 

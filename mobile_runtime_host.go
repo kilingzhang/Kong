@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"time"
@@ -145,12 +146,10 @@ func (h *mobileRuntimeHost) LiveActivityMeshSnapshot() mobileclient.MeshSnapshot
 }
 
 func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.SessionActivityInfo {
-	sessions := h.a.chatCtrl().State.Index.Sessions
-	out := make([]mobileclient.SessionActivityInfo, 0, len(sessions))
-	for _, sess := range sessions {
-		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsHiddenBotSession() {
-			continue
-		}
+	var out []mobileclient.SessionActivityInfo
+	sidebar, rows := h.a.sidebarUI(), h.a.chatCtrl().AgentSessionRows()
+	for row := range h.a.chatCtrl().AgentRowSessions() {
+		sess := *row
 		sv := h.a.chatCtrl().State.Sessions[sess.ID]
 		pendingApprovals, pendingInputs := 0, 0
 		if sv != nil && len(sv.PendingRequests) > 0 {
@@ -161,9 +160,14 @@ func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.Sessio
 					pendingApprovals++
 				}
 			}
-		} else if cnt := h.a.sidebarUI().SessionPendingCount(sess); cnt > 0 {
-			pendingApprovals = cnt
+		} else {
+			pendingApprovals, _ = sidebar.OwnPendingCounts(sess)
 		}
+		// A helper counts for the chat it works for, and its question is what the
+		// row opens.
+		opens := cmp.Or(sidebar.AsksInRow(sess), sess.ID)
+		helpers := rows.Helpers(sess.ID)
+		pendingApprovals, pendingInputs = pendingApprovals+helpers.Approvals, pendingInputs+helpers.Waiting-helpers.Approvals
 		effStatus := sess.Status
 		if sv != nil && (sv.Status == "running" || (effStatus != "running" && sv.Status == "error")) {
 			effStatus = sv.Status
@@ -177,11 +181,11 @@ func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.Sessio
 			projName = proj.Name
 		}
 		out = append(out, mobileclient.SessionActivityInfo{
-			ID:                sess.ID,
+			ID:                opens,
 			Title:             strings.TrimSpace(agentproto.CleanSubagentResultPreview(chat.AgentSessionTitleText(sess.Title), 0)),
 			ProjectName:       projName,
 			Status:            effStatus,
-			HasActiveWork:     sess.HasActiveWork(),
+			HasActiveWork:     sess.HasActiveWork() || helpers.Working > 0,
 			SettledAtPresent:  sess.SettledAt != nil,
 			HasUnread:         sess.HasUnread,
 			TurnStartedAtMs:   turnStartedAtMs,

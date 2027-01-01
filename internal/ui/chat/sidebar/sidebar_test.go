@@ -2,6 +2,7 @@ package sidebar
 
 import (
 	"image/png"
+	"iter"
 	"maps"
 	"os"
 	"path/filepath"
@@ -95,6 +96,7 @@ type testHost struct {
 		settled bool
 	}
 	searchScope             agentproto.SessionSearchScope
+	searchOpenedBy          string
 	searchSemanticEnabled   bool
 	searchSemanticAvailable bool
 	searchRev               uint64
@@ -132,8 +134,36 @@ func (h *testHost) GatewayStateRev() uint64                     { return 0 }
 func (h *testHost) PendingRequestsRev() uint64                  { return 0 }
 func (h *testHost) IndexSessions() []agentproto.Session         { return h.sessions }
 func (h *testHost) IndexArchivedSessions() []agentproto.Session { return h.archivedSessions }
-func (h *testHost) IndexProjects() []agentproto.Project         { return h.projects }
-func (h *testHost) ConfirmedOfflineRemoteHostsHash() uint64     { return 0 }
+func (h *testHost) SessionRows() *agentproto.SessionRows        { return agentproto.RowsOf(h.sessions) }
+func (h *testHost) SessionSearchOpenedBy() string {
+	return agentproto.NormalizeOpenedBy(h.searchOpenedBy)
+}
+func (h *testHost) CycleSessionSearchOpenedBy(string) string {
+	h.searchOpenedBy = agentproto.NextOpenedBy(h.searchOpenedBy)
+	h.searchRev++
+	return h.searchOpenedBy
+}
+func (h *testHost) SearchedSessions(archived bool) iter.Seq[*agentproto.Session] {
+	list := h.sessions
+	if archived {
+		list = h.archivedSessions
+	}
+	return func(yield func(*agentproto.Session) bool) {
+		for i := range list {
+			if !list[i].IsHiddenChild() && !list[i].IsBotChat() && !yield(&list[i]) {
+				return
+			}
+		}
+	}
+}
+func (h *testHost) SessionOwnerName(_ locales.Messages, sess agentproto.Session) string {
+	if owner, ok := h.FindSession(agentproto.OwnerOf(&sess).ID); ok && sess.IsHelper() {
+		return owner.Title
+	}
+	return ""
+}
+func (h *testHost) IndexProjects() []agentproto.Project     { return h.projects }
+func (h *testHost) ConfirmedOfflineRemoteHostsHash() uint64 { return 0 }
 func (h *testHost) FindSession(id string) (agentproto.Session, bool) {
 	return findSessionByID(h.sessions, id)
 }
@@ -686,22 +716,22 @@ func TestShelfFamilyBucketsGroupingAndHoisting(t *testing.T) {
 
 	host := &testHost{
 		sessions: []agentproto.Session{
-			// Family A: idle parent + running SpawnedBy child + running legacy WakeParent child + transitive grandchild + child forked from fleeting sidechat.
+			// Family A: idle parent + two running forks + transitive grandchild + child forked from fleeting sidechat.
 			{ID: "a-parent", Title: "Mobile Design", Status: "idle", CreatedAt: recentMs - 5000, UpdatedAt: recentMs - 4000},
-			{ID: "a-wt1", Title: "WT1", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "a-parent"}, CreatedAt: recentMs - 3000, UpdatedAt: recentMs - 2000},
-			{ID: "a-wt2", Title: "WT2", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, WakeParentSessionID: "a-parent"}, CreatedAt: recentMs - 2000, UpdatedAt: recentMs - 1000},
+			{ID: "a-wt1", Title: "WT1", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "a-parent"}, CreatedAt: recentMs - 3000, UpdatedAt: recentMs - 2000},
+			{ID: "a-wt2", Title: "WT2", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "a-parent"}, CreatedAt: recentMs - 2000, UpdatedAt: recentMs - 1000},
 			{ID: "a-grand", Title: "Grandchild", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "a-wt1"}, CreatedAt: recentMs - 1000, UpdatedAt: recentMs - 500},
 			{ID: "a-side", Title: "Hidden Sidechat", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "a-parent"}, CreatedAt: recentMs - 900, UpdatedAt: recentMs - 900},
 			{ID: "a-from-side", Title: "Promoted Fork", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "a-side"}, CreatedAt: recentMs - 800, UpdatedAt: recentMs - 800},
 			// Pinned child of A detaches to Pinned and keeps its unpinned grandchild under it.
 			{ID: "a-pinned-child", Title: "Pinned Child", Status: "idle", PinnedAt: &pinnedAt, PinOrderKey: "b", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "a-parent"}, CreatedAt: recentMs, UpdatedAt: recentMs},
-			{ID: "a-pinned-grandchild", Title: "Pinned Grandchild", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "a-pinned-child"}, CreatedAt: recentMs, UpdatedAt: recentMs},
+			{ID: "a-pinned-grandchild", Title: "Pinned Grandchild", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "a-pinned-child"}, CreatedAt: recentMs, UpdatedAt: recentMs},
 			// Settled child of A moves to Settled.
-			{ID: "a-settled-child", Title: "Settled Child", Status: "idle", SettledAt: &settledAt, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "a-parent"}, CreatedAt: recentMs, UpdatedAt: recentMs},
+			{ID: "a-settled-child", Title: "Settled Child", Status: "idle", SettledAt: &settledAt, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "a-parent"}, CreatedAt: recentMs, UpdatedAt: recentMs},
 
 			// Family P: pinned parent + running child stay together in Pinned.
 			{ID: "p-parent", Title: "Pinned Parent", Status: "idle", PinnedAt: &pinnedAt, PinOrderKey: "a", CreatedAt: recentMs, UpdatedAt: recentMs},
-			{ID: "p-child", Title: "Pinned Active Child", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "p-parent"}, CreatedAt: recentMs, UpdatedAt: recentMs},
+			{ID: "p-child", Title: "Pinned Active Child", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "p-parent"}, CreatedAt: recentMs, UpdatedAt: recentMs},
 
 			// Family S: settled parent + unsettled child -> child stays visible in Recents!
 			{ID: "s-parent", Title: "Settled Parent", Status: "idle", SettledAt: &settledAt, CreatedAt: recentMs, UpdatedAt: recentMs},
@@ -788,7 +818,7 @@ func TestSettledShelfRendersSessionsWithoutFolders(t *testing.T) {
 		motion:   int(kit.MotionOff),
 		sessions: []agentproto.Session{
 			{ID: "settled-parent", ProjectID: proj.ID, Title: "已完结父会话", Status: "idle", SettledAt: &settledAt, CreatedAt: baseMs - 60000, UpdatedAt: baseMs - 50000},
-			{ID: "settled-child", ProjectID: proj.ID, Title: "已完结子会话", Status: "idle", SettledAt: &settledAt, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "settled-parent"}, CreatedAt: baseMs - 40000, UpdatedAt: baseMs - 30000},
+			{ID: "settled-child", ProjectID: proj.ID, Title: "已完结子会话", Status: "idle", SettledAt: &settledAt, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "settled-parent"}, CreatedAt: baseMs - 40000, UpdatedAt: baseMs - 30000},
 		},
 	}
 	shelves := ShelfState{SettledExpanded: true}
@@ -840,10 +870,10 @@ func TestSidebarFamilyFolderRenderInteractionAndSnapshots(t *testing.T) {
 		motion:   int(kit.MotionOff),
 		sessions: []agentproto.Session{
 			{ID: "parent-mob", ProjectID: proj.ID, Title: "移动端功能设计与优化", Branch: "main", Status: "idle", CreatedAt: baseMs - 60000, UpdatedAt: baseMs - 10000},
-			{ID: "wt1", ProjectID: proj.ID, Title: "Mobile WT1: 3-Tab Home Dock", Branch: "feat/wt1", Status: "running", TurnStartedAt: &baseMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-mob"}, CreatedAt: baseMs - 28000, UpdatedAt: baseMs},
-			{ID: "wt2", ProjectID: proj.ID, Title: "Mobile WT2: Thread Nav & Split", Branch: "feat/wt2", Status: "running", TurnStartedAt: &baseMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-mob"}, CreatedAt: baseMs - 27000, UpdatedAt: baseMs},
-			{ID: "wt3", ProjectID: proj.ID, Title: "Mobile WT3: In-Thread PiP", Branch: "feat/wt3", Status: "running", TurnStartedAt: &baseMs, PendingCount: 1, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-mob"}, CreatedAt: baseMs - 25000, UpdatedAt: baseMs},
-			{ID: "wt4", ProjectID: proj.ID, Title: "Mobile WT4: Theme Cards & Specs", Branch: "feat/wt4", Status: "idle", HasUnread: true, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent-mob"}, CreatedAt: baseMs - 23000, UpdatedAt: baseMs},
+			{ID: "wt1", ProjectID: proj.ID, Title: "Mobile WT1: 3-Tab Home Dock", Branch: "feat/wt1", Status: "running", TurnStartedAt: &baseMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-mob"}, CreatedAt: baseMs - 28000, UpdatedAt: baseMs},
+			{ID: "wt2", ProjectID: proj.ID, Title: "Mobile WT2: Thread Nav & Split", Branch: "feat/wt2", Status: "running", TurnStartedAt: &baseMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-mob"}, CreatedAt: baseMs - 27000, UpdatedAt: baseMs},
+			{ID: "wt3", ProjectID: proj.ID, Title: "Mobile WT3: In-Thread PiP", Branch: "feat/wt3", Status: "running", TurnStartedAt: &baseMs, PendingCount: 1, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-mob"}, CreatedAt: baseMs - 25000, UpdatedAt: baseMs},
+			{ID: "wt4", ProjectID: proj.ID, Title: "Mobile WT4: Theme Cards & Specs", Branch: "feat/wt4", Status: "idle", HasUnread: true, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent-mob"}, CreatedAt: baseMs - 23000, UpdatedAt: baseMs},
 
 			{ID: "hist-parent", ProjectID: proj.ID, Title: "重构计划", Branch: "main", Status: "idle", CreatedAt: baseMs - 120000, UpdatedAt: baseMs - 90000},
 			{ID: "hist-fork", ProjectID: proj.ID, Title: "重构计划 · 分支方案", Branch: "feat/alt", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "hist-parent"}, CreatedAt: baseMs - 110000, UpdatedAt: baseMs - 100000},
@@ -951,7 +981,7 @@ func TestSidebarRecentsChildClickAnchorsFamilyAndPhoneRunningFilter(t *testing.T
 		motion:   int(kit.MotionOff),
 		sessions: []agentproto.Session{
 			{ID: "fam-a", ProjectID: proj.ID, Title: "Parent A", Status: "idle", CreatedAt: baseMs - 60000, UpdatedAt: baseMs - 50000},
-			{ID: "fam-a-ch", ProjectID: proj.ID, Title: "Unread Child", Status: "idle", HasUnread: true, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "fam-a"}, CreatedAt: baseMs - 45000, UpdatedAt: baseMs - 40000},
+			{ID: "fam-a-ch", ProjectID: proj.ID, Title: "Unread Child", Status: "idle", HasUnread: true, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "fam-a"}, CreatedAt: baseMs - 45000, UpdatedAt: baseMs - 40000},
 			{ID: "fam-b", ProjectID: proj.ID, Title: "Parent B", Status: "idle", CreatedAt: baseMs - 10000, UpdatedAt: baseMs - 10000},
 		},
 	}
@@ -1011,7 +1041,7 @@ func TestSidebarDragSessionGroupingAndRemoval(t *testing.T) {
 			{ID: "stand-2", ProjectID: projLocal.ID, Title: "独立任务二", Branch: "main", Status: "idle", CreatedAt: baseMs - 35000, UpdatedAt: baseMs - 15000},
 			{ID: "@host:game/sess-remote", ProjectID: projRemote.ID, Title: "远程游戏会话", Branch: "game", Status: "idle", CreatedAt: baseMs - 30000, UpdatedAt: baseMs - 20000},
 			{ID: "root-b", ProjectID: projLocal.ID, Title: "目标文件夹", Branch: "main", Status: "idle", CreatedAt: baseMs - 60000, UpdatedAt: baseMs - 25000},
-			{ID: "b-child", ProjectID: projLocal.ID, Title: "已有子项", Branch: "feat/b", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "root-b"}, CreatedAt: baseMs - 55000, UpdatedAt: baseMs - 26000},
+			{ID: "b-child", ProjectID: projLocal.ID, Title: "已有子项", Branch: "feat/b", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "root-b"}, CreatedAt: baseMs - 55000, UpdatedAt: baseMs - 26000},
 		},
 	}
 	shelves := ShelfState{}
@@ -1234,9 +1264,9 @@ func TestSidebarFamilyMenuMarkAllRead(t *testing.T) {
 		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
 		sessions: []agentproto.Session{
 			{ID: "p-read", ProjectID: "proj-1", Title: "Read Parent", Status: "idle", UpdatedAt: recentMs},
-			{ID: "c-unread", ProjectID: "proj-1", Title: "Unread Child", Status: "idle", HasUnread: true, UpdatedAt: recentMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "p-read"}},
+			{ID: "c-unread", ProjectID: "proj-1", Title: "Unread Child", Status: "idle", HasUnread: true, UpdatedAt: recentMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "p-read"}},
 			{ID: "p-run", ProjectID: "proj-1", Title: "Running Parent", Status: "running", UpdatedAt: recentMs},
-			{ID: "c-run-unread", ProjectID: "proj-1", Title: "Running Child Unread", Status: "idle", HasUnread: true, UpdatedAt: recentMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "p-run"}},
+			{ID: "c-run-unread", ProjectID: "proj-1", Title: "Running Child Unread", Status: "idle", HasUnread: true, UpdatedAt: recentMs, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "p-run"}},
 			{ID: "stand-read", ProjectID: "proj-1", Title: "Standalone Read", Status: "idle", UpdatedAt: recentMs},
 		},
 	}

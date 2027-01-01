@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"kong/internal/agentproto"
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
@@ -83,21 +81,5 @@ func TestUIReloadKeepsThePaneAgent(t *testing.T) {
 	pv = a.chatCtrl().State.EnsurePaneView(parentBlockID)
 	if pv.PickerUI.EngineOverride != agentproto.EngineClaude || pv.PickerUI.ModelOverride != "claude-opus-5-5" {
 		t.Fatalf("reload kept the model but not the agent: engine=%q model=%q", pv.PickerUI.EngineOverride, pv.PickerUI.ModelOverride)
-	}
-}
-
-func TestSideChatPickerDoesNotOfferOrchestration(t *testing.T) {
-	_, a, tt, _, parent, parentBlockID := newM2AppHarness(t, nil)
-	sub, _ := openDraftSideChat(t, a, parent, parentBlockID)
-	pv := a.chatCtrl().State.EnsurePaneView(sub.ID)
-	pv.PickerUI.ModelPickerOpen = true
-	pv.PickerUI.ModelListOpen = true
-	tt.Frame()
-	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().ComposerEngineCodex()); !ok {
-		t.Fatal("picker is not open")
-	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().ComposerPickerOrchestration()); ok {
-		t.Fatal("a side chat cannot run orchestration, so it must not be offered")
 	}
 }

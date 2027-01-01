@@ -236,6 +236,10 @@ func (k *ink) avatar(n *node, cx, cy, r, a float32) {
 		kind, _ := d.ctl.kindOf(k.b.kept(d), n.Own)
 		plain(markIcon(kind.Mark))
 	default:
+		if len(n.team) > 0 {
+			k.character(n.team[0].look, cx, cy, r, a)
+			return
+		}
 		engine := k.b.engineOf(n)
 		if engine == "" {
 			plain(kit.MobileBotsIcon)
@@ -385,7 +389,7 @@ func (k *ink) face(n *node, rect ui.Rect, z float32, state string) {
 		c.chip(kit.IconRef{}, news, d.p.Accent)
 	}
 	k.text(x+56*z, y+10*z, k.fit(name, nameSize, kit.WeightStrong, "", c.right-(x+56*z)), nameSize, kit.WeightStrong, title.Alpha(near))
-	if len(n.hive()) > 0 {
+	if len(n.team) > 0 {
 		k.hiveLine(n, faceLine{x: x + 56*z, y: y + 31*z, room: w - 68*z, size: whoSize, color: sub.Alpha(near)}, z, near*dim)
 	} else {
 		k.text(x+56*z, y+31*z, k.fit(b.who(n, d), whoSize, kit.WeightRegular, "", w-68*z), whoSize, kit.WeightRegular, sub.Alpha(near))
@@ -443,26 +447,18 @@ func (b *board) who(n *node, d *pen) string {
 	tx := d.tx
 	switch n.Kind {
 	case agentproto.FlowNodeAgent, agentproto.FlowNodeReview:
-		hive := len(n.hive())
-		if n.Who != nil && n.Who.Same != "" && hive == 0 {
-			if same := b.node(n.Who.Same); same != nil {
-				return tx.FlowWhoSame(say(tx, same.Name))
-			}
-		}
-		agent := kit.EngineName(b.engineOf(n))
-		if b.engineOf(n) == "" {
-			agent = tx.FlowWhoRunAgent()
-		}
-		at := b.placeWord(d, b.worksOn(n))
+		agent, at := b.agentName(d, n), b.placeWord(d, b.worksOn(n))
 		switch {
+		case len(n.team) > 0:
+			return tx.FlowWhoLeads(n.team[0].name, len(n.team))
+		case n.Who != nil && b.node(n.Who.Same) != nil:
+			return agent // that chat is where it is
 		case n.Kind == agentproto.FlowNodeReview && at != "":
-			return withPlace(agent, at) // another computer is another chat too
+			return kit.JoinWords(agent, at) // another computer is another chat too
 		case n.Kind == agentproto.FlowNodeReview:
 			return tx.FlowWhoReview(agent)
-		case hive > 0:
-			return tx.FlowWhoLeads(agent, hive+1)
 		}
-		return withPlace(agent, at)
+		return kit.JoinWords(agent, at)
 	case agentproto.FlowNodeCheck:
 		return tx.FlowWhoKong()
 	case agentproto.FlowNodeAsk:
@@ -510,7 +506,7 @@ func (b *board) does(n *node, d *pen) (line string, mono bool) {
 			return firstLine(n.Script.Words), false
 		}
 	}
-	return firstLine(say(d.tx, n.Work)), false
+	return plainLine(say(d.tx, n.Work)), false
 }
 
 // exits are the ways out of a node other than straight on: each hangs on the

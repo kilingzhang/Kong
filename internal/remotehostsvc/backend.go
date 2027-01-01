@@ -26,6 +26,8 @@ type backend struct {
 	workers   sync.WaitGroup
 	closeOnce sync.Once
 	closeErr  error
+
+	presence presence
 }
 
 type encodeOutput struct {
@@ -62,7 +64,7 @@ func New() (kongproto.RemoteHostBackend, error) {
 
 func newBackend(service remotehost.Service) *backend {
 	setActiveSecurityService(service)
-	return &backend{service: service, outputs: make(map[remotehost.CaptureOptions]*encodeOutput)}
+	return &backend{service: service, outputs: make(map[remotehost.CaptureOptions]*encodeOutput), presence: presence{since: time.Now()}}
 }
 
 func (b *backend) Info(ctx context.Context) (kongproto.RemoteHostInfo, error) {
@@ -391,7 +393,25 @@ func (b *backend) SendInput(ctx context.Context, events []kongproto.RemoteHostIn
 	for _, event := range events {
 		input = append(input, remotehost.InputEvent(event))
 	}
-	return backendError(b.service.SendInput(ctx, input))
+	return b.asKong(ctx, func() error { return b.service.SendInput(ctx, input) })
+}
+
+// DropFiles drops files of this computer on a place of a display.
+func (b *backend) DropFiles(ctx context.Context, paths []string, displayID uint32, x, y float64) (kongproto.RemoteHostFileDrop, error) {
+	var drop remotehost.FileDrop
+	err := b.asKong(ctx, func() error {
+		var err error
+		drop, err = b.service.DropFiles(ctx, paths, displayID, x, y)
+		return err
+	})
+	return kongproto.RemoteHostFileDrop(drop), err
+}
+
+// TextField tells whether typed text goes into a text field now, and where on
+// the display its next letter shows.
+func (b *backend) TextField(ctx context.Context, displayID uint32) (kongproto.RemoteHostTextField, error) {
+	field, err := b.service.TextField(ctx, displayID)
+	return kongproto.RemoteHostTextField(field), backendError(err)
 }
 
 func (b *backend) ReleaseInput() error { return backendError(b.service.ReleaseInput()) }
@@ -561,7 +581,7 @@ func (b *backend) DeleteUnlockPassword(ctx context.Context, account string) erro
 }
 
 func (b *backend) UnlockWithPassword(ctx context.Context, password string) error {
-	return backendError(b.service.UnlockWithPassword(ctx, password))
+	return b.asKong(ctx, func() error { return b.service.UnlockWithPassword(ctx, password) })
 }
 
 func (b *backend) LockScreen(ctx context.Context) error {
@@ -600,6 +620,8 @@ func backendError(err error) error {
 			return kongproto.RemoteHostAPIError(nativeError.Code, "The target is protected or does not accept this action.")
 		case kongproto.ErrCodeTargetNotFound:
 			return kongproto.RemoteHostAPIError(nativeError.Code, "The desktop target is no longer available.")
+		case kongproto.ErrCodePasswordWrong:
+			return kongproto.RemoteHostAPIError(nativeError.Code, "The password is wrong.")
 		}
 	}
 	if errors.Is(err, errors.ErrUnsupported) {

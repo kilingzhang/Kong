@@ -26,14 +26,20 @@ import (
 const botUsageKeepDays = 90
 
 // botTurnOwner says who a settled turn of a bot's session counts under, and
-// for a routine which one.
+// for a routine or a piece of the bot's own work which one.
 func (s *Service) botTurnOwner(sess agentproto.Session, outcome TurnOutcome) (kind, owner string) {
 	if !sess.IsBotChat() {
 		if sess.Helper != nil && sess.Helper.RoutineID != "" {
 			return agentproto.BotUsageRoutine, sess.Helper.RoutineID
 		}
+		if sess.Helper != nil && sess.Helper.WorkID != "" {
+			return agentproto.BotUsageOwnWork, sess.Helper.WorkID
+		}
 		if routine := s.flowRoutineOf(sess); routine != "" {
 			return agentproto.BotUsageRoutine, routine
+		}
+		if sess.Helper != nil && !sess.Helper.ForUser {
+			return agentproto.BotUsageUpkeep, ""
 		}
 		return agentproto.BotUsageWork, ""
 	}
@@ -106,6 +112,9 @@ func (s *Service) BotUsage(in agentproto.BotUsageInput) agentproto.BotUsageResul
 	s.bots.mu.Lock()
 	for id, r := range s.bots.routines {
 		names[id] = r.Routine.Name
+	}
+	for id, w := range s.bots.own.pieces {
+		names[id] = w.Title
 	}
 	s.bots.mu.Unlock()
 	for _, r := range rows {

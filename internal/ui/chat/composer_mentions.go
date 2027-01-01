@@ -75,17 +75,18 @@ func (a *Controller) agentResolvePaneClaudeExtras(blk *kit.UIBlock, pv *PaneView
 // pane engine pick is included separately; cross-engine picks on started sessions are staged as the
 // session's PendingSelection so backend-driven continuations also follow the latest choice.
 func (a *Controller) agentSyncSessionSelectionIfEligible(blk *kit.UIBlock, pv *PaneView) {
-	a.agentSyncSessionSelectionWithEngine(blk, pv, false)
+	a.agentSyncSessionSelectionWithEngine(blk, pv, false, false)
 }
 
 // agentSyncSessionSelectionExplicitEngine persists the picker exactly as shown,
 // including an engine pick that matches the live engine, so a staged
 // PendingSelection is cancelled instead of silently surviving.
-func (a *Controller) agentSyncSessionSelectionExplicitEngine(blk *kit.UIBlock, pv *PaneView) {
-	a.agentSyncSessionSelectionWithEngine(blk, pv, true)
+// nextTurn leaves the running turn as it is.
+func (a *Controller) agentSyncSessionSelectionExplicitEngine(blk *kit.UIBlock, pv *PaneView, nextTurn bool) {
+	a.agentSyncSessionSelectionWithEngine(blk, pv, true, nextTurn)
 }
 
-func (a *Controller) agentSyncSessionSelectionWithEngine(blk *kit.UIBlock, pv *PaneView, engineExplicit bool) {
+func (a *Controller) agentSyncSessionSelectionWithEngine(blk *kit.UIBlock, pv *PaneView, engineExplicit, nextTurn bool) {
 	if a == nil || blk == nil || pv == nil || blk.SessionID == "" {
 		return
 	}
@@ -117,6 +118,7 @@ func (a *Controller) agentSyncSessionSelectionWithEngine(blk *kit.UIBlock, pv *P
 		ContextWindow:      ctxWin,
 		AlwaysThinking:     alwaysThink,
 		Ultracode:          ultraPtr,
+		NextTurn:           nextTurn,
 	})
 }
 
@@ -180,6 +182,9 @@ func (a *Controller) agentSetSessionSelectionFull(sessionID string, upd agentpro
 		if upd.Ultracode != nil {
 			params["ultracode"] = *upd.Ultracode
 		}
+		if upd.NextTurn {
+			params["next_turn"] = true
+		}
 		var out struct {
 			Session agentproto.Session        `json:"session"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
@@ -222,6 +227,9 @@ func (a *Controller) reconcilePaneSelectionAfterSessionUpdate(blockID string, up
 			if sv.SavedPane.SavedEffortOverride != "" && sv.SavedPane.SavedEffortOverride == target.Effort {
 				sv.SavedPane.SavedEffortOverride = ""
 			}
+			if agentproto.IsFastTier(sv.SavedPane.SavedServiceTierOverride) == agentproto.IsFastTier(target.ServiceTier) {
+				sv.SavedPane.SavedServiceTierOverride = ""
+			}
 		}
 	}
 	if blockID == "" {
@@ -247,6 +255,9 @@ func (a *Controller) reconcilePaneSelectionAfterSessionUpdate(blockID string, up
 		}
 		if pv.PickerUI.EffortOverride != "" && pv.PickerUI.EffortOverride == target.Effort {
 			pv.PickerUI.EffortOverride = ""
+		}
+		if agentproto.IsFastTier(pv.PickerUI.ServiceTierOverride) == agentproto.IsFastTier(target.ServiceTier) {
+			pv.PickerUI.ServiceTierOverride = ""
 		}
 	}
 }
@@ -319,15 +330,6 @@ func (a *Controller) agentSubmitOrSteerModeWithSkip(blockID, prompt string, stee
 	}
 	if a.submitHive(blk, prompt) || a.submitFlow(blk, prompt) || a.submitAnswer(blk, prompt) {
 		return
-	}
-	// /orchestrator (/orc) commands forward to kongd's authoritative slash router whenever attached
-	// to a server or starting from a draft pane.
-	if orcAction, orcPlanner, orcExecutor, ok := a.Host.ParseOrchestratorCommand(prompt); ok {
-		if blk.SessionID != "" && !a.HasAttachedServerForSession(blk.SessionID) {
-			a.State.EnsurePaneView(blockID).Draft = ""
-			a.Host.HandleOrchestratorCommand(blockID, blk.SessionID, orcAction, orcPlanner, orcExecutor, OrchestrationIDOrchestrator)
-			return
-		}
 	}
 	pv := a.State.EnsurePaneView(blockID)
 	if pv.TransUI.Busy {

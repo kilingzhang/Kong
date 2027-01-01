@@ -95,6 +95,7 @@ func CaptureComposerDraftSnapshot(key string, pv *PaneView) agentchat.DraftSnaps
 		EngineOverride:           pv.PickerUI.EngineOverride,
 		ModelOverride:            pv.PickerUI.ModelOverride,
 		EffortOverride:           pv.PickerUI.EffortOverride,
+		ServiceTierOverride:      pv.PickerUI.ServiceTierOverride,
 		SandboxOverride:          pv.PickerUI.SandboxOverride,
 		ContextWindowOverride:    pv.PickerUI.ContextWindowOverride,
 		AlwaysThinkingOverride:   prefs.CloneBoolPtr(pv.AlwaysThinkingOverride),
@@ -143,6 +144,7 @@ func buildPersistedComposerDraftFromPane(key, sessionID, projectID string, pv *P
 		d.EngineOverride = pv.PickerUI.EngineOverride
 		d.ModelOverride = pv.PickerUI.ModelOverride
 		d.EffortOverride = pv.PickerUI.EffortOverride
+		d.ServiceTierOverride = pv.PickerUI.ServiceTierOverride
 		d.ContextWindowOverride = pv.PickerUI.ContextWindowOverride
 		d.AlwaysThinkingOverride = prefs.CloneBoolPtr(pv.AlwaysThinkingOverride)
 		d.UltracodeOverride = prefs.CloneBoolPtr(pv.UltracodeOverride)
@@ -168,6 +170,7 @@ func BuildPersistedComposerDraftFromSessionView(sessionID string, sv *SessionVie
 			EngineOverride:        sv.SavedPane.SavedEngineOverride,
 			ModelOverride:         sv.SavedPane.SavedModelOverride,
 			EffortOverride:        sv.SavedPane.SavedEffortOverride,
+			ServiceTierOverride:   sv.SavedPane.SavedServiceTierOverride,
 			SandboxOverride:       sv.SavedPane.SavedSandboxOverride,
 			ContextWindowOverride: sv.SavedPane.SavedContextWindowOverride,
 		},
@@ -195,6 +198,7 @@ func applyPersistedDraftFieldsToPane(d agentchat.PersistedDraft, pv *PaneView) {
 		}
 		pv.PickerUI.ModelOverride = d.ModelOverride
 		pv.PickerUI.EffortOverride = d.EffortOverride
+		pv.PickerUI.ServiceTierOverride = d.ServiceTierOverride
 		pv.PickerUI.ContextWindowOverride = d.ContextWindowOverride
 		pv.AlwaysThinkingOverride = prefs.CloneBoolPtr(d.AlwaysThinkingOverride)
 		pv.UltracodeOverride = prefs.CloneBoolPtr(d.UltracodeOverride)
@@ -262,6 +266,7 @@ func persistedDraftMatchesPane(_ string, d agentchat.PersistedDraft, pv *PaneVie
 		}
 		if d.ModelOverride != pv.PickerUI.ModelOverride ||
 			d.EffortOverride != pv.PickerUI.EffortOverride ||
+			d.ServiceTierOverride != pv.PickerUI.ServiceTierOverride ||
 			d.ContextWindowOverride != pv.PickerUI.ContextWindowOverride ||
 			!boolPtrValuesEqual(d.AlwaysThinkingOverride, pv.AlwaysThinkingOverride) ||
 			!boolPtrValuesEqual(d.UltracodeOverride, pv.UltracodeOverride) ||
@@ -297,6 +302,7 @@ func applyPersistedDraftToSessionView(d agentchat.PersistedDraft, sv *SessionVie
 	sv.SavedPane.SavedEngineOverride = d.EngineOverride
 	sv.SavedPane.SavedModelOverride = d.ModelOverride
 	sv.SavedPane.SavedEffortOverride = d.EffortOverride
+	sv.SavedPane.SavedServiceTierOverride = d.ServiceTierOverride
 	sv.SavedPane.SavedSandboxOverride = d.SandboxOverride
 	sv.SavedPane.SavedContextWindowOverride = d.ContextWindowOverride
 	sv.SavedPane.SavedAlwaysThinkingOverride = prefs.CloneBoolPtr(d.AlwaysThinkingOverride)

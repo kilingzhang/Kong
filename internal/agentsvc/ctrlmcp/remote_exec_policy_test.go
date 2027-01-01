@@ -20,8 +20,8 @@ func TestRemoteExecToolDeclaration(t *testing.T) {
 	defer func() { _ = gw.Close() }()
 
 	list := gw.ListCapabilities(agentproto.CapabilityListRequest{Domain: "remote"})
-	if len(list.Capabilities) != 1 {
-		t.Fatalf("expected exactly one remote capability, got %+v", list.Capabilities)
+	if len(list.Capabilities) != 2 || list.Capabilities[1].Name != ToolRemoteControl {
+		t.Fatalf("expected remote_exec and remote_control, got %+v", list.Capabilities)
 	}
 	decl := list.Capabilities[0]
 	if decl.Name != ToolRemoteExec || decl.Action != "exec" {

@@ -107,7 +107,7 @@ func (m *Module) openHive(ctx context.Context, id, visit string, lead agentproto
 		after, _ := lastHive(st, v)
 		hive, err = m.hives.Open(ctx, NodeHive{
 			Lead: lead, Title: st.Start().Name + " · " + node.Name, Goal: hiveGoal(st, v, m.notes(st, v)),
-			With: slices.Clone(node.Who.Hive), Shared: !st.Start().Worktree, After: after,
+			With: hiveAgents(st, node), Names: node.Who.Team(node.ID), NamesFrom: node.ID, Shared: !st.Start().Worktree, After: after,
 		})
 	}
 	_, wrote, werr := m.write(ctx, id, "", kong, func(cur *flow.State) ([]agentproto.FlowRecord, error) {
@@ -123,6 +123,19 @@ func (m *Module) openHive(ctx context.Context, id, visit string, lead agentproto
 		_ = m.hives.End(ctx, hive) // the run went elsewhere while it was opened
 	}
 	return wrote
+}
+
+// hiveAgents are the agents that do a node beside the one that leads.
+func hiveAgents(st *flow.State, node agentproto.FlowNode) []agentproto.FlowAgent {
+	with := slices.Clone(node.Who.Hive)
+	for i, a := range with {
+		if a.Agent == agentproto.FlowRunAgent {
+			if with[i] = st.Start().Who; a.Computer != "" {
+				with[i].Computer = a.Computer
+			}
+		}
+	}
+	return with
 }
 
 // lastHive is the last hive that did the node of a visit, and whether it did

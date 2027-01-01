@@ -2,17 +2,12 @@ package remotedesktop
 
 import (
 	"context"
-	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/locales"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -23,9 +18,6 @@ import (
 const (
 	rdDisplaysReturnEvery = 200 * time.Millisecond
 	rdDisplaysReturnWait  = 2 * time.Second
-
-	// rdFilesAtOnce is how many dropped files travel at the same time.
-	rdFilesAtOnce = 3
 )
 
 // remoteDesktopVirtualDisplayLogicalSize computes an aspect-matched logical
@@ -184,6 +176,15 @@ func hasKongVirtualDisplay(displays []kongproto.RemoteHostDisplay) bool {
 	return slices.ContainsFunc(displays, kongproto.RemoteHostDisplay.MadeByKong)
 }
 
+// forgetVirtualDisplay forgets the display that Kong made. The computer removes
+// it once nobody looks at it, and an app asked for on it is then not found.
+func forgetVirtualDisplay(st *remoteDesktopState) {
+	av := &st.avDisplay
+	av.virtualDisplayOn, av.virtualDisplayID = false, 0
+	av.virtualDisplayW, av.virtualDisplayH = 0, 0
+	av.virtualBaseW, av.virtualBaseH = 0, 0
+}
+
 // remoteDesktopDestroyVirtualAndSwitchDisplay tears down Kong's virtual display
 // before querying live displays so WindowServer display renumbering on headless
 // Macs never leaves Desktop Mode pinned to a stale display ID.
@@ -193,12 +194,7 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 	}
 	client := st.client
 	gen := st.gen
-	st.avDisplay.virtualDisplayOn = false
-	st.avDisplay.virtualDisplayID = 0
-	st.avDisplay.virtualDisplayW = 0
-	st.avDisplay.virtualDisplayH = 0
-	st.avDisplay.virtualBaseW = 0
-	st.avDisplay.virtualBaseH = 0
+	forgetVirtualDisplay(st)
 	st.avDisplay.virtualResizeGen++
 	if st.avDisplay.virtualResizeTimer != nil {
 		st.avDisplay.virtualResizeTimer.Stop()
@@ -325,12 +321,7 @@ func (r *Controller) remoteDesktopSelectDisplay(disp kongproto.RemoteHostDisplay
 			r.remoteDesktopDestroyVirtualAndSwitchDisplay(st, oldID, disp.ID)
 			return
 		}
-		st.avDisplay.virtualDisplayOn = false
-		st.avDisplay.virtualDisplayID = 0
-		st.avDisplay.virtualDisplayW = 0
-		st.avDisplay.virtualDisplayH = 0
-		st.avDisplay.virtualBaseW = 0
-		st.avDisplay.virtualBaseH = 0
+		forgetVirtualDisplay(st)
 		st.avDisplay.virtualResizeGen++
 		if st.avDisplay.virtualResizeTimer != nil {
 			st.avDisplay.virtualResizeTimer.Stop()
@@ -352,7 +343,7 @@ func (r *Controller) remoteDesktopDisableVirtualDisplay(force, showToast bool) {
 	if showToast {
 		r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastVirtualDisplayOff())
 	}
-	r.remoteDesktopDestroyVirtualAndSwitchDisplay(st, oldID, 0)
+	r.remoteDesktopDestroyVirtualAndSwitchDisplay(st, oldID, st.phone.screen)
 }
 
 func (r *Controller) remoteDesktopToggleVirtualDisplay() {
@@ -504,65 +495,6 @@ func (r *Controller) remoteDesktopRestoreDisplayModes() {
 	}()
 }
 
-func (r *Controller) remoteDesktopUploadDroppedFiles(paths []string) {
-	st := r.remoteDesktopState()
-	if st.client == nil || st.sessionID == "" || st.leaseID == "" || len(paths) == 0 {
-		return
-	}
-	client := st.client
-	sessionID := st.sessionID
-	leaseID := st.leaseID
-	gen := st.gen
-	// The other computer finds a free name for each file, and two of one name
-	// find the same when they come at once.
-	var saving sync.Mutex
-	send := func(path string) error {
-		ctx := context.Background()
-		uploaded, err := client.UploadAttachmentFile(ctx, path, filepath.Base(path), "application/octet-stream")
-		if err != nil {
-			return err
-		}
-		saving.Lock()
-		defer saving.Unlock()
-		return client.Call(ctx, "remotehost.file.save_desktop", map[string]any{
-			"session_id":  sessionID,
-			"lease_id":    leaseID,
-			"upload_path": uploaded,
-			"filename":    filepath.Base(path),
-		}, nil)
-	}
-	go func() {
-		var sent atomic.Int32
-		var sending sync.WaitGroup
-		free := make(chan struct{}, rdFilesAtOnce)
-		for _, p := range paths {
-			free <- struct{}{}
-			sending.Go(func() {
-				if send(p) == nil {
-					sent.Add(1)
-				}
-				<-free
-			})
-		}
-		sending.Wait()
-		r.remoteDesktopApply(gen, func(_ *remoteDesktopState) {
-			r.remoteDesktopShowToast(filesSentText(r.host.Msg(), int(sent.Load()), len(paths)))
-		})
-	}()
-}
-
-// filesSentText says how many of the dropped files are on the other desktop.
-func filesSentText(tx locales.Messages, sent, dropped int) string {
-	switch sent {
-	case 0:
-		return tx.RemoteDesktopDropFailed()
-	case dropped:
-		return fmt.Sprintf(tx.RemoteDesktopDropSent(), sent)
-	default:
-		return fmt.Sprintf(tx.RemoteDesktopDropSentSome(), sent, dropped)
-	}
-}
-
 func (r *Controller) remoteDesktopPullClipboardFromHost() {
 	r.remoteDesktopPullClipboardSession(r.remoteDesktopState())
 }
@@ -580,20 +512,6 @@ func (r *Controller) remoteDesktopPullClipboardSession(st *remoteDesktopState) {
 	}
 	stream := st.stream
 	go func() { _ = stream.RequestClipboard() }()
-}
-
-func (r *Controller) remoteDesktopSendRightClickAtCursor() {
-	st := r.remoteDesktopState()
-	if st.leaseID == "" || st.target.Kind != "display" {
-		return
-	}
-	st.leaseInput.lastClickAt = time.Now()
-	mods := remoteDesktopEventModifiers(st, 0)
-	r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
-		{Kind: "mouse_down", DisplayID: st.target.DisplayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "right", Clicks: 1, Modifiers: mods},
-		{Kind: "mouse_up", DisplayID: st.target.DisplayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "right", Clicks: 1, Modifiers: mods},
-	})
-	r.host.InvalidateAllWindows()
 }
 
 func (r *Controller) remoteDesktopSendKeyTap(key string, extraMods ...string) {

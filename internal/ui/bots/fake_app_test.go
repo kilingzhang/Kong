@@ -32,9 +32,14 @@ type fakeApp struct {
 	today  agentproto.BotTodayResult
 	memory agentproto.BotMemoriesResult
 	life   agentproto.BotLife
+	care   agentproto.BotInterestsView
+	gone   map[string]bool // chats that are on no computer any more
 	fail   map[string]error
 	calls  []string // method and parameters, without the lists and details it loads
-	bots   *agentchat.BotsController
+	// slow keeps calls in waiting until the test runs them.
+	slow    bool
+	waiting []func()
+	bots    *agentchat.BotsController
 	// signing is the app sign-in under way, and redirect where it comes back to.
 	signing  agentproto.BotAppSignInInput
 	redirect string
@@ -44,6 +49,7 @@ type fakeApp struct {
 	meeting        bool   // the chat without a Bot shows
 	opened         []string
 	work           []WorkSession
+	archivedWork   []WorkSession
 	workOpens      []string
 	workStops      []string
 	workMoves      []string
@@ -89,9 +95,15 @@ func (a *fakeApp) OpenPhotos(_ string, paths []string, index int) {
 }
 func (a *fakeApp) ConnectedServerIDs() []string { return a.ServerIDs() }
 func (a *fakeApp) ServerLabel(string) string    { return "Studio" }
-func (a *fakeApp) RunAgentRPC(fn func())        { fn() }
-func (a *fakeApp) PostUIUpdate(fn func())       { fn() }
-func (a *fakeApp) InvalidateAllWindows()        {}
+func (a *fakeApp) RunAgentRPC(fn func()) {
+	if a.slow {
+		a.waiting = append(a.waiting, fn)
+		return
+	}
+	fn()
+}
+func (a *fakeApp) PostUIUpdate(fn func()) { fn() }
+func (a *fakeApp) InvalidateAllWindows()  {}
 func (a *fakeApp) CallServerNode(_ context.Context, _, method string, params, out any) error {
 	method = strings.TrimPrefix(method, "agent.bots.")
 	if strings.HasPrefix(method, "agent.apps.") {
@@ -110,6 +122,11 @@ func (a *fakeApp) CallServerNode(_ context.Context, _, method string, params, ou
 	case *agentproto.BotMemoriesResult:
 		*out = a.memory
 		return nil
+	case *agentproto.BotInterestsView:
+		*out = a.care
+		return nil
+	case *agentproto.Interest:
+		*out = a.savedInterest(params.(agentproto.BotInterestSaveInput))
 	case *agentproto.BotLife:
 		*out = a.life
 		return nil
@@ -131,6 +148,22 @@ func (a *fakeApp) CallServerNode(_ context.Context, _, method string, params, ou
 	raw, _ := json.Marshal(params)
 	a.calls = append(a.calls, method+" "+string(raw))
 	return nil
+}
+
+// savedInterest is what in makes of the list, as its computer does it.
+func (a *fakeApp) savedInterest(in agentproto.BotInterestSaveInput) agentproto.Interest {
+	list := slices.Clone(a.care.Interests)
+	i := slices.IndexFunc(list, func(it agentproto.Interest) bool { return it.ID == in.ID })
+	if i < 0 {
+		i, list = len(list), append(list, agentproto.Interest{ID: "new", State: agentproto.InterestActive, BotID: in.BotID, ByUser: true})
+	}
+	for _, f := range []struct{ in, is *string }{{in.Subject, &list[i].Subject}, {in.About, &list[i].About}, {in.Kind, &list[i].Kind}, {in.State, &list[i].State}} {
+		if f.in != nil {
+			*f.is = *f.in
+		}
+	}
+	a.care.Interests = list
+	return list[i]
 }
 
 // savedRoutine is the routine in names, with what in changes.
@@ -213,9 +246,18 @@ func (a *fakeApp) OpenSession(id string) {
 	a.shown, a.meeting, a.opened = id, false, append(a.opened, id)
 }
 func (a *fakeApp) BotWorkSessions(_, _ string) []WorkSession { return slices.Clone(a.work) }
-func (a *fakeApp) OpenWorkSession(id string)                 { a.workOpens = append(a.workOpens, id) }
-func (a *fakeApp) OpenSessionAnywhere(id string)             { a.workOpens = append(a.workOpens, id) }
-func (a *fakeApp) StopWorkSession(id string)                 { a.workStops = append(a.workStops, id) }
+func (a *fakeApp) ArchivedBotWork(_, _ string, limit int) ([]WorkSession, int) {
+	return slices.Clone(a.archivedWork[:min(limit, len(a.archivedWork))]), len(a.archivedWork)
+}
+func (a *fakeApp) OpenWorkSession(id string) { a.workOpens = append(a.workOpens, id) }
+func (a *fakeApp) OpenSessionAnywhere(id string) bool {
+	if a.gone[id] {
+		return false
+	}
+	a.workOpens = append(a.workOpens, id)
+	return true
+}
+func (a *fakeApp) StopWorkSession(id string) { a.workStops = append(a.workStops, id) }
 func (a *fakeApp) SetWorkSessionShowInSessions(id string, show bool) {
 	a.workMoves = append(a.workMoves, fmt.Sprint(id, " ", show))
 	for i := range a.work {

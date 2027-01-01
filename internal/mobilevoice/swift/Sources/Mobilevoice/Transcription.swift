@@ -168,6 +168,133 @@ enum AppleSpeechAnalyzerEngine {
     }
 }
 
+// MARK: - Writing speech down while it is said
+
+/// Sound goes in as it is recorded, and the words so far come out.
+protocol LiveTranscript: AnyObject, Sendable {
+    func hear(_ buffer: AVAudioPCMBuffer)
+    /// No more sound comes. The complete words follow.
+    func finish()
+    func cancel()
+}
+
+/// What a LiveTranscript tells: the words so far, or why there are none.
+struct LiveTranscriptNews: Sendable {
+    var words: @Sendable (_ text: String, _ complete: Bool) -> Void
+    var failed: @Sendable (_ error: Error) -> Void
+}
+
+/// A recorded buffer on its way to the analyzer. Nobody else touches it.
+private struct SoundBox: @unchecked Sendable {
+    let buffer: AVAudioPCMBuffer
+}
+
+@available(iOS 26, macOS 26, *)
+final class AnalyzerTranscript: LiveTranscript, @unchecked Sendable {
+    private let sound: AsyncStream<SoundBox>.Continuation
+    private let work: Task<Void, Never>
+
+    init(candidates: [String], contextualTerms: [String], news: LiveTranscriptNews) {
+        // The stream keeps what is said while the speech model gets ready.
+        let (stream, continuation) = AsyncStream.makeStream(of: SoundBox.self)
+        sound = continuation
+        work = Task.detached(priority: .userInitiated) {
+            do {
+                try await Self.run(sound: stream, candidates: candidates, contextualTerms: contextualTerms, news: news)
+            } catch {
+                if !Task.isCancelled {
+                    news.failed(error)
+                }
+            }
+        }
+    }
+
+    func hear(_ buffer: AVAudioPCMBuffer) { sound.yield(SoundBox(buffer: buffer)) }
+    func finish() { sound.finish() }
+
+    func cancel() {
+        work.cancel()
+        sound.finish()
+    }
+
+    private static func run(sound: AsyncStream<SoundBox>, candidates: [String], contextualTerms: [String], news: LiveTranscriptNews) async throws {
+        let localeID = try await AppleSpeechAnalyzerEngine.prepare(candidates: candidates)
+        let transcriber = SpeechTranscriber(
+            locale: Locale(identifier: localeID),
+            transcriptionOptions: [],
+            reportingOptions: [.volatileResults, .fastResults],
+            attributeOptions: []
+        )
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let terms = sanitizedContextualTerms(contextualTerms)
+        if !terms.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = terms
+            try? await analyzer.setContext(context)
+        }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw AppleSpeechAnalyzerEngine.Failure.unavailable
+        }
+
+        let collector = Task { () throws -> String in
+            var settled: [String] = []
+            for try await result in transcriber.results {
+                let text = String(result.text.characters)
+                if result.isFinal {
+                    settled.append(text)
+                }
+                let open = result.isFinal ? [] : [text]
+                news.words(joinTranscriptSegments(settled + open, localeIdentifier: localeID), false)
+            }
+            return joinTranscriptSegments(settled, localeIdentifier: localeID)
+        }
+        let (input, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        do {
+            try await analyzer.start(inputSequence: input)
+            var converter: AVAudioConverter?
+            for await box in sound {
+                if converter?.inputFormat != box.buffer.format {
+                    converter = AVAudioConverter(from: box.buffer.format, to: format)
+                    converter?.primeMethod = .none
+                }
+                if let converter, let converted = convertSound(box.buffer, with: converter) {
+                    feed.yield(AnalyzerInput(buffer: converted))
+                }
+            }
+            feed.finish()
+            try Task.checkCancellation()
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            let words = try await collector.value
+            try Task.checkCancellation()
+            news.words(words, true)
+        } catch {
+            feed.finish()
+            collector.cancel()
+            await analyzer.cancelAndFinishNow()
+            throw error
+        }
+    }
+}
+
+func convertSound(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter) -> AVAudioPCMBuffer? {
+    let ratio = converter.outputFormat.sampleRate / max(1, buffer.format.sampleRate)
+    let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 32
+    guard let out = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity) else { return nil }
+    var given = false
+    var failure: NSError?
+    let status = converter.convert(to: out, error: &failure) { _, state in
+        if given {
+            state.pointee = .noDataNow
+            return nil
+        }
+        given = true
+        state.pointee = .haveData
+        return buffer
+    }
+    guard status != .error, failure == nil, out.frameLength > 0 else { return nil }
+    return out
+}
+
 func joinTranscriptSegments(_ segments: [String], localeIdentifier: String) -> String {
     let cleaned = segments.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     guard !cleaned.isEmpty else { return "" }

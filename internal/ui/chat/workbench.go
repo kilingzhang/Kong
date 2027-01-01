@@ -49,19 +49,15 @@ func (a *Controller) RenderWorkbenchSessionSwitcher(c *ui.Context, anchor ui.Ele
 
 	var recent []agentproto.Session
 	if projID != "" {
-		for _, s := range a.AgentVisibleSessions() {
-			if s.ArchivedAt != nil || s.IsHiddenChild() || s.ProjectID != projID {
-				continue
+		for s := range a.AgentRowSessions() {
+			if s.ProjectID == projID {
+				recent = append(recent, *s)
 			}
-			recent = append(recent, s)
 		}
 	} else {
-		for _, s := range a.AgentVisibleSessions() {
-			if s.ArchivedAt != nil || s.IsHiddenChild() {
-				continue
-			}
+		for s := range a.AgentRowSessions() {
 			if sSID, _ := kit.SplitServerEntityID(s.ProjectID); kit.NormalizeServerID(sSID) == sid {
-				recent = append(recent, s)
+				recent = append(recent, *s)
 			}
 		}
 	}
@@ -136,7 +132,7 @@ func (a *Controller) RenderWorkbenchSessionSwitcher(c *ui.Context, anchor ui.Ele
 						}
 						row.Children(func() {
 							if sess.HasActiveWork() {
-								ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(p.Accent)
+								kit.RenderStatusDot(c, 6, p.Accent)
 							}
 							ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
 								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

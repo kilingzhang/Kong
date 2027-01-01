@@ -170,7 +170,7 @@ func (d *pen) panelMarks(c *ui.Context, b *board, n *node) {
 			}
 			seen[words] = true
 			ui.Row(c.Key(i)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Box(c.Key("dot")).Size(5, 5).Radius(2.5).Margin(6, 0, 0, 2).Background(tone).Shrink(0)
+				kit.RenderStatusDot(c.Key("dot"), 6, tone).Margin(6, 0, 0, 2)
 				d.text(c, words, kit.FontLabel, kit.WeightRegular, tone.Mix(d.p.Text, .45)).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0)
 			})
 		}
@@ -232,7 +232,7 @@ func (d *pen) panelTold(c *ui.Context, b *board, n *node) {
 			title = d.tx.FlowPanelAsks()
 		}
 		d.part(c, "work", title, func() {
-			d.text(c, work, kit.FontBody, kit.WeightRegular, d.p.Text).LineHeight(1.5).Selectable()
+			kit.MarkdownText(c, work, kit.MarkdownThemeOf(d.ctl.host, c, kit.MarkdownNotes, kit.FontBody)).FillWidth()
 		})
 	}
 	d.panelHive(c, b, n)
@@ -300,7 +300,7 @@ func (d *pen) condRow(c *ui.Context, b *board, place string, cond agentproto.Flo
 				case cond.Kind == agentproto.FlowFactCommand:
 					kit.TerminalIcon.DrawView(c, 12, d.tones.Tertiary, sfsymbols.Medium, true)
 				default:
-					ui.Box(c.Key("dot")).Size(5, 5).Radius(2.5).Background(d.tones.Tertiary)
+					kit.RenderStatusDot(c.Key("dot"), 6, d.tones.Tertiary)
 				}
 			})
 			if means := commandMeans(d.tx, cond); means != "" {
@@ -522,7 +522,7 @@ func (d *pen) visitRow(c *ui.Context, b *board, n *node, v agentproto.FlowVisit)
 		}
 		for i, f := range v.Findings {
 			ui.Row(c.Key(i)).FillWidth().Gap(7).AlignItems(ui.Start).Children(func() {
-				ui.Box(c.Key("dot")).Size(5, 5).Radius(2.5).Margin(6, 0, 0, 2).Background(d.st.Pending).Shrink(0)
+				kit.RenderStatusDot(c.Key("dot"), 6, d.st.Pending).Margin(6, 0, 0, 2)
 				d.text(c, agentproto.PlainDigestText(b.finding(d.tx, f, false)), kit.FontLabel, kit.WeightRegular, d.p.Text).LineHeight(1.45).Grow(1).Basis(0).MinWidth(0).MaxLines(10).Selectable()
 				if n.Kind == agentproto.FlowNodeReview && (n.visit != nil && n.visit.ID == v.ID || b.filed(f)) {
 					d.fileMark(c, b, f)
@@ -540,9 +540,7 @@ func (d *pen) visitRow(c *ui.Context, b *board, n *node, v agentproto.FlowVisit)
 		if s := v.Session; s != nil {
 			ref := *s
 			d.ghost(c, "open", chatIcon, d.openWord(&v), d.tones.Secondary).AlignSelf(ui.Start).Margin(0, 0, 0, -6).OnClick(func() {
-				if !d.ctl.host.OpenChat(b.entry.ServerID, ref) {
-					d.ctl.host.QueueToast("info", d.tx.FlowSessionGone(), "")
-				}
+				d.ctl.host.OpenChat(b.entry.ServerID, ref)
 			})
 		}
 	})

@@ -93,20 +93,6 @@ type BotRoomCardOpts struct {
 	Fade     bool // the bot has just opened it
 }
 
-// OrchestratorTopStripOpts configures rendering the orchestrator top strip.
-type OrchestratorTopStripOpts struct {
-	Palette          kit.Palette
-	Tones            kit.AgentTones
-	Tx               locales.Messages
-	BlockID          string
-	SessionID        string
-	ViewStatus       string
-	SessStatus       string
-	HasItemsOrEvents bool
-	MessageCount     int
-	Orc              *agentproto.OrchestratorState
-}
-
 // ChatHostOfflineStripOpts configures the remote host offline status strip.
 type ChatHostOfflineStripOpts struct {
 	Palette       kit.Palette
@@ -142,19 +128,13 @@ type ThreadDetailsPort interface {
 	RenderTDResidentOverlay(c *ui.Context, opts TDResidentOverlayOpts)
 }
 
-// OrchestratorPort bridges chat to the sibling internal/ui/orchestrator package.
-type OrchestratorPort interface {
-	RenderOrchestratorTopStrip(c *ui.Context, opts OrchestratorTopStripOpts)
-	ParseOrchestratorCommand(prompt string) (action, plannerSlot, executorSlot string, ok bool)
-	HandleOrchestratorCommand(blockID, sessionID, action, plannerSlot, executorSlot, orchID string)
-	ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, fallbackTitle, fallbackDetail string) (title, detail string)
-	EnsureOrchestratorSplitOpen(chatBlockID, sessionID string) string
-	MaybeAutoOpenOrchestratorSplit(sessionID string)
-}
-
 // BrowserTranslationPort bridges chat to the sibling internal/ui/browser and translation hooks.
 type BrowserTranslationPort interface {
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
+	// HeldKeys are the modifier keys held, and WebLinkWorksOutside reports
+	// whether an address named on serverID opens in this computer's browser.
+	HeldKeys() ui.Modifiers
+	WebLinkWorksOutside(serverID, rawURL string) bool
 	RecordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string)
 	SelectionTranslationTargetNode(blk *kit.UIBlock, pv *PaneView, sessionID string) string
 }

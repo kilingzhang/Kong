@@ -108,6 +108,9 @@ func roomMemberStarter(svc *agentsvc.Service) room.MemberStarter {
 			SpawnedBy:   agentproto.SessionRef{Device: opener.Computer, SessionID: opener.ID},
 			Issue:       opener.Issue,
 		}
+		if opener.ID == "" {
+			in.SpawnedBy = opener.Home
+		}
 		if in.BotID != "" { // a chat names the bot's computer when that is not its own
 			in.BotHost = cmp.Or(in.BotHost, opener.Computer)
 		}

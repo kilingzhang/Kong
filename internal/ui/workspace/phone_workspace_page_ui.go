@@ -200,6 +200,22 @@ func (w *Controller) renderPhoneWorkspaceBodyHost(
 	})
 }
 
+// closeLeftPhonePanel closes the workspace the user went back from, once it is
+// out of sight, if nothing is open in it.
+func (w *Controller) closeLeftPhonePanel(nav *phoneWorkspacePageNavState, shows *kit.UIBlock) {
+	left := w.PhoneShell.leftPanel
+	if left == "" || nav.animating {
+		return
+	}
+	w.PhoneShell.leftPanel = ""
+	if shows != nil && shows.ID == left {
+		return // the user came back to it
+	}
+	if rp := w.RightPanels[left]; rp == nil || len(rp.Surfaces) == 0 {
+		w.CloseEmptyRightPanel(left)
+	}
+}
+
 func (w *Controller) renderPhoneWorkspacePageStack(c *ui.Context, host ui.Element, args phoneWorkspacePageArgs) {
 	wl := w.EnsureLayout()
 	win := wl.ActiveWindow()
@@ -207,6 +223,7 @@ func (w *Controller) renderPhoneWorkspacePageStack(c *ui.Context, host ui.Elemen
 	open := activeRP != nil
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c) || c.Instant()
 	nav, pos := w.advancePhoneWorkspacePageNav(c, host, wl, activeRP, disableMotion)
+	w.closeLeftPhonePanel(nav, activeRP)
 	w.PhoneShell.NavAnimating = nav.animating || nav.popOffset.X > 0.5 || kit.AbsF(w.NavB.PhoneRootPopOffset.X) > 0.5
 
 	if !open && !nav.animating {
@@ -229,7 +246,7 @@ func (w *Controller) renderPhoneWorkspacePageStack(c *ui.Context, host ui.Elemen
 		}
 		threadEl := args.RenderThread(nav.pushing)
 		if threadEl.Valid() {
-			threadEl.Cache().Translate(-args.WindowW*0.22*pos, 0)
+			threadEl.Cache().Translate(-args.WindowW*kit.PageBelowShift*pos, 0)
 		}
 		ui.Box(c.Key("phone-ws-page-scrim")).Absolute().Fill().ZIndex(3).
 			Background(ui.RGBA(0, 0, 0, 0.16*pos)).IgnoreInput(true)
@@ -327,7 +344,7 @@ func (w *Controller) renderPhoneWorkspacePageInteractive(
 	if popFrac > 0.005 {
 		threadEl := args.RenderThread(true)
 		if threadEl.Valid() {
-			threadEl.Cache().Translate(-args.WindowW*0.22*(1-popFrac), 0)
+			threadEl.Cache().Translate(-args.WindowW*kit.PageBelowShift*(1-popFrac), 0)
 		}
 		ui.Box(c.Key("phone-ws-page-scrim")).Absolute().Fill().ZIndex(3).
 			Background(ui.RGBA(0, 0, 0, 0.16*(1-popFrac))).IgnoreInput(true)
@@ -417,7 +434,7 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 					if sc.HasActiveWork() {
 						ui.Row(c).Height(20).Padding(0, 7).Radius(10).Gap(4).AlignItems(ui.Center).
 							Background(p.AccentContainer).Shrink(0).Children(func() {
-							ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
+							kit.RenderStatusDot(c, 6, p.Accent)
 							ui.Text(c, tx.SidebarWorkingShelf()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
 						})
 					}

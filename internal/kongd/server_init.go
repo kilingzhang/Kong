@@ -278,6 +278,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 		s.agent.SetBotComputers(agentsvc.BotComputers{
 			Find: s.findBotComputer, Access: s.botAccessElsewhere, HasPrimary: s.primaryBotElsewhere,
 			Digest: s.sessionDigestElsewhere, PutDigest: s.putSessionDigestElsewhere,
+			Words: s.userWordsElsewhere, Interests: s.interestsElsewhere,
 		})
 		s.agent.SetTurnPromptTransform(func(ctx context.Context, sessionID, engine, prompt string, skipTranslation bool) (string, bool, error) {
 			if s.translator == nil {

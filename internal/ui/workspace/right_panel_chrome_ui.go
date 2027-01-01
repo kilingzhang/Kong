@@ -7,6 +7,17 @@ import (
 	"kong/internal/ui/kit"
 )
 
+// gitSummary returns the git state of a folder. While a phone page slides it is
+// the one known already: a look at the folder that ends on the way would change
+// the page as it moves.
+func (w *Controller) gitSummary(sid, root string) kongrpc.FSGitSummaryOutput {
+	if w.PhoneShell.NavAnimating {
+		return w.host.LastGitSummary(sid, root, "HEAD")
+	}
+	sum, _, _ := w.host.GitSummary(sid, root, "HEAD", false)
+	return sum
+}
+
 func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts RightPanelBlockOpts) {
 	t, p, m, fadeContent, contentPaneW, reserveTitleBarRight :=
 		opts.Theme, opts.Pal, opts.Met, opts.FadeContent, opts.ContentPaneW, opts.ReserveTitleBarRgt
@@ -21,9 +32,9 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 	ownerChat := w.ResolveRightPanelOwnerChat(wl, blk)
 	sid, root, _, hasProj := w.resolveRightPanelContext(wl, blk, ownerChat)
 	var sum kongrpc.FSGitSummaryOutput
-	if root != "" && !w.PhoneShell.NavAnimating {
-		sum, _, _ = w.host.GitSummary(sid, root, "HEAD", false)
-		if sum.IsRepo && sum.CodeHost != "" {
+	if root != "" {
+		sum = w.gitSummary(sid, root)
+		if sum.IsRepo && sum.CodeHost != "" && !w.PhoneShell.NavAnimating {
 			rp := w.EnsureRightPanelPane(blk.ID)
 			w.ensureRightPanelPRs(blk.ID, rp, sid, root, false)
 		}
@@ -106,7 +117,7 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 
 	rootCol := ui.Column(c.Key("right-panel-" + blk.ID)).Fill().MinWidth(0).MinHeight(0)
 	if fadeContent {
-		rootCol.Opacity(0.75)
+		kit.DimPane(c, rootCol, 0.75)
 	}
 	rootCol.Children(func() {
 		if !rc.flags.barLow {

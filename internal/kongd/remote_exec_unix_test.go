@@ -23,7 +23,7 @@ func TestRunRemoteExecTimeoutKillsProcessGroup(t *testing.T) {
 		in.TimeoutMs = 1000
 	})
 	started := time.Now()
-	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv())
+	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv(), nil)
 	if err != nil {
 		t.Fatalf("a timed-out run must not be an error: %v", err)
 	}

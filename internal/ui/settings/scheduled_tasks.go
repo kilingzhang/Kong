@@ -115,17 +115,17 @@ type SchedTaskEditorModalState struct {
 	EditorSaveSeq uint64
 	// EditorErr is why it is not saved. After the user tried to, it is what is
 	// wrong with the draft, until that is put right.
-	EditorErr string
-	tried     bool
-	goTo      draftPart // where the window goes next
-	// begun is set once the prompt shows from its start.
-	begun        bool
+	EditorErr    string
+	tried        bool
+	goTo         draftPart // where the window goes next
 	EditorScroll ui.ScrollState
+	RunsMore     int // how many times the user asked for more of the runs
 	Draft        ScheduledTaskDraft
 	Picker       kit.ModelPickerUI
 	// checks are the checks of a webhook that are open, by their part.
-	checks        map[draftPart]bool
-	title, prompt ui.Ref
+	checks map[draftPart]bool
+	title  ui.Ref
+	prompt kit.MarkdownField
 }
 
 type SchedTaskDeliveriesModalState struct {
@@ -443,9 +443,11 @@ func (s *Controller) openScheduledTaskEditor(sid string, d ScheduledTaskDraft) {
 	d.modelServer = s.scheduledTaskAgentServerID(&d)
 	st.EditorUI.Draft = d
 	st.EditorUI.Picker.Reset(d.Engine)
-	st.EditorUI.EditorErr, st.EditorUI.tried, st.EditorUI.goTo, st.EditorUI.begun = "", false, draftElsewhere, false
+	st.EditorUI.EditorErr, st.EditorUI.tried, st.EditorUI.goTo = "", false, draftElsewhere
 	st.EditorUI.EditorSaving = false
 	st.EditorUI.EditorScroll = ui.ScrollState{}
+	st.EditorUI.RunsMore = 0
+	st.EditorUI.prompt.Reset()
 	st.EditorUI.checks = nil
 	st.EditorUI.EditorOpen = true
 	s.host.EnsureScheduledTaskModelCatalogsAsync(d.modelServer)

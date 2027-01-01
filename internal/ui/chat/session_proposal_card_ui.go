@@ -14,17 +14,20 @@ import (
 
 // SessionProposalCardOpts configures rendering a session_start(proposal=true) timeline card.
 type SessionProposalCardOpts struct {
-	Palette       kit.Palette
-	Tones         kit.AgentTones
-	Tx            locales.Messages
-	ItemKey       string
-	Proposal      *agentproto.SessionProposalMeta
+	Palette  kit.Palette
+	Tones    kit.AgentTones
+	Tx       locales.Messages
+	ItemKey  string
+	Proposal *agentproto.SessionProposalMeta
+	// Who is the agent it runs with.
+	Who           *kit.WhoLine
 	BusyAction    string // "" | "starting" | "dismissing"
 	OnStart       func(proposalID string)
 	OnDismiss     func(proposalID string)
 	OnOpenSession func(sessionID string)
-	// RenderMarkdown draws agent-authored proposal prose. When nil, the card
-	// falls back to plain text for tests and direct callers.
+	// RenderMarkdown draws agent-authored proposal prose, and a title for the
+	// one with a single line. When nil, the card falls back to plain text for
+	// tests and direct callers.
 	RenderMarkdown func(c *ui.Context, src string, tone ui.Color, maxLines int) ui.Element
 }
 
@@ -105,6 +108,9 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 				}
 			}
 
+			if opts.Who != nil {
+				opts.Who.Render(c)
+			}
 			var metaChips []string
 			if prop.UseWorktree {
 				label := tx.SessionProposalWorktree()
@@ -115,15 +121,6 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 			}
 			if root := strings.TrimSpace(prop.ProjectRoot); root != "" {
 				metaChips = append(metaChips, kit.RemotePathBase(root))
-			}
-			if srv := strings.TrimSpace(prop.ServerID); srv != "" {
-				metaChips = append(metaChips, srv)
-			} else if prop.DeviceRequirements != nil {
-				label := tx.SessionProposalAutoDeviceBadge()
-				if len(prop.DeviceRequirements.Labels) > 0 {
-					label += ": " + strings.Join(prop.DeviceRequirements.Labels, ", ")
-				}
-				metaChips = append(metaChips, label)
 			}
 			if prop.WakeWhenDone {
 				metaChips = append(metaChips, tx.SessionProposalWakeBadge())
@@ -222,6 +219,7 @@ func (a *Controller) AgentStartSessionProposal(callerSessionID, proposalID, bloc
 		return
 	}
 	a.proposalBusy[pid] = "starting"
+	choice := a.proposalPicks[pid].choice()
 	a.Host.InvalidateAllWindows()
 	sid, _ := kit.SplitServerEntityID(callerSessionID)
 	a.gwMgr.EnsureServerReadyForAction(sid)
@@ -233,10 +231,13 @@ func (a *Controller) AgentStartSessionProposal(callerSessionID, proposalID, bloc
 			Session  agentproto.Session             `json:"session"`
 		}
 		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.start_proposal", map[string]any{
-			"proposal_id": pid,
+			"proposal_id": pid, "choice": choice,
 		}, &out)
 		a.AgentRunMain(func() {
 			delete(a.proposalBusy, pid)
+			if err == nil {
+				delete(a.proposalPicks, pid)
+			}
 			if a.gwMgr.ServerGenFor(sid) != gen {
 				a.Host.InvalidateAllWindows()
 				return

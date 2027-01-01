@@ -553,31 +553,10 @@ func normalizeMentionInputs(raw []agentproto.MentionInput) []agentproto.MentionI
 	return out
 }
 
-// orchestratorExecuteSteerDirective wraps a mid-execution user steer prompt with an immediate
-// handback instruction on the wire so the running Executor stops working on the superseded plan
-// and hands back via plan_enter, while keeping UI bubbles clean (opts.Prompt unchanged).
-func orchestratorExecuteSteerDirective(sess agentproto.Session, userPrompt string) string {
-	orc := sess.Schedulers.Orchestrator
-	if orc == nil || !orc.Enabled || !strings.EqualFold(strings.TrimSpace(orc.Phase), "execute") ||
-		turnOriginForPrompt(userPrompt, false) != TurnOriginUser {
-		return userPrompt
-	}
-	return schedulerContextOpenTag + "\n" +
-		"[plan review due] The user sent the message below while you were working. Every user message is handled by the planner, so do not answer or act on the message yourself. Do not call any other tool first; call plan_enter now with a concise status report as its reason (which plan steps are done, what verifications ran and showed, and what remains).\n" +
-		schedulerContextCloseTag + "\n\n" + userPrompt
-}
-
-// InjectInternalSteer delivers a hidden scheduler directive (such as [plan review due] on
-// 2-failure escalation or 30-step cadence) into a currently running turn without emitting a
-// visible user chat bubble. The underlying RPC is dispatched asynchronously on schedWG so
-// calling this from notification/step observers never blocks or deadlocks the provider reader.
-func (s *Service) InjectInternalSteer(_ context.Context, sessionID, text string) error {
-	_, err := s.sendInternalSteer(sessionID, text)
-	return err
-}
-
-// sendInternalSteer is InjectInternalSteer for a caller that waits until the
-// note has arrived: sent is closed then. It is nil when nothing is sent.
+// sendInternalSteer gives the running turn a hidden note, without a message in
+// the chat. It is sent apart, so that calling this from a step observer never
+// blocks the provider reader. sent is closed when the note has arrived, and nil
+// when nothing is sent.
 func (s *Service) sendInternalSteer(sessionID, text string) (sent <-chan struct{}, err error) {
 	if !s.resourceTurnAllowed(sessionID, "") {
 		return nil, agentproto.ErrResourcePaused

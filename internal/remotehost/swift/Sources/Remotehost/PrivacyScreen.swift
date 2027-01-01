@@ -8,9 +8,26 @@ import IOKit.graphics
 private let kongPrivacyCurtainChangedNotification = Notification.Name("KongPrivacyCurtainChanged")
 private let kongPrivacyEscapedNotification = Notification.Name("KongPrivacyEscaped")
 
+/// The windows of the cover. Clicks fall through them to the program below, so
+/// that is the one input is checked against.
+final class CurtainWindows: @unchecked Sendable {
+    static let shared = CurtainWindows()
+    private let lock = NSLock()
+    private var ids: Set<CGWindowID> = []
+
+    func set(_ numbers: [Int]) {
+        lock.withLock { ids = Set(numbers.compactMap { CGWindowID(exactly: $0) }) }
+    }
+
+    func contains(_ id: CGWindowID) -> Bool { lock.withLock { ids.contains(id) } }
+}
+
 final class PrivacyController: @unchecked Sendable {
     private static let supportedPrivacyModes = ["off", "curtain", "screen_off"]
     private static let crashRecoveryFallbackBrightness: Float = 0.75
+    /// How long the computer may take to lock before the cover comes off anyway,
+    /// for the person who asked for it at the computer.
+    private static let lockWait: TimeInterval = 3
 
     private let lock = NSLock()
     private let audioController = HostAudioMuteController()
@@ -20,6 +37,7 @@ final class PrivacyController: @unchecked Sendable {
     private var savedBrightness: [CGDirectDisplayID: Float] = [:]
     private var curtainWindows: [NSWindow] = []
     private var escapeMonitor = EscapeHotkeyMonitor()
+    private var screensObserver: NSObjectProtocol?
 
     func setMode(_ mode: String) async throws -> PrivacyState {
         let normalized = mode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -155,7 +173,7 @@ final class PrivacyController: @unchecked Sendable {
             var winIDs: [Int] = []
             let screens = NSScreen.screens
             for screen in screens {
-                let win = self.makeCurtainWindow(frame: screen.frame)
+                let win = self.makeCurtainWindow(over: screen)
                 win.orderFrontRegardless()
                 created.append(win)
                 if win.windowNumber > 0 {
@@ -165,6 +183,12 @@ final class PrivacyController: @unchecked Sendable {
             self.lock.lock()
             self.curtainWindows = created
             self.lock.unlock()
+            CurtainWindows.shared.set(winIDs)
+            self.screensObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.coverChangedScreens() }
+            }
             return winIDs
         }
     }
@@ -177,6 +201,10 @@ final class PrivacyController: @unchecked Sendable {
 
     @MainActor
     private func closeCurtainWindowsLockedOnMain() {
+        if let observer = screensObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screensObserver = nil
+        }
         lock.lock()
         let windows = curtainWindows
         curtainWindows.removeAll()
@@ -185,10 +213,42 @@ final class PrivacyController: @unchecked Sendable {
             win.orderOut(nil)
             win.close()
         }
+        CurtainWindows.shared.set([])
     }
 
+    /// Covers the screens there are now, after one was plugged in, left, or
+    /// moved. The new curtains come before the old ones go.
     @MainActor
-    private func makeCurtainWindow(frame: NSRect) -> NSWindow {
+    private func coverChangedScreens() {
+        let old = lock.withLock { curtainWindows }
+        guard !old.isEmpty, old.map(\.frame) != NSScreen.screens.map(Self.curtainFrame) else { return }
+        let new = NSScreen.screens.map(makeCurtainWindow(over:))
+        for win in new {
+            win.orderFrontRegardless()
+        }
+        let ids = new.map(\.windowNumber).filter { $0 > 0 }
+        lock.withLock { curtainWindows = new }
+        CurtainWindows.shared.set(ids + old.map(\.windowNumber))
+        for win in old {
+            win.orderOut(nil)
+            win.close()
+        }
+        CurtainWindows.shared.set(ids)
+        postCurtainNotification(windowIDs: ids)
+    }
+
+    /// macOS zooms every window in while a Mac unlocks. The curtain reaches past
+    /// the edges of its screen, so that it covers it all the same.
+    @MainActor
+    private static func curtainFrame(_ screen: NSScreen) -> NSRect {
+        screen.frame.insetBy(dx: -curtainMargin(screen.frame.width), dy: -curtainMargin(screen.frame.height))
+    }
+
+    private static func curtainMargin(_ side: CGFloat) -> CGFloat { (side / 16).rounded(.up) }
+
+    @MainActor
+    private func makeCurtainWindow(over screen: NSScreen) -> NSWindow {
+        let frame = Self.curtainFrame(screen)
         let win = NSWindow(
             contentRect: frame,
             styleMask: [.borderless],
@@ -197,6 +257,7 @@ final class PrivacyController: @unchecked Sendable {
         )
         win.isReleasedWhenClosed = false
         win.level = .screenSaver
+        win.animationBehavior = .none
         win.backgroundColor = .black
         win.isOpaque = true
         win.hasShadow = false
@@ -208,7 +269,7 @@ final class PrivacyController: @unchecked Sendable {
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.black.cgColor
 
-        let label = NSTextField(labelWithString: "Remote desktop active / Press Cmd+Option+Ctrl+Esc or 3x Esc to exit")
+        let label = NSTextField(labelWithString: "Kong covers this screen. Press Esc three times to lock this Mac, then unlock it to use it here.")
         label.translatesAutoresizingMaskIntoConstraints = false
         label.alignment = .center
         label.textColor = NSColor(white: 0.65, alpha: 0.9)
@@ -216,13 +277,18 @@ final class PrivacyController: @unchecked Sendable {
         label.drawsBackground = false
         label.isBezeled = false
         label.isEditable = false
+        label.maximumNumberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        // A narrow screen wraps the words instead of widening the window.
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        let margin = Self.curtainMargin(screen.frame.width) + 32
         container.addSubview(label)
         NSLayoutConstraint.activate([
             label.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             label.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            label.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 32),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -32),
+            label.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: margin),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -margin),
         ])
 
         win.contentView = container
@@ -244,8 +310,19 @@ final class PrivacyController: @unchecked Sendable {
         escapeMonitor.start { [weak self] in
             guard let self else { return }
             Task {
+                self.escapeMonitor.stop()
+                await self.lockUnderCover()
                 _ = await self.disableAllPrivacy(fromEscape: true)
             }
+        }
+    }
+
+    /// Locks the Mac, so that whoever pressed the keys needs its password.
+    private func lockUnderCover() async {
+        performNativeLockScreen()
+        let end = Date().addingTimeInterval(Self.lockWait)
+        while !interactiveDesktopUnavailable(), Date() < end {
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
     }
 }
@@ -479,7 +556,18 @@ private final class EscapeHotkeyMonitor: @unchecked Sendable {
         }
     }
 
+    /// The whole tap lives on a thread of its own. Making one waits for macOS to
+    /// answer whether Kong may watch the keyboard, and on one of Swift's shared
+    /// threads that wait stopped the picture that was just starting: a Mac with
+    /// two cores has only two of them.
     private func startEventTapThread() {
+        let thread = Thread { [weak self] in self?.runEventTap() }
+        thread.name = "kong.privacy.escape.tap"
+        lock.withLock { tapThread = thread }
+        thread.start()
+    }
+
+    private func runEventTap() {
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
@@ -495,40 +583,24 @@ private final class EscapeHotkeyMonitor: @unchecked Sendable {
                 return Unmanaged.passUnretained(event)
             },
             userInfo: refcon
-        ) else {
+        ), let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0), let loop = CFRunLoopGetCurrent() else {
             return
         }
-
-        let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        lock.lock()
-        if onEscape == nil {
-            lock.unlock()
+        CFRunLoopAddSource(loop, source, .commonModes)
+        // The cover may have gone while macOS was asked, or gone and come back,
+        // which starts a thread of its own.
+        let wanted = lock.withLock {
+            guard onEscape != nil, eventTap == nil else { return false }
+            eventTap = tap
+            tapSource = source
+            tapRunLoop = loop
+            return true
+        }
+        guard wanted else {
             CFMachPortInvalidate(tap)
             return
         }
-        eventTap = tap
-        tapSource = src
-        lock.unlock()
-
-        let thread = Thread { [weak self] in
-            let rl = CFRunLoopGetCurrent()
-            if let src {
-                CFRunLoopAddSource(rl, src, .commonModes)
-            }
-            self?.lock.lock()
-            if self?.onEscape != nil {
-                self?.tapRunLoop = rl
-                self?.lock.unlock()
-                CGEvent.tapEnable(tap: tap, enable: true)
-                CFRunLoopRun()
-            } else {
-                self?.lock.unlock()
-            }
-        }
-        thread.name = "kong.privacy.escape.tap"
-        lock.lock()
-        tapThread = thread
-        lock.unlock()
-        thread.start()
+        CGEvent.tapEnable(tap: tap, enable: true)
+        CFRunLoopRun()
     }
 }

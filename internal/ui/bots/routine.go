@@ -3,7 +3,6 @@ package bots
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -181,7 +180,7 @@ func (ctl *Controller) renderInstruction(c *ui.Context, p kit.Palette, tx locale
 	clip := ui.Column(c.Key("bot-routine-text")).FillWidth().MinWidth(0).Padding(0, pageInset)
 	var body ui.Element
 	clip.Children(func() {
-		body = ui.Column(c.Key("body")).FillWidth().MinWidth(0).Shrink(0).Children(func() { ctl.host.RenderMarkdown(c, keepLines(text)) })
+		body = ui.Column(c.Key("body")).FillWidth().MinWidth(0).Shrink(0).Children(func() { ctl.host.RenderMarkdown(c, kit.KeepLines(text, nil)) })
 	})
 	full := body.LayoutBounds().H
 	if full > 0 && full < foldedInstruction+80 {
@@ -224,22 +223,6 @@ func (ctl *Controller) renderInstruction(c *ui.Context, p kit.Palette, tx locale
 	kit.ApplyHoverColorTransition(c, more)
 	more.Children(func() { ui.Text(c, label).FontSize(kit.FontBody).TextColor(tone).SingleLine() })
 	more.OnClick(func() { st.wholeText = !st.wholeText })
-}
-
-// keepLines keeps the line breaks people type, which Markdown would join.
-func keepLines(text string) string {
-	lines := strings.Split(text, "\n")
-	code := false
-	for i, line := range lines {
-		if fence := strings.TrimSpace(line); strings.HasPrefix(fence, "```") || strings.HasPrefix(fence, "~~~") {
-			code = !code
-			continue
-		}
-		if !code && strings.TrimSpace(line) != "" && i+1 < len(lines) && strings.TrimSpace(lines[i+1]) != "" {
-			lines[i] = strings.TrimRight(line, " \t\r") + "  "
-		}
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (ctl *Controller) renderWebhook(c *ui.Context, p kit.Palette, tx locales.Messages, hook agentproto.BotWebhook) {
@@ -297,7 +280,7 @@ func (ctl *Controller) renderRun(c *ui.Context, p kit.Palette, tx locales.Messag
 		about += " · " + kit.FormatSidebarDuration(tx, time.Duration(run.FinishedAtMs-run.StartedAtMs)*time.Millisecond)
 	}
 	ui.Row(c.Key("bot-run-"+run.ID)).FillWidth().MinWidth(0).Gap(markGap).Padding(0, pageInset).AlignItems(ui.Start).Children(func() {
-		ui.Box(c).Size(markWidth, rowLine).Center().Shrink(0).Children(func() { ui.Box(c).Size(6, 6).Radius(3).Background(tone) })
+		ui.Box(c).Size(markWidth, rowLine).Center().Shrink(0).Children(func() { kit.RenderStatusDot(c, 6, tone) })
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			lineOf(c, rowLine, func() {
 				ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)

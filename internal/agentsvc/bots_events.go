@@ -179,6 +179,9 @@ func diffBotSessions(prev botSessionWatch, sessions []computerSession, nowMs int
 		if !prev.known || (!had && sess.UpdatedAt < prev.lastMs) {
 			continue
 		}
+		if k.Pending == "" && sess.Helper != nil && sess.Helper.WorkID != "" {
+			continue // how a step of a bot's own work ended is no news: Kong goes on with it
+		}
 		e := botEvent{
 			SessionID: sess.ID, Session: firstNonEmptyString(strings.TrimSpace(sess.Title), "Untitled session"),
 			ProjectID: sess.ProjectID, Project: sess.project, Computer: sess.computer, BotWork: sess.BotID != "",

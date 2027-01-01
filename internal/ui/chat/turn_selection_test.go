@@ -57,8 +57,7 @@ func TestAgentResolveTurnSelectionFollowsLatestPanePick(t *testing.T) {
 	pv.PickerUI.ModelOverride = "claude-b"
 	pv.PickerUI.EffortOverride = "high"
 	pv.PickerUI.SandboxOverride = "read-only"
-	pv.PickerUI.FastMode = true
-	pv.PickerUI.fastModeInited = true
+	pv.PickerUI.ServiceTierOverride = agentproto.ServiceTierFast
 	if ctrl.State.Panes == nil {
 		ctrl.State.Panes = make(map[string]*PaneView)
 	}
@@ -332,5 +331,80 @@ func TestAgentResolveTurnSelectionReconciledPendingWithPaneEffortOverride(t *tes
 	got := ctrl.AgentResolveTurnSelection("sess-1", "blk-1", "", "", "", "", "")
 	if got.Engine != agentproto.EngineCodex || got.Model != "gpt-5.4" || got.Effort != "max" {
 		t.Fatalf("expected unreconciled pane overrides for pending engine to apply, got %+v", got)
+	}
+}
+
+// TestFastModeOfOneChat puts two chats next to each other and turns fast mode on
+// in one of them.
+func TestFastModeOfOneChat(t *testing.T) {
+	ctrl, host := newTurnSelectionController(t)
+	codex := func(tier string) agentproto.ExecutionProfile {
+		return agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default", Model: "gpt-a", ServiceTier: tier,
+		}
+	}
+	bot := agentproto.Session{ID: "bot", ProjectID: "proj-1", UserSelection: codex("")}
+	bot.Lineage.Kind = agentproto.LineageKindBot
+	ctrl.State.Index.Sessions = []agentproto.Session{
+		{ID: "left", ProjectID: "proj-1", UserSelection: codex("")},
+		{ID: "right", ProjectID: "proj-1", UserSelection: codex("")},
+		{ID: "closed", ProjectID: "proj-1", UserSelection: codex("")},
+		{ID: "closed-fast", ProjectID: "proj-1", UserSelection: codex("fast")},
+		bot,
+	}
+	ctrl.State.Panes = map[string]*PaneView{}
+	pane := func(sessionID string) (*kit.UIBlock, *PaneView) {
+		blk := &kit.UIBlock{ID: "blk-" + sessionID, Kind: kit.BlockKindAgentChat, SessionID: sessionID}
+		host.layout.Blocks[blk.ID] = blk
+		ctrl.State.Panes[blk.ID] = &PaneView{}
+		return blk, ctrl.State.Panes[blk.ID]
+	}
+	left, leftPane := pane("left")
+	right, rightPane := pane("right")
+
+	ctrl.AgentSetPaneFastMode(left, leftPane, true)
+	if !ctrl.AgentPaneFastMode(left, leftPane) || ctrl.AgentPaneFastMode(right, rightPane) {
+		t.Fatalf("fast mode: left %v, right %v", ctrl.AgentPaneFastMode(left, leftPane), ctrl.AgentPaneFastMode(right, rightPane))
+	}
+	for id, want := range map[string]string{
+		"left": "fast", "right": "default", "closed": "default", "closed-fast": "fast", "bot": "default",
+	} {
+		if got := ctrl.AgentResolveTurnSelection(id, "", "", "", "", "", "").ServiceTier; got != want {
+			t.Errorf("%s would send with %q, want %q", id, got, want)
+		}
+	}
+
+	// The choice goes with its chat when the pane shows another one.
+	sv := NewAgentSessionView()
+	ApplyAgentPaneDraftToSession(sv, leftPane)
+	leftPane.ClearDraftAll()
+	left.SessionID = "closed"
+	if ctrl.AgentPaneFastMode(left, leftPane) {
+		t.Error("the pane took fast mode along to another chat")
+	}
+	ctrl.State.Sessions = map[string]*SessionView{"left": sv}
+	if got := ctrl.AgentResolveTurnSelection("left", "", "", "", "", "", "").ServiceTier; got != "fast" {
+		t.Errorf("the chat that left the pane would send with %q", got)
+	}
+	left.SessionID = "left"
+	restoreAgentPaneDraftFromSession(leftPane, sv)
+	if !ctrl.AgentPaneFastMode(left, leftPane) {
+		t.Error("the chat came back without its fast mode")
+	}
+
+	// Once the server has it, the chat holds it and the pane lets go.
+	saved := ctrl.State.Index.Sessions[0]
+	saved.UserSelection.ServiceTier = "fast"
+	ctrl.State.Index.Sessions[0] = saved
+	ctrl.reconcilePaneSelectionAfterSessionUpdate(left.ID, saved)
+	if leftPane.PickerUI.ServiceTierOverride != "" || !ctrl.AgentPaneFastMode(left, leftPane) {
+		t.Errorf("after saving: override %q, fast %v", leftPane.PickerUI.ServiceTierOverride, ctrl.AgentPaneFastMode(left, leftPane))
+	}
+	ctrl.AgentSetPaneFastMode(left, leftPane, false)
+	if ctrl.AgentPaneFastMode(left, leftPane) {
+		t.Error("fast mode stays on after it was turned off")
+	}
+	if got := ctrl.AgentResolveTurnSelection("left", "", "", "", "", "", "").ServiceTier; got != "default" {
+		t.Errorf("turned off, the chat would send with %q", got)
 	}
 }

@@ -13,6 +13,7 @@ type ComposerDraft struct {
 	EngineOverride           string              `json:"engineOverride,omitempty"`
 	ModelOverride            string              `json:"modelOverride,omitempty"`
 	EffortOverride           string              `json:"effortOverride,omitempty"`
+	ServiceTierOverride      string              `json:"serviceTierOverride,omitempty"`
 	SandboxOverride          string              `json:"sandboxOverride,omitempty"`
 	ContextWindowOverride    string              `json:"contextWindowOverride,omitempty"`
 	AlwaysThinkingOverride   *bool               `json:"alwaysThinkingOverride,omitempty"`
@@ -44,6 +45,7 @@ func (d ComposerDraft) IsEmpty() bool {
 		strings.TrimSpace(d.EngineOverride) == "" &&
 		strings.TrimSpace(d.ModelOverride) == "" &&
 		strings.TrimSpace(d.EffortOverride) == "" &&
+		strings.TrimSpace(d.ServiceTierOverride) == "" &&
 		strings.TrimSpace(d.SandboxOverride) == "" &&
 		strings.TrimSpace(d.ContextWindowOverride) == "" &&
 		d.AlwaysThinkingOverride == nil &&

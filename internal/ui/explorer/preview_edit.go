@@ -36,7 +36,10 @@ func (fp *filePreviewPane) enterEditMode(ex *Controller) {
 		return
 	}
 	fp.diffView.diffViewMode = false
-	if fp.supportsPreviewMode() {
+	if fp.mdView.formatted = fp.previewModeActive() && fp.canWriteFormatted(); fp.mdView.formatted {
+		fp.mdView.writing.Reset()
+		fp.carryMarkdownScroll()
+	} else if fp.supportsPreviewMode() {
 		fp.setPreviewMode(false)
 	}
 	fp.edit = fpEditState{
@@ -67,6 +70,9 @@ func (fp *filePreviewPane) discardEdit(ex *Controller) {
 }
 
 func (fp *filePreviewPane) endEdit() {
+	if fp.writesFormatted() {
+		fp.carryMarkdownScroll()
+	}
 	fp.edit = fpEditState{}
 	fp.edState.ReadOnly = true
 }

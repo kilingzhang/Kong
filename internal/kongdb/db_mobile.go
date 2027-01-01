@@ -213,8 +213,15 @@ func (db *DB) AddUserTraces([]UserTraceRow, int64) error       { return ErrUnsup
 func (db *DB) ListUserTraces([]string, int64, int) ([]UserTraceRow, error) {
 	return nil, ErrUnsupported
 }
-func (db *DB) ClearUserTraces() error                 { return ErrUnsupported }
-func (db *DB) PutBotSaying(BotSayingRow, int64) error { return ErrUnsupported }
+func (db *DB) ClearUserTraces() error                           { return ErrUnsupported }
+func (db *DB) AddUserWords(UserWordsRow, int64, int64) error    { return ErrUnsupported }
+func (db *DB) ListUserWords(int64, int) ([]UserWordsRow, error) { return nil, ErrUnsupported }
+func (db *DB) ClearUserWords(string) error                      { return ErrUnsupported }
+func (db *DB) PutInterests([]InterestRow, []string) error       { return ErrUnsupported }
+func (db *DB) ListInterests() ([]InterestRow, error)            { return nil, ErrUnsupported }
+func (db *DB) PutOwnWork(OwnWorkRow, []string) error            { return ErrUnsupported }
+func (db *DB) ListOwnWork() ([]OwnWorkRow, error)               { return nil, ErrUnsupported }
+func (db *DB) PutBotSaying(BotSayingRow, int64) error           { return ErrUnsupported }
 func (db *DB) ListBotSayings(string, string, int64, int) ([]BotSayingRow, error) {
 	return nil, ErrUnsupported
 }

@@ -311,10 +311,6 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 			}
 		}
 	}
-	promptToRetry := ""
-	if tr != nil {
-		promptToRetry = tr.prompt
-	}
 	errClass := ClassifyErrorClass(errMsg)
 	if errClass == "usage_limit" && strings.TrimSpace(ev.ResetAt) == "" {
 		resolveCtx, resolveCancel := context.WithTimeout(s.SchedulerContext(), usageLimitResolveTimeout)
@@ -397,7 +393,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if hasBgWork {
 		return
 	}
-	s.scheduleTurnSettled(sessionID, outcome, promptToRetry, willDrainQueue)
+	s.scheduleTurnSettled(sessionID, outcome, willDrainQueue)
 }
 
 func (s *Service) buildTurnOutcome(
@@ -420,8 +416,8 @@ func (s *Service) buildTurnOutcome(
 	}
 	if tr != nil {
 		if tr.isScheduledOverride &&
-			(strings.TrimSpace(tr.activeProfile.Driver) != "" || strings.TrimSpace(tr.activeProfile.ID) != "") {
-			outcome.ActiveProfile = tr.activeProfile.Clone()
+			(strings.TrimSpace(tr.selection.latest.Driver) != "" || strings.TrimSpace(tr.selection.latest.ID) != "") {
+			outcome.ActiveProfile = tr.selection.latest.Clone()
 		}
 		if strings.HasPrefix(strings.TrimSpace(agentproto.StripConversationContext(tr.prompt, sess)), "/") {
 			outcome.SkipMissingReplyContinue = true
@@ -458,7 +454,7 @@ func (s *Service) buildTurnOutcome(
 	return outcome
 }
 
-func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, retryPrompt string, willDrainQueue bool) {
+func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, willDrainQueue bool) {
 	if s.closed.Load() {
 		return
 	}
@@ -467,7 +463,7 @@ func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, ret
 	s.sched.schedWG.Add(1)
 	go func() {
 		defer s.sched.schedWG.Done()
-		s.runTurnSettled(sessionID, settledEpoch, outcome, retryPrompt, willDrainQueue)
+		s.runTurnSettled(sessionID, settledEpoch, outcome, willDrainQueue)
 		// The session may have been settled while the turn still ran.
 		if sess, _, ok := s.store.FindSession(sessionID); ok {
 			s.giveBackSettled([]agentproto.Session{sess})
@@ -475,7 +471,7 @@ func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, ret
 	}()
 }
 
-func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome TurnOutcome, retryPrompt string, willDrainQueue bool) {
+func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome TurnOutcome, willDrainQueue bool) {
 	// Reports and usage are recorded for every settled bot turn, even when a
 	// newer turn already started and the continuation hooks below are skipped.
 	s.handleBotTurnSettled(sessionID, outcome)
@@ -503,9 +499,9 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 		return
 	}
-	// Zero overhead on default single-model direct chat unless P1 fault recovery applies.
-	if hc := s.HookChain(); hc != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault) {
-		handled, updatedDrain := s.runSettledHookContinuation(ctx, hc, sess, settledEpoch, outcome, retryPrompt, willDrainQueue)
+	// Zero overhead on default single-model direct chat.
+	if hc := s.HookChain(); hc != nil && !allSchedulersNil(&sess) {
+		handled, updatedDrain := s.runSettledHookContinuation(ctx, hc, sess, settledEpoch, outcome, willDrainQueue)
 		if handled {
 			return
 		}
@@ -601,12 +597,7 @@ func (s *Service) releaseSettledTurn(sessionID, threadID string, epoch uint64, o
 }
 
 func moduleEmitsOwnSettledEvent(module string) bool {
-	switch strings.ToLower(strings.TrimSpace(module)) {
-	case "goal", "orchestrator":
-		return true
-	default:
-		return false
-	}
+	return strings.EqualFold(strings.TrimSpace(module), "goal")
 }
 
 func classifyFaultError(errText string) (isRateLimited bool, isTransient bool) {
@@ -635,7 +626,6 @@ func (s *Service) runSettledHookContinuation(
 	sess agentproto.Session,
 	settledEpoch uint64,
 	outcome TurnOutcome,
-	retryPrompt string,
 	willDrainQueue bool,
 ) (bool, bool) {
 	sessionID := sess.ID
@@ -652,12 +642,11 @@ func (s *Service) runSettledHookContinuation(
 		s.EmitSchedulerEvent(sessionID, *action.TimelineEvent)
 	}
 	switch action.Kind {
-	case SettledContinueTurn, SettledRetryWithFailover:
+	case SettledContinueTurn:
 		// Never starve user-queued follow-up guidance (or queued /goal commands) behind
 		// a generic Goal Guard continuation: draining the user's queued turn next keeps
 		// <goal_contract> active via BeforeTurnStart while honoring the user's message.
-		if action.Kind == SettledContinueTurn && action.Tier == TierStopGuard && action.GuardKey == "goal" &&
-			(willDrainQueue || s.hasQueuedTurns(sessionID)) {
+		if action.GuardKey == "goal" && (willDrainQueue || s.hasQueuedTurns(sessionID)) {
 			return false, true
 		}
 		nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
@@ -666,18 +655,9 @@ func (s *Service) runSettledHookContinuation(
 		}
 		nextPrompt := strings.TrimSpace(action.NextPrompt)
 		if nextPrompt == "" {
-			nextPrompt = strings.TrimSpace(retryPrompt)
-		}
-		if nextPrompt == "" {
 			nextPrompt = "Continue executing the active task."
 		}
-		nextOpts := agentproto.TurnOptions{
-			ProfileOverride: action.ProfileOverride,
-			Handoff:         action.Handoff,
-			AppendContext:   action.AppendContext,
-			UserTurnContext: action.UserTurnContext,
-			IsSchedulerTurn: true,
-		}
+		nextOpts := agentproto.TurnOptions{IsSchedulerTurn: true}
 		if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, nextPrompt, nextOpts, nextEpoch); startErr != nil {
 			s.clearTurnCycleStartedAt(sessionID)
 			s.diagEvent("agent", "scheduler.continue_failed", map[string]any{
@@ -795,8 +775,12 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	})
 	liveEngine := agentproto.EngineForProfile(liveProfile)
 	target := steerTargetSelection(sess, opts)
-	if as != nil && as.notice {
-		target = liveProfile // for the model at work, whatever the user picked for the next turn
+	kept := s.turnKeepsSelection(sess.ID)
+	keepsLive := kept || as != nil && as.notice
+	if keepsLive {
+		// For the model at work, whatever the user picked for the next turn.
+		target = liveProfile
+		opts = startTurnOptionsWithSelection(opts, liveProfile)
 	}
 	selectionChanged := selectionSwitchRequired(target, liveProfile, opts.ForceModel)
 	expectedTurnID := s.activeTurn(sess.ID)
@@ -822,7 +806,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		SessionID:       sess.ID,
 		TurnIDHint:      expectedTurnID,
 		ClientMessageID: steerClientID,
-		Prompt:          orchestratorExecuteSteerDirective(sess, opts.Prompt),
+		Prompt:          opts.Prompt,
 		RawPrompt:       opts.Prompt,
 		Model:           steerModel,
 		ForceModel:      opts.ForceModel,
@@ -870,7 +854,10 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	if selectionChanged {
 		s.updateManagedSteerSelection(sess.ID, ps, target)
 	}
-	if as == nil || !as.notice {
+	if kept {
+		s.keepTurnSelection(sess.ID, true) // some engines take a message in by starting another turn
+	}
+	if !keepsLive {
 		sess = s.commitSteerSelection(sess, target, liveEngine)
 	}
 	if hostManaged {

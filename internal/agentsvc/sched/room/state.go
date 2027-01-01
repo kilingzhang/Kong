@@ -117,6 +117,7 @@ func (s *State) View() agentproto.Room {
 		Starters:   open.Starters,
 		Bot:        open.Bot,
 		BotHost:    open.BotHost,
+		NamesFrom:  open.NamesFrom,
 		Opener:     s.opener(),
 		Lead:       s.lead(),
 		StandIn:    s.standIn(),

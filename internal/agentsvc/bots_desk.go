@@ -16,7 +16,7 @@ import (
 )
 
 // What a bot's conversation begins with: who it is, its files, what it
-// remembers, the desk, and what was said before, each within its share of
+// remembers, what the user cares about, the desk, and what was said before, each within its share of
 // 16,000 tokens (docs/specs/bot-runtime.md, section 4.1). Kong writes the
 // desk from its own records, without a model, so it is always true. No part
 // of it tells the bot how to do anything: what a bot can do is in its tools
@@ -25,6 +25,8 @@ import (
 const (
 	botGuidanceFile = "guidance.md"
 	botGuidancePart = "What this user wants to hear of from you unasked, and what not. It is advice, theirs to change:"
+	botOwnWorkPart  = "What you took up for them yourself. They know only what is finished. When they want more of it, work with tell and its id takes it on with what they say; when they do not need it, stop:"
+	botNextPart     = "What Kong sends them from you at their next break, or right after your answer once they write to you. You read it when they do. When they ask what is new, say in a word that there is something, and it follows by itself:"
 	botEchoPart     = "How they took what you said unasked lately:"
 	botBesidePart   = "Beside your turns, this went to them in your name since your last one. Stand by it, and do not say it again:"
 	// botDeskNowTokens is the room for the time and for where the user is,
@@ -82,11 +84,14 @@ func (s *Service) botTurnBlock(sess agentproto.Session) (string, bool) {
 	groups := []botrt.Group{
 		{Name: "files", Budget: botrt.BudgetFiles, Parts: slices.Concat([]botrt.Part{{Title: botWho(b)}}, s.botDeskFiles(b), []botrt.Part{{Title: botGuidancePart, Body: s.BotGuidance().Text}})},
 		{Name: "memory", Budget: botrt.BudgetMemory, Parts: memory},
+		{Name: "interests", Budget: botrt.BudgetInterests, Parts: []botrt.Part{s.interestsPart(b.ID, botInterestsPart)}},
 		{Name: "desk", Budget: botrt.BudgetDesk - botDeskNowTokens, Parts: []botrt.Part{
 			list("Your helpers and commands under way. Answer from this when they ask how things are going:", s.botWorkLines(b)),
+			list(botOwnWorkPart, s.ownWorkLines(b, now)),
 			list("What waits for the user, each on a card in this chat:", append(waiting, cards...)),
 			list("What they decided on a card since your last turn:", decided),
-			list("What you hold to tell them later:", s.heldSayingLines(b)),
+			list(botNextPart, s.heldSayingLines(b, true)),
+			list("What you hold to tell them later:", s.heldSayingLines(b, false)),
 			list(botBesidePart, s.readBotAsides(sess.ID)),
 			list("What you offered lately:", botOffersNote(offers)),
 			list("Your routines:", botRoutinesNote(routines)),
@@ -174,8 +179,9 @@ func botRoutinesNote(routines []agentproto.BotRoutineView) []string {
 	return out
 }
 
-// heldSayingLines is what a bot holds for a later moment.
-func (s *Service) heldSayingLines(b agentproto.Bot) []string {
+// heldSayingLines is what a bot holds until a break, which goes out after its
+// next answer as well, or what it holds for another moment.
+func (s *Service) heldSayingLines(b agentproto.Bot, untilBreak bool) []string {
 	if s.db == nil {
 		return nil
 	}
@@ -183,6 +189,15 @@ func (s *Service) heldSayingLines(b agentproto.Bot) []string {
 	var out []string
 	for _, row := range rows {
 		data := readBotSaying(row)
+		if atBreak := data.DueMs == 0 && data.Moment == agentproto.BotMomentBreak; atBreak != untilBreak {
+			continue
+		}
+		if untilBreak {
+			// Only what it is about: a bot that has the text tells it in its answer,
+			// and the user reads it twice.
+			out = append(out, "- "+agentproto.TruncateRunes(strings.Join(strings.Fields(firstNonEmptyString(data.Helper, data.Text)), " "), 80))
+			continue
+		}
 		when := "until " + data.Moment
 		if data.DueMs > 0 {
 			when = "until " + time.UnixMilli(data.DueMs).In(s.botNow().Location()).Format("Mon 15:04")

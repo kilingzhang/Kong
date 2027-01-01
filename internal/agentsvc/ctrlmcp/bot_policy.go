@@ -13,7 +13,7 @@ import (
 var schemaBotSay = json.RawMessage(`{"type":"object","properties":{"decision":{"type":"string","enum":["nothing","now","later"],"description":"nothing: the user has no use for it now; nothing is shown. now: they see text at once. later: Kong holds text until at, or until moment."},"text":{"type":"string","maxLength":16384,"description":"now and later: the message, written to the user as you would text it."},"subject":{"type":"string","maxLength":200,"description":"What it is about, as kind:id where you have one, such as session:ID, task:ID, mail:ID, url:ADDRESS, or file:PATH. Kong takes the message back when the user gets to that subject first."},"reason":{"type":"string","maxLength":300,"description":"Why this decision, in a sentence. The user can read it."},"at":{"type":"string","description":"later: a date and time with its offset, such as 2027-01-31T09:00:00+01:00."},"moment":{"type":"string","enum":["break","away","check_in"],"description":"later, instead of at. break: the next pause in what they do. away: once they left their computers. check_in: your next one."},"needs_you":{"type":"boolean","description":"now and later: they must act or decide."}},"required":["decision"],"additionalProperties":false}`)
 
 // work gives a piece of work to a helper.
-var schemaBotWork = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["start","tell","answer","stop","list"],"description":"start: give work to a helper. It has every tool and knows only what task says. tell: add to or correct what a helper does, or ask one that ended to go on. answer: pass what the user said on to a Workflow run that asks. stop: end one. list: your helpers and runs, and the Workflows there are."},"task":{"type":"string","description":"start: the whole job, complete on its own: the goal, all it has to know, what it may change, and how to tell it is done. tell: what to add."},"about":{"type":"string","maxLength":80,"description":"start: what it is about in a few words, in the user's language. They see it under your message."},"answer":{"type":"string","enum":["user","me"],"description":"start. user (default): its last message goes to the user as it is, under a quote of what they asked. me: it comes to you, and you say what matters."},"after":{"type":"array","items":{"type":"string"},"maxItems":4,"description":"start: ids of helpers it waits for. It begins with their answers."},"computer":{"type":"string","description":"start: one of the user's computers, by name, if the work belongs there."},"project":{"type":"string","description":"start: its project, by name, if it has one."},"workflow":{"type":"string","description":"start: a Workflow that does task in place of a helper, by name: steps that Kong checks, repeats until they hold, and asks the user about."},"grants_ok":{"type":"boolean","description":"start: the user agreed to its grants."},"exit":{"type":"string","description":"answer: one the run takes."},"id":{"type":"string","description":"tell, answer, stop: which one."}},"required":["action"],"additionalProperties":false}`)
+var schemaBotWork = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["start","tell","answer","stop","list"],"description":"start: give work to a helper. It has every tool and knows only what task says. tell: add to or correct what a helper does, or ask one that ended to go on. answer: pass what the user said on to a Workflow run that asks. stop: end one. list: your helpers and runs, and the Workflows there are."},"task":{"type":"string","description":"start: the whole job, complete on its own: the goal, all it has to know, what it may change, and how to tell it is done. tell: what to add."},"about":{"type":"string","maxLength":80,"description":"start: what it is about in a few words, in the user's language. They see it under your message."},"answer":{"type":"string","enum":["user","me"],"description":"start. user (default): its last message goes to the user as it is, under a quote of what they asked. me: it comes to you, and you say what matters."},"after":{"type":"array","items":{"type":"string"},"maxItems":4,"description":"start: ids of helpers it waits for. It begins with their answers."},"computer":{"type":"string","description":"start: one of the user's computers, by name, if the work belongs there."},"project":{"type":"string","description":"start: its project, by name, if any."},"workflow":{"type":"string","description":"start: a Workflow that does task in place of a helper, by name: steps that Kong checks, repeats until they hold, and asks the user about."},"grants_ok":{"type":"boolean","description":"start: the user agreed to its grants."},"exit":{"type":"string","description":"answer: one the run takes."},"id":{"type":"string","description":"tell, answer, stop: which one, or your own work."}},"required":["action"],"additionalProperties":false}`)
 
 // glance is a small look at one thing.
 var schemaBotGlance = json.RawMessage(`{"type":"object","properties":{"at":{"type":"string","enum":["calendar","reminders","sessions","session","tasks","devices","phone","file"],"description":"calendar and reminders: the user's own, on their Mac. sessions: their sessions on all computers, one line each, newest first. session: how one stands and its last message. tasks: their open tasks. devices: which of their devices are there. phone: what the phone last reported. file: one of your own files."},"id":{"type":"string","description":"session: its ID or exact title. file: its path in your folder."},"what":{"type":"string","description":"phone: health, location, alarms, or home."},"query":{"type":"string","description":"Words to narrow the list."},"from":{"type":"string","description":"calendar: the first day, such as 2027-01-31. Today by default."},"to":{"type":"string","description":"calendar: the last day. Seven days on by default."}},"required":["at"],"additionalProperties":false}`)
@@ -22,7 +22,9 @@ var schemaBotGlance = json.RawMessage(`{"type":"object","properties":{"at":{"typ
 var schemaBotRecall = json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"Words the message would have, in the language it was written in. Leave out for the latest."},"before":{"type":"string","description":"Only what was said before this date, such as 2027-01-31."},"limit":{"type":"integer","minimum":1,"maximum":40,"description":"How many messages, 12 by default."}},"additionalProperties":false}`)
 
 // keep stores what the work of a routine knows for its next run.
-var schemaBotKeep = json.RawMessage(`{"type":"object","properties":{"notes":{"type":"string","maxLength":4000,"description":"What the next run has to know, replacing the notes it was given: what you have seen, where you stopped, what you wait for."},"next_look":{"type":"string","description":"When the next look is worth it, when that is not the usual time: a date and time with its offset, or minutes from now as a number."}},"additionalProperties":false}`)
+var schemaBotKeep = json.RawMessage(`{"type":"object","properties":{"notes":{"type":"string","maxLength":6000,"description":"What the next one has to know, replacing the notes you were given: what you have seen, where you stopped, what you wait for."},"next_look":{"type":"string","description":"When the next one is worth it: a date and time with its offset, or minutes from now as a number. For a routine when that is not the usual time, for work of your bot when not at once."},"brought":{"type":"string","maxLength":400,"description":"Work of your bot: what this step brought that is new, in one or two sentences. Leave it out when nothing is."},"next_step":{"type":"string","maxLength":1200,"description":"Work of your bot, when it goes on: what the next step does, complete on its own."},"wait_for":{"type":"string","description":"With next_step: the ID of a session of the user it waits for."},"end":{"type":"string","enum":["finished","given_up"],"description":"Work of your bot, when it is over. finished: the user has something in hand, which brought names. given_up: it is not worth more, with the reason."},"reason":{"type":"string","maxLength":400,"description":"Why it is given up."},"commit":{"type":"string","maxLength":200,"description":"Work of your bot: what you changed in its own_copy is complete and the project's checks for it pass. Kong commits all of it there with this message."}},"additionalProperties":false}`)
+
+var schemaBotCopy = json.RawMessage(`{"type":"object","properties":{"project":{"type":"string","description":"The project on this computer: its name or folder."},"subject":{"type":"string","maxLength":60,"description":"What you change, in two to five English words. It names the branch."}},"required":["project","subject"],"additionalProperties":false}`)
 
 var schemaBotReact = json.RawMessage(`{"type":"object","properties":{"emoji":{"type":"string","maxLength":64,"description":"One emoji that fits the mood, such as 👍 ❤️ 🎉 😂 😢 😮 🔥 🤔 🙏 🥰 👌 🫡 💯."}},"required":["emoji"],"additionalProperties":false}`)
 
@@ -215,11 +217,24 @@ func botTalkToolDecls() []ToolDecl {
 			Name:           ToolBotKeep,
 			Domain:         "bot",
 			Action:         "keep",
-			Description:    "In work for a routine: keep notes for its next run, and say when the next look is worth it. Kong stores them with the routine and gives them to the next run.",
+			Description:    "In work for a routine, and in work your bot took up itself: keep notes for the next run or step, and say when it is worth it. For the bot's own work also say what you brought and whether it goes on or is over. Kong gives the next one what you keep.",
 			Risk:           agentproto.CapabilityRiskWrite,
 			CLIExposed:     false,
 			InputSchema:    schemaBotKeep,
 			ExposeToModel:  exposeInBotWork,
+			TargetCheck:    TargetCallerSelf,
+			NoEnginePrompt: true,
+			NoBotCheck:     true,
+		},
+		{
+			Name:           ToolBotCopy,
+			Domain:         "bot",
+			Action:         "own_copy",
+			Description:    "Get a copy of a project of the user, on a branch of its own, to change code in. It is the only place where you may change code of theirs, and Kong commits there when you say commit with keep. The next steps go on in the same copy.",
+			Risk:           agentproto.CapabilityRiskWrite,
+			CLIExposed:     false,
+			InputSchema:    schemaBotCopy,
+			ExposeToModel:  isOwnStep,
 			TargetCheck:    TargetCallerSelf,
 			NoEnginePrompt: true,
 			NoBotCheck:     true,
@@ -269,7 +284,7 @@ func botTalkToolDecls() []ToolDecl {
 			Name:          ToolBotOffer,
 			Domain:        "bot",
 			Action:        "offer",
-			Description:   "Offer the user work, a routine, or a change to one they did not ask for. They see a card and say yes or no; nothing happens until they do.",
+			Description:   "Offer the user a routine, a change to one, or work you may not do unasked. They see a card; nothing happens until they say yes.",
 			Risk:          agentproto.CapabilityRiskWrite,
 			CLIExposed:    false,
 			InputSchema:   schemaBotOffer,
@@ -337,10 +352,23 @@ var talkerTools = map[string]bool{
 // IsTalkerTool reports whether a bot has the tool in its chat.
 func IsTalkerTool(name string) bool { return talkerTools[name] }
 
+// stepTools are the only tools of Kong in a step of a bot's own work: those it
+// reads with, and those it hands its work on with. What runs programs outside
+// its lock, or installs, releases, and starts things, is not among them
+// (docs/specs/bot-initiative.md, section 5). remote_exec only looks there.
+var stepTools = map[string]bool{
+	ToolBotSay: true, ToolBotKeep: true, ToolBotCopy: true, ToolBotRecall: true, ToolBotGlance: true,
+	ToolSessionList: true, ToolSessionRead: true, ToolSessionSearch: true, ToolDeviceList: true, ToolRemoteExec: true, ToolWorkspaceSearch: true,
+	ToolPersonalApps: true, ToolBotApps: true, ToolBotAppCall: true,
+}
+
+// isOwnStep reports a session that takes a step of its bot's own work.
+func isOwnStep(sess *agentproto.Session) bool { return sess != nil && sess.IsOwnStep() }
+
 // offered reports whether sess has the tool: by the tool's own rule, and for
-// a bot's chat by talkerTools as well.
+// a bot's chat and a step of its own work by talkerTools and stepTools as well.
 func (d ToolDecl) offered(sess *agentproto.Session) bool {
-	if sess != nil && sess.IsBotChat() && !talkerTools[d.Name] {
+	if sess != nil && sess.IsBotChat() && !talkerTools[d.Name] || isOwnStep(sess) && !stepTools[d.Name] {
 		return false
 	}
 	return d.ExposeToModel == nil || d.ExposeToModel(sess)

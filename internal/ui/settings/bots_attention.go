@@ -30,6 +30,7 @@ type botAttentionState struct {
 	view     agentproto.BotAttentionView
 	guidance agentproto.BotGuidance
 	text     string // the guidance as typed
+	write    kit.MarkdownField
 	typed    bool
 	sayings  []agentproto.BotSayingView
 }
@@ -139,7 +140,9 @@ func (s *Controller) botAttentionSettings(c *ui.Context, p kit.Palette, card ui.
 		return
 	}
 	kit.SettingsCard(c, card, func() {
-		ui.Text(c, st.view.Situation).FontSize(kit.FontBody).LineHeight(1.5).TextColor(p.Text).Padding(12, 0).Selectable()
+		ui.Column(c.Key("bots-situation")).FillWidth().MinWidth(0).Padding(12, 0).Children(func() {
+			kit.MarkdownText(c, st.view.Situation, kit.MarkdownThemeOf(s.host, c, kit.MarkdownNotes, kit.FontBody)).FillWidth()
+		})
 	})
 	kit.SettingsFootnote(c, p, tx.BotsKnowNowNote())
 
@@ -155,6 +158,7 @@ func (s *Controller) botAttentionSettings(c *ui.Context, p kit.Palette, card ui.
 			{"pace", tx.BotsKnowPace(), tx.BotsKnowPaceNote(), senses.PaceOff, func(x *agentproto.BotSenses, off bool) { x.PaceOff = off }},
 			{"outside", tx.BotsKnowOutside(), tx.BotsKnowOutsideNote(), senses.OutsideOff, func(x *agentproto.BotSenses, off bool) { x.OutsideOff = off }},
 			{"acts", tx.BotsKnowActs(), tx.BotsKnowActsNote(), senses.ActsOff, func(x *agentproto.BotSenses, off bool) { x.ActsOff = off }},
+			{"words", tx.BotsKnowWords(), tx.BotsKnowWordsNote(), senses.WordsOff, func(x *agentproto.BotSenses, off bool) { x.WordsOff = off }},
 		} {
 			if i > 0 {
 				kit.SettingsRule(c, p)
@@ -190,7 +194,11 @@ func (s *Controller) botAttentionSettings(c *ui.Context, p kit.Palette, card ui.
 	kit.SettingsHeading(c, p, tx.BotsKnowGuidance(), false)
 	kit.SettingsCard(c, card, func() {
 		ui.Column(c.Key("bots-guidance")).FillWidth().MinWidth(0).Padding(10, 0).Gap(8).Children(func() {
-			kit.SettingsTextArea(c, "bots-guidance-text", &st.text, tx.BotsKnowGuidance(), 140, 320).OnChange(func() { st.typed = true })
+			if kit.SettingsMarkdownArea(c, "bots-guidance-text", &st.write, &st.text, kit.MarkdownFieldOpts{
+				Theme: kit.MarkdownThemeOf(s.host, c, kit.MarkdownNotes, kit.FontBody), Label: tx.BotsKnowGuidance(), MinLines: 6,
+			}) {
+				st.typed = true
+			}
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Grow(1).MinWidth(0)
 				if st.guidance.Edited {

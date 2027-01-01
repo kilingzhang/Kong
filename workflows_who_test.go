@@ -27,7 +27,7 @@ func TestWorkflowNodeIsGivenToAHive(t *testing.T) {
 		for _, n := range tt.AccessAll() {
 			if n.Name == name && !n.Disabled && n.Bounds.W > 0 {
 				switch n.Role {
-				case ui.RoleButton, ui.RoleMenuItem, ui.RoleMenuItemRadio, ui.RoleMenuItemCheckBox, ui.RoleMenuButton, ui.RolePopUpButton:
+				case ui.RoleButton, ui.RoleRadio, ui.RoleMenuItem, ui.RoleMenuItemRadio, ui.RoleMenuItemCheckBox, ui.RoleMenuButton, ui.RolePopUpButton:
 					at = &n
 				}
 			}
@@ -37,10 +37,6 @@ func TestWorkflowNodeIsGivenToAHive(t *testing.T) {
 		}
 		tt.ClickAt(at.Bounds.X+at.Bounds.W/2, at.Bounds.Y+at.Bounds.H/2)
 		settleTasks(tt)
-	}
-	choose := func(label string) {
-		t.Helper()
-		clickNamed(t, tt, ui.RoleMenuItem, label)
 	}
 	saved := func(words, has string) {
 		t.Helper()
@@ -63,17 +59,18 @@ func TestWorkflowNodeIsGivenToAHive(t *testing.T) {
 	waitTasks(t, tt, "the agents of the computer", func() bool {
 		return slices.Contains((&workflowsUIHost{a: a}).Agents(localServerID), agentproto.EngineCodex)
 	})
-	press(tx.FlowPanelWho() + ": " + tx.FlowWhoRunAgent())
-	choose("Codex")
+	press(tx.FlowWhoRunAgent())
+	press("Codex")
 	saved("Changed who does a node.", `"who":{"agent":"codex"}`)
-	waitTasks(t, tt, "the agent", func() bool { return tt.HasText("Codex") })
+	tt.Key(0, ui.KeyEscape)
+	settleTasks(tt)
 
 	press(tx.FlowWhoHiveAdd())
-	choose(tx.FlowWhoHiveSame())
-	saved("Changed who does a node.", `"who":{"agent":"codex","hive":[{}]}`)
+	press(tx.FlowWhoHiveSame())
+	saved("Changed who does a node.", `"who":{"agent":"codex","hive":[{}],"names":[`)
 	press(tx.FlowWhoHiveMore())
-	choose("Codex")
-	saved("Changed who does a node.", `"who":{"agent":"codex","hive":[{},{"agent":"codex"}]}`)
-	waitTasks(t, tt, "the hive", func() bool { return tt.HasText(tx.FlowWhoLeads("Codex", 3)) })
+	press("Codex")
+	saved("Changed who does a node.", `"who":{"agent":"codex","hive":[{},{"agent":"codex"}],"names":[`)
+	waitTasks(t, tt, "the hive", func() bool { return tt.HasText(tx.RoomLeadTag()) })
 	shotTasks(tt, "who-hive-app")
 }

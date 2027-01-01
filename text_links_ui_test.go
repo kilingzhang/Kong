@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/chat"
@@ -139,6 +140,16 @@ func TestTranscriptLinksAddressesFilesAndFolders(t *testing.T) {
 	}
 	a.subsystems.browser.CloseMobilePreview()
 	tt.Frame()
+	// Another computer's localhost is not in this computer's browser.
+	if err := tt.ClickWith(ui.Cmd, "http://127.0.0.1:8080/ui/?token=0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if page := a.subsystems.browser.MobilePreview; page == nil || len(tt.OpenedURLs()) != 0 {
+		t.Fatalf("another computer's localhost left Kong: %v", tt.OpenedURLs())
+	}
+	a.subsystems.browser.CloseMobilePreview()
+	tt.Frame()
 	click("/usr/local/bin/ledger")
 	fileTab("/usr/local/bin/ledger")
 	click("~/Library/Logs/ledger/serve.err.log")
@@ -195,4 +206,74 @@ func TestTranscriptLinksAddressesFilesAndFolders(t *testing.T) {
 	fileTab("/tmp/made.log")
 	click("/tmp/later.log")
 	fileTab("/tmp/later.log")
+}
+
+// A web link opens in Kong for a click, and in the computer's own browser for a
+// click with Command or Control held, or from the link's menu.
+func TestWebLinkOpensInTheDefaultBrowserWithAKeyHeld(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a, svc, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	t.Cleanup(a.term.Shutdown)
+	gw := a.setTestAgentService(svc)
+	a.gwMgr().ApplyBootstrapSnapshot(gw.bootstrap)
+	const address = "https://git.example.com/app/-/merge_requests/1313"
+	const sessID = "sess-links"
+	a.gwMgr().RecordServerAgentIndex(kit.LocalServerID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "proj-app", Name: "app", RootPath: "/tmp/app"}},
+		Sessions: []agentproto.Session{{ID: sessID, ProjectID: "proj-app", Title: "Links", Status: "idle"}},
+	})
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
+	sv.Hydration.Hydrated = true
+	sv.Items = []*chat.AgentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "go"},
+		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "See [MR 1313](" + address + ")."},
+	}
+	sv.ContentSeq++
+	a.chatCtrl().BindActivePaneToSession(sessID)
+	tt := newTester(t, a)
+	tt.Frame()
+	tt.Frame()
+
+	opened := func(how string, want int, inKong bool) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		urls := tt.OpenedURLs()
+		if len(urls) != want || (want > 0 && urls[want-1] != address) {
+			t.Fatalf("%s: the default browser got %v, want %d", how, urls, want)
+		}
+		if page := a.subsystems.browser.MobilePreview; (page != nil) != inKong {
+			t.Fatalf("%s: shown in Kong = %v, want %v", how, page != nil, inKong)
+		}
+		a.subsystems.browser.CloseMobilePreview()
+		tt.Frame()
+	}
+	do := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	do(tt.Click("MR 1313"))
+	opened("click", 0, true)
+	do(tt.ClickWith(ui.Cmd, "MR 1313"))
+	opened("Command-click", 1, false)
+	do(tt.ClickWith(ui.Ctrl, "MR 1313"))
+	opened("Control-click", 2, false)
+
+	n := 2
+	if ui.Cmd == ui.Super { // a Mac sends a Control-click as a secondary click
+		tt.HoldModifiers(ui.Ctrl)
+		do(tt.RightClick("MR 1313"))
+		n++
+		opened("Control-click on a Mac", n, false)
+		if menu := tt.Menu(); len(menu) != 0 {
+			t.Fatalf("a Control-click also opened a menu: %v", menu)
+		}
+		tt.HoldModifiers(0)
+	}
+	do(tt.RightClick("MR 1313"))
+	tt.Frame()
+	do(tt.ChooseMenuItem(a.msg().RpBrowserOpenExternal()))
+	opened("menu", n+1, false)
 }

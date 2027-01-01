@@ -235,6 +235,7 @@ func (a *Controller) AgentSandboxSelect(c *ui.Context, t *ui.Theme, p kit.Palett
 		panel.Margin(4, 0, 0, 0).Padding(4).Radius(8).MinWidth(172).MaxWidth(280).
 			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 			Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.22))
+		kit.ApplyAttachedPopoverMotion(c, panel)
 		for _, opt := range options {
 			isActive := opt.Value == eff
 			lim, isDisabled := disabledMap[opt.Value]

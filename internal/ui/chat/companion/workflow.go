@@ -96,6 +96,19 @@ func workflowMemberStatusLabel(tx locales.Messages, state string) string {
 	}
 }
 
+// renderWorkflowMemberMark draws an agent of a workflow, which is the same
+// character on its own page. It is pale until its turn comes.
+func (ctrl *Controller) renderWorkflowMemberMark(c *ui.Context, ag agentproto.SubagentWorkflowAgent, size float32) {
+	seed := firstNonEmptyString(kit.SubagentSeed(agentproto.SubagentStateMeta{SubagentID: ag.AgentID, SessionID: ag.ChildSessionID}), ag.Label)
+	if sess, ok := ctrl.ResolveSubagentSession(ag.ChildSessionID, ""); ok {
+		seed = kit.HelperSeed(&sess)
+	}
+	face := kit.RenderHelperFace(c, seed, ag.State, size)
+	if ag.State == "queued" {
+		face.Opacity(.45)
+	}
+}
+
 func (ctrl *Controller) formatWorkflowMemberMetrics(tx locales.Messages, ag agentproto.SubagentWorkflowAgent) string {
 	var parts []string
 	if ag.ToolCalls > 0 {
@@ -273,13 +286,8 @@ func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 			Gap(6).AlignItems(ui.Center).Justify(ui.Start)
 	}
 
-	disableMotion := ctrl.host.MotionDisabled(c)
 	rowEl.Children(func() {
-		if ag.State == "running" {
-			ctrl.host.RenderTimelineLoader(c, args.Session.ID, 12.5, t.Dark, p, disableMotion)
-		} else {
-			ui.Box(c).Size(6, 6).Radius(3).Background(tone).Shrink(0)
-		}
+		ctrl.renderWorkflowMemberMark(c, ag, 18)
 		if md, ok := ctrl.renderAgentLine(c, args.BlockID, agentLabel, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
@@ -476,7 +484,6 @@ func (ctrl *Controller) renderTDWorkflowMemberRow(
 	canOpen := strings.TrimSpace(ag.ChildSessionID) != ""
 	agentLabel := citation.PromptDisplayText(ag.Label)
 	statusLabel := workflowMemberStatusLabel(tx, ag.State)
-	tone := workflowMemberStatusTone(p, tones, ag.State)
 	metrics := ctrl.formatWorkflowMemberMetrics(tx, ag)
 
 	var rowEl ui.Element
@@ -500,7 +507,7 @@ func (ctrl *Controller) renderTDWorkflowMemberRow(
 		rowEl = ui.Row(c.Key(key)).FillWidth().MinWidth(0).Padding(4, 8).Gap(6).AlignItems(ui.Center)
 	}
 	rowEl.Children(func() {
-		ui.Box(c).Size(5, 5).Radius(2.5).Background(tone).Shrink(0)
+		ctrl.renderWorkflowMemberMark(c, ag, 18)
 		if md, ok := ctrl.renderAgentLine(c, args.BlockID, agentLabel, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
@@ -508,6 +515,9 @@ func (ctrl *Controller) renderTDWorkflowMemberRow(
 		}
 		if metrics != "" {
 			ui.Text(c, metrics).FontSize(kit.FontCaption).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
+		}
+		if ag.State == "failed" {
+			ui.Text(c, statusLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine().Shrink(0)
 		}
 		if canOpen {
 			kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
@@ -566,7 +576,7 @@ func (ctrl *Controller) RenderTDWorkflowLineageRow(c *ui.Context, args WorkflowL
 				OnHaptic:      func() { ctrl.host.TouchHapticSelection(c) },
 			})
 			openBtn.Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, subStatus)).Shrink(0)
+				kit.RenderStatusDot(c, 6, SubagentStatusTone(p, tones, subStatus))
 				if md, ok := ctrl.renderAgentLine(c, blockID, subTitle, p.Text); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {

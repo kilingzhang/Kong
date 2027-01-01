@@ -27,7 +27,6 @@ func ApplyMeshInterfaceToPrefs(dst *Preferences, src kongproto.MeshInterfaceConf
 	dst.Interface.FontSize = src.FontSize
 	dst.Interface.LineHeight = src.LineHeight
 	dst.Interface.FavoriteModels = favoriteModels
-	dst.Interface.FastMode = src.FastMode
 	dst.Interface.OnboardingCompleted = onboardingCompleted
 	dst.Interface.HideModelServiceTierWarnings = src.HideModelServiceTierWarnings
 	dst.Interface.AutoContinueRestartedSessions = src.AutoContinueRestartedSessions
@@ -60,6 +59,7 @@ func ApplyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 	}
 
 	dst.Archive.AutoArchiveSettledAfter = mp.Archive.AutoArchiveSettledAfter
+	dst.RemoteKeys = kongproto.CleanRemoteKeyRows(mp.RemoteKeys)
 
 	if len(mp.Composer.Projects) > 0 {
 		dst.Composer.Projects = make(map[string]ComposerProjectSelection, len(mp.Composer.Projects))
@@ -68,6 +68,7 @@ func ApplyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 				Engine:             sel.Engine,
 				Model:              sel.Model,
 				Effort:             sel.Effort,
+				ServiceTier:        sel.ServiceTier,
 				ContextWindow:      sel.ContextWindow,
 				AlwaysThinking:     CloneBoolPtr(sel.AlwaysThinking),
 				Ultracode:          sel.Ultracode,
@@ -128,7 +129,6 @@ func interfacePrefsToMeshConfig(src InterfacePreferences) kongproto.MeshInterfac
 		MonoFontFamily:                src.MonoFontFamily,
 		FontSize:                      src.FontSize,
 		LineHeight:                    src.LineHeight,
-		FastMode:                      src.FastMode,
 		HideModelServiceTierWarnings:  src.HideModelServiceTierWarnings,
 		AutoContinueRestartedSessions: src.AutoContinueRestartedSessions,
 		DefaultGitAction:              src.DefaultGitAction,
@@ -168,6 +168,7 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongproto.MeshProfile) {
 				Engine:             sel.Engine,
 				Model:              sel.Model,
 				Effort:             sel.Effort,
+				ServiceTier:        sel.ServiceTier,
 				ContextWindow:      sel.ContextWindow,
 				AlwaysThinking:     CloneBoolPtr(sel.AlwaysThinking),
 				Ultracode:          sel.Ultracode,
@@ -175,6 +176,7 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongproto.MeshProfile) {
 			}
 		}
 	}
+	out.RemoteKeys = kongproto.CleanRemoteKeyRows(p.RemoteKeys)
 	out.Network = kongproto.MeshNetworkConfig{
 		IrohRelays:               append([]kongproto.CustomIrohRelay(nil), p.Network.IrohRelays...),
 		IrohDisableDefaultRelays: p.Network.IrohDisableDefaultRelays,

@@ -325,9 +325,9 @@ func (h *issuesUIHost) reread() {
 	h.rev = rev
 	cc, gw := h.a.chatCtrl(), h.a.gwMgr()
 	h.chats = h.chats[:0]
-	for _, sess := range cc.AgentVisibleSessions() {
-		if sess.ArchivedAt == nil && !sess.IsBotChat() && !chat.IsUntouchedEmptySession(sess) {
-			h.chats = append(h.chats, sess)
+	for sess := range cc.AgentRowSessions() {
+		if !chat.IsUntouchedEmptySession(*sess) {
+			h.chats = append(h.chats, *sess)
 		}
 	}
 	slices.SortStableFunc(h.chats, func(x, y agentproto.Session) int { return cmp.Compare(y.UpdatedAt, x.UpdatedAt) })
@@ -439,18 +439,15 @@ func (h *issuesUIHost) beside() (*kit.UIBlock, bool) {
 }
 
 func (h *issuesUIHost) OpenChat(sessionID string) {
-	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
-	if !ok {
-		h.QueueToast("info", h.a.msg().IssueCannotOpen(), "")
-		return
-	}
-	blk, room := h.beside()
-	if !room || sess.IsBotChat() {
-		h.a.chatCtrl().BindActivePaneToSession(sessionID)
-		return
-	}
-	h.a.wsCtrl().OpenRightPanelSurface(blk.ID, workspace.RPKindChat, sessionID)
-	h.a.chatCtrl().AgentMarkSessionRead(sessionID)
+	h.a.chatCtrl().AgentReachSession(sessionID, func(sess agentproto.Session) {
+		blk, room := h.beside()
+		if !room || sess.IsBotChat() {
+			h.a.chatCtrl().BindActivePaneToSession(sessionID)
+			return
+		}
+		h.a.wsCtrl().OpenRightPanelSurface(blk.ID, workspace.RPKindChat, sessionID)
+		h.a.chatCtrl().AgentMarkSessionRead(sessionID)
+	}, func() { h.QueueToast("info", h.a.msg().IssueCannotOpen(), "") })
 }
 
 // StartChat opens a new chat for a task, in the task's project when that is in
@@ -674,9 +671,12 @@ func (h *issuesUIHost) ShortcutDisplayFor(id string) string { return h.a.shortcu
 
 func (h *issuesUIHost) RenderMarkdown(c *ui.Context, o issuesui.MarkdownOpts) ui.Element {
 	var opts *markdown.Options
-	if o.OnTask != nil {
+	if o.OnTask != nil || o.Press != nil {
 		own := *h.a.chatCtrl().AgentMarkdownOptions(c, c.Theme(), nil, "", "", h.a.tx(c), chat.AgentMarkdownChatStyle)
 		own.OnTask = o.OnTask
+		if o.Press != nil {
+			o.Press.Options(&own)
+		}
 		opts = &own
 	}
 	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{

@@ -454,7 +454,7 @@ func (a *Controller) renderBubbleRow(c *ui.Context, rc *chatPaneRenderCtx, it *A
 			a.Host.AttachAdaptiveContextMenuLazy(c, rc.P, el, "bubble-menu-"+key, a.bubbleTime(c, rc, it), func() []kit.ActionSheetItem {
 				icon := kit.CopyIcon
 				items := []kit.ActionSheetItem{{Label: rc.Tx.AgentCopyMessage(), Icon: &icon, Run: func() { c.Services().WriteClipboard(text) }}}
-				if it.Unasked != nil {
+				if asksWhy(it) {
 					icon := kit.InfoIcon
 					items = append(items, kit.ActionSheetItem{Label: rc.Tx.BotsWhyNow(), Icon: &icon, Run: func() { *botWhyOpen(c, key) = true }})
 				}
@@ -472,7 +472,7 @@ func (a *Controller) renderBubbleRow(c *ui.Context, rc *chatPaneRenderCtx, it *A
 		el := ui.Row(c.Key("bubble-meta-" + key)).Shrink(0).Gap(4).AlignItems(ui.Center)
 		target := float32(0)
 		if !rc.Pv.ScrollAnchor.ScrollMoving && row.Hovered() || copied || reactions.key != "" && *reactionPickerOpen(c, key) ||
-			it.Unasked != nil && *botWhyOpen(c, key) {
+			asksWhy(it) && *botWhyOpen(c, key) {
 			target = 1
 		}
 		if vis := turnActionVisibility(el, "bubble-vis", target, a.Host.AgentMotionDisabled(c)); vis < .999 {
@@ -488,7 +488,7 @@ func (a *Controller) renderBubbleRow(c *ui.Context, rc *chatPaneRenderCtx, it *A
 			if reactions.key != "" {
 				reactions.button(c, key)
 			}
-			if it.Unasked != nil {
+			if asksWhy(it) {
 				a.botWhyButton(c, rc, key)
 			}
 			if text != "" && it.Completed {

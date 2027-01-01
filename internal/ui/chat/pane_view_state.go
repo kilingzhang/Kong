@@ -38,6 +38,8 @@ type paneScrollAnchorState struct {
 	LastRenderedScrollY      float32
 	ScrollMoving             bool
 	StreamRevealFrames       uint8
+	carry                    timelineCarry
+	botNewest                string // the newest thing in the chat of a Bot, see carryWhatABotSays
 	PinnedTopSessionID       string
 	PinnedTopStageKey        string
 	PinnedTopFollow          bool
@@ -92,11 +94,10 @@ type PaneModelPickerState struct {
 	modelPickerStageChangedAt time.Time
 	modelPickerExpanded       bool
 	ModelListOpen             bool
-	FastMode                  bool
-	fastModeInited            bool
 	EngineOverride            string
 	ModelOverride             string
 	EffortOverride            string
+	ServiceTierOverride       string
 	SandboxOverride           string
 	ContextWindowOverride     string
 }
@@ -444,15 +445,4 @@ type paneCitationState struct {
 
 type paneComposerChipState struct {
 	Rects []ui.Rect
-}
-
-// paneComposerTypingState remembers the draft and caret the composer built
-// last, so a marker typed at a line start can take the space Markdown wants.
-type paneComposerTypingState struct {
-	draft    string
-	caret    int
-	seen     bool
-	fixDraft string
-	fixCaret int
-	fixSet   bool
 }

@@ -1,6 +1,6 @@
 use crate::mygo::{
     AppEntry, CaptureOptions, ClipboardSnapshot, Context, CursorState, Display, DisplayMode,
-    EncoderState, Error, Frame, Info, InputEvent, PrivacyState, SecurityState, Service, Stream,
+    EncoderState, Error, Frame, Info, InputCount, InputEvent, PrivacyState, ReachState, SecurityState, Service, Stream,
     StreamLimits, Window, WindowPlacement,
 };
 use crate::win_capture::start_capture_stream;
@@ -10,7 +10,7 @@ use crate::win_displays::{ensure_dpi_aware, to_go_displays, DisplayModeManager};
 use crate::win_encoder::EncoderRegistry;
 use crate::win_input::InputController;
 use crate::win_system::{
-    host_info, lock_workstation, security_state, verify_peer_process, KeepAwakeState,
+    desktop, host_info, lock_workstation, security_state, verify_peer_process, Desktop, KeepAwakeState,
 };
 use crate::win_workspace::{list_windows, WorkspaceManager};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,6 +112,19 @@ impl Service for WinHostService {
         _team_id: String,
     ) -> Result<bool, Error> {
         verify_peer_process(pid)
+    }
+
+    fn input_count(&self, _ctx: &Context) -> Result<InputCount, Error> {
+        Ok(crate::win_input::input_count())
+    }
+
+    fn reach(&self, _ctx: &Context) -> Result<ReachState, Error> {
+        Ok(ReachState {
+            ready: crate::win_reach::ready(true),
+            needed: security_state().screen_locked
+                || desktop() == Desktop::Secure
+                || crate::win_input::missed_helper(),
+        })
     }
 
     fn send_input(&self, _ctx: &Context, events: Vec<InputEvent>) -> Result<(), Error> {
@@ -227,22 +240,22 @@ impl Service for WinHostService {
     fn save_unlock_password(
         &self,
         _ctx: &Context,
-        _account: String,
-        _password: String,
+        account: String,
+        password: String,
     ) -> Result<(), Error> {
-        Err(Error::Unsupported)
+        crate::win_unlock::save(&account, &password)
     }
 
-    fn load_unlock_password(&self, _ctx: &Context, _account: String) -> Result<String, Error> {
-        Err(Error::Unsupported)
+    fn load_unlock_password(&self, _ctx: &Context, account: String) -> Result<String, Error> {
+        crate::win_unlock::load(&account)
     }
 
-    fn delete_unlock_password(&self, _ctx: &Context, _account: String) -> Result<(), Error> {
-        Ok(())
+    fn delete_unlock_password(&self, _ctx: &Context, account: String) -> Result<(), Error> {
+        crate::win_unlock::delete(&account)
     }
 
-    fn unlock_with_password(&self, _ctx: &Context, _password: String) -> Result<(), Error> {
-        Err(Error::Unsupported)
+    fn unlock_with_password(&self, _ctx: &Context, password: String) -> Result<(), Error> {
+        crate::win_unlock::unlock(&password)
     }
 
     fn lock_screen(&self, _ctx: &Context) -> Result<(), Error> {

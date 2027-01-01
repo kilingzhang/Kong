@@ -462,7 +462,7 @@ func (c *Controller) renderExecGroupRow(
 						kit.WSChevronRightIcon.View(ctx, 10, chevTone)
 					}
 				})
-				ui.Box(ctx).Size(6, 6).Radius(3).Background(groupTone).Shrink(0)
+				kit.RenderStatusDot(ctx, 6, groupTone)
 				ui.Text(ctx, groupLbl).Font(mono).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(groupTone).Width(36).Shrink(0).SingleLine()
 				ui.Text(ctx, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
@@ -561,7 +561,7 @@ func (c *Controller) renderPairedToolRow(
 							kit.WSChevronRightIcon.View(ctx, 10, chevTone)
 						}
 					})
-					ui.Box(ctx).Size(5, 5).Radius(2.5).Background(p.Warning.Alpha(0.85)).Shrink(0)
+					kit.RenderStatusDot(ctx, 6, p.Warning.Alpha(0.85))
 					ui.Text(ctx, "TOOL").Font(mono).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.Warning).Width(36).Shrink(0).SingleLine()
 					ui.Text(ctx, title).Font(mono).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -652,7 +652,7 @@ func (c *Controller) renderSingleEntryRow(
 							kit.WSChevronRightIcon.View(ctx, 10, chevTone)
 						}
 					})
-					ui.Box(ctx).Size(6, 6).Radius(3).Background(kindTone).Shrink(0)
+					kit.RenderStatusDot(ctx, 6, kindTone)
 					ui.Text(ctx, kindLbl).Font(mono).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(kindTone).Width(36).Shrink(0).SingleLine()
 
 					title := kit.FirstNonEmptyString(entry.Title, entry.Kind)

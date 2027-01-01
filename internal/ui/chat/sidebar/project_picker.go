@@ -575,7 +575,7 @@ func (s *Controller) renderProjectPickerMachineRail(c *ui.Context, fc *projectPi
 							lbl.FontWeight(kit.WeightStrong)
 						}
 						if host.id == fc.activeSID {
-							ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
+							kit.RenderStatusDot(c, 6, p.Accent)
 						}
 						ui.Text(c, strconv.Itoa(len(host.projects))).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 					})
@@ -626,7 +626,7 @@ func (s *Controller) renderProjectPickerMachinePills(c *ui.Context, fc *projectP
 				kit.ApplyTouchPressScale(c, pill, 0.96, fc.disableMotion)
 				pill.Children(func() {
 					if activeHost && !active {
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
+						kit.RenderStatusDot(c, 6, p.Accent)
 					}
 					lbl := ui.Text(c, label).FontSize(fontSz).SingleLine().TextColor(txtCol)
 					if active {

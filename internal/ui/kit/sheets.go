@@ -136,18 +136,10 @@ func PhonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts PhonePopoverShee
 		if !st.shown {
 			born = true
 			st.shown = true
-			if disableMotion {
-				st.opened = true
-				st.offset = ui.Point{}
-			} else {
-				st.opened = false
-				st.offset = ui.Point{Y: closedY}
-			}
-		} else {
-			// Reopened mid-dismiss: catch the sheet smoothly back to rest.
-			st.opened = true
-			st.offset = ui.Point{}
 		}
+		// Reopened mid-dismiss: catch the sheet smoothly back to rest.
+		st.opened = true
+		st.offset = ui.Point{}
 	} else if !isOpen && st.prevOpen {
 		st.prevOpen = false
 		st.opened = false
@@ -190,7 +182,7 @@ func PhonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts PhonePopoverShee
 	// consumers (like Cosmos freeze checks) observe active sheet state immediately.
 	if st.shown {
 		earlyProg := st.lastProg
-		if (born && disableMotion) || (isOpen && st.opened && st.offset.Y <= 0.5 && earlyProg == 0) {
+		if disableMotion && isOpen {
 			earlyProg = 1
 		}
 		SetPhoneModalUnderlayProgress(c, key, earlyProg)
@@ -253,6 +245,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 				st.opened = true
 				st.offset = ui.Point{}
 			}
+			away := SheetComesUp(c, panel, born, MobileSheetAnim(c))
 			panel.Draggable(&st.offset, dragOpts)
 			if h := panel.LayoutBounds().H; h > 80 {
 				st.lastPanelH = h
@@ -260,8 +253,6 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 			DrawSheetCrystalRim(panel, c.Theme().Dark, c.Preferences().HighContrast, borderCol)
 
 			switch {
-			case born && !disableMotion:
-				c.AnimationFrame()
 			case !isOpen:
 				st.offset = ui.Point{Y: closedY}
 				st.opened = false
@@ -284,7 +275,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 			}
 
 			shown := panel.DragOffset()
-			dragFrac := max(float32(0), min(float32(1), shown.Y/max(float32(1), closedY)))
+			dragFrac := 1 - (1-away)*(1-max(float32(0), min(float32(1), shown.Y/max(float32(1), closedY))))
 			backdrop.Background(ui.RGBA(0, 0, 0, 0.44*(1-dragFrac)))
 			if shown.Y < -0.5 {
 				up := -shown.Y
@@ -301,9 +292,6 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 				return
 			}
 			prog := max(float32(0), min(float32(1), 1-dragFrac))
-			if isOpen && st.opened && !panel.Dragging() && shown.Y <= 0.5 {
-				prog = 1
-			}
 			if (!isOpen && disableMotion) || !st.shown {
 				prog = 0
 			}

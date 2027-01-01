@@ -2,6 +2,7 @@ package chat
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -303,6 +304,17 @@ func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitatio
 			tooltip = args.Tx.AgentPreviewFileTooltip(AgentMediaDisplayName(args.Tx, m))
 		}
 	}
+	// A picture above the text has only a mark here, by its number when there
+	// are several.
+	place, above := args.pictures.place(mediaItem)
+	text := label
+	if above {
+		label = args.pictures.label(args.Tx, place)
+		text = label
+		if args.pictures.numbered() {
+			text = strconv.Itoa(place + 1)
+		}
+	}
 	renderChip := func() ui.Element {
 		chip := ui.ButtonBase(c.Key("file-context-"+args.Key)).
 			AlignSelf(ui.Start).MaxWidthPercent(100).MaxWidth(480).MinWidth(0).Shrink(1).
@@ -318,6 +330,10 @@ func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitatio
 		kit.ApplyTouchPressScale(c, chip, 0.98, a.Host.AgentMotionDisabled(c))
 		chip.OnClick(func() {
 			a.Host.TouchHapticSelection(c)
+			if above {
+				a.openMessagePicture(a.AgentMessageLocation(args.BlockID, args.ProjectRoot), args.pictures, args.Tx, place)
+				return
+			}
 			if isMedia {
 				a.Host.PreviewMediaAt(a.AgentMessageLocation(args.BlockID, args.ProjectRoot), mediaItem, label)
 				return
@@ -326,7 +342,7 @@ func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitatio
 		})
 		chip.Children(func() {
 			fileCitationIcon(cit).View(c, 14, p.AccentOnContainer).Shrink(0)
-			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnContainer).
+			ui.Text(c, text).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnContainer).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		})
 		return chip

@@ -3,6 +3,7 @@ package remotedesktop
 import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/gateway"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"runtime"
@@ -123,8 +124,13 @@ func rdCardStage(c *ui.Context, ch rdChromePalette, key string, maxW float32, bu
 func (r *Controller) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
 	st := r.remoteDesktopState()
 	stageMsg := tx.RemoteDesktopStageConnecting()
+	retry := false
 	if st.client != nil {
 		stageMsg = tx.RemoteDesktopStageStarting()
+	} else if conn, ok := r.host.HostConnSnapshot(st.recordID); ok {
+		if away := hostAwayText(tx, conn); away != "" {
+			stageMsg, retry = away, conn.Wake == gateway.WakeFailed
+		}
 	}
 	rdCardStage(c, ch, "rd-connecting-stage", 360, func(card ui.Element) {
 		card.Padding(24).Gap(14).AlignItems(ui.Center).Children(func() {
@@ -138,10 +144,19 @@ func (r *Controller) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rd
 				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine()
 				ui.Text(c, stageMsg).FontSize(kit.FontBody).TextColor(ch.fgMuted).TextAlign(ui.Center)
 			})
-			ui.ButtonBase(c.Key("rd-connecting-cancel")).Height(32).Padding(0, 16).Radius(8).Center().
-				Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.ServerCancel()).
-				OnClick(closePanel).Children(func() {
-				ui.Text(c, tx.ServerCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
+			ui.Row(c).Gap(8).Children(func() {
+				ui.ButtonBase(c.Key("rd-connecting-cancel")).Height(32).Padding(0, 16).Radius(8).Center().
+					Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.ServerCancel()).
+					OnClick(closePanel).Children(func() {
+					ui.Text(c, tx.ServerCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
+				})
+				if retry {
+					ui.ButtonBase(c.Key("rd-connecting-wake")).Height(32).Padding(0, 16).Radius(8).Center().
+						Background(ch.accent).Label(tx.RemoteDesktopRetry()).
+						OnClick(r.remoteDesktopRetryConnect).Children(func() {
+						ui.Text(c, tx.RemoteDesktopRetry()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+					})
+				}
 			})
 		})
 	})
@@ -180,7 +195,8 @@ func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx l
 	})
 }
 
-func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, bounds ui.Rect) {
+	look, looking := r.lookLayout(st, bounds.W, bounds.H)
 	switch {
 	case st.surface != nil && st.usesNativeVideoSurface():
 		// Embed the native open-screen-sharing RemoteSurface directly so AppKit
@@ -197,7 +213,9 @@ func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalett
 			})
 		}
 	case st.surface == nil && (st.svc != nil || st.decoder.videoBitmap != nil) && st.usesNativeVideoSurface():
-		if st.decoder.videoBitmap != nil {
+		if st.decoder.videoBitmap != nil && looking {
+			r.renderLook(c, st, look, st.decoder.videoBitmap)
+		} else if st.decoder.videoBitmap != nil {
 			img := ui.Image(c, st.decoder.videoBitmap).Fill().Fit(ui.Contain)
 			if zoom := max(1.0, st.zoom); zoom > 1.001 && st.viewportHUD.lastCanvasW > 0 && st.viewportHUD.lastCanvasH > 0 {
 				txPan := float32(st.softKB.panX * float64(st.viewportHUD.lastCanvasW))
@@ -213,6 +231,8 @@ func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalett
 				})
 			})
 		}
+	case st.decoder.jpeg != nil && looking:
+		r.renderLook(c, st, look, st.decoder.jpeg)
 	case st.decoder.jpeg != nil:
 		ui.Image(c, st.decoder.jpeg).Fill().Fit(ui.Contain)
 	default:
@@ -277,7 +297,7 @@ func (r *Controller) renderRDVirtualCursorAndHold(c *ui.Context, ch rdChromePale
 				Left(cx-7).Top(cy-7).Size(14, 14).Radius(7).
 				Background(ui.RGBA(17, 19, 27, 0.85)).Border(2, ui.Hex("#FFFFFF")).
 				Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.7)).Center().Children(func() {
-				ui.Box(c).Size(4, 4).Radius(2).Background(ch.accent)
+				kit.RenderStatusDot(c, 4, ch.accent)
 			})
 		}
 	}
@@ -322,76 +342,9 @@ func (r *Controller) renderRDVirtualCursorAndHold(c *ui.Context, ch rdChromePale
 	}
 }
 
-// remoteDesktopPortraitTrackpadZoneRect reports the rounded thumb pad etched
-// into the empty lower letterbox in portrait trackpad mode. The native iOS
-// surface pins a zoomed frame with vertical slack to the top edge, so the
-// entire unused band stays below the video and remains thumb-reachable.
-func remoteDesktopPortraitTrackpadZoneRect(st *remoteDesktopState, bounds ui.Rect, topAnchoredZoom bool) (ui.Rect, bool) {
-	if st == nil || !st.cursorClip.trackpadMode || st.leaseID == "" ||
-		st.target.Kind != "display" || st.softKB.keyboardOpen {
-		return ui.Rect{}, false
-	}
-	if bounds.W <= 0 || bounds.H <= 0 || bounds.H <= bounds.W {
-		return ui.Rect{}, false
-	}
-	fw, fh := st.decoder.frameW, st.decoder.frameH
-	if fw <= 0 || fh <= 0 {
-		fw, fh = 1920, 1080
-	}
-	_, ly, _, lh := remoteDesktopLetterbox(bounds.W, bounds.H, fw, fh)
-	imageBottom := ly + lh
-	if st.zoom > 1.01 {
-		if !topAnchoredZoom {
-			return ui.Rect{}, false
-		}
-		imageBottom = lh * float32(st.zoom)
-	}
-	emptyBottom := bounds.H - imageBottom
-	if emptyBottom < 170 {
-		return ui.Rect{}, false
-	}
-	padTop := imageBottom + 14
-	padH := emptyBottom - 86
-	if padH < 96 {
-		return ui.Rect{}, false
-	}
-	return ui.Rect{X: 16, Y: padTop, W: bounds.W - 32, H: padH}, true
-}
-
-func renderRDPortraitTrackpadZone(c *ui.Context, tx locales.Messages, st *remoteDesktopState, bounds ui.Rect) {
-	topAnchoredZoom := st.surface != nil && st.usesNativeVideoSurface()
-	zone, ok := remoteDesktopPortraitTrackpadZoneRect(st, bounds, topAnchoredZoom)
-	if !ok {
-		return
-	}
-	// In mobile Portrait Trackpad mode, gently etch the empty lower letterbox
-	// region as a dedicated MacBook Trackpad zone so the user's thumb never
-	// blocks the remote Mac screen.
-	ui.Box(c.Key("rd-portrait-trackpad-zone")).Absolute().IgnoreInput(true).
-		Left(zone.X).Top(zone.Y).Size(zone.W, zone.H).Radius(18).
-		Background(ui.RGBA(255, 255, 255, 0.025)).Border(0.5, ui.RGBA(255, 255, 255, 0.08)).
-		Center().Padding(12).Children(func() {
-		ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			kit.RDCursorIcon.StandardView(c, ui.RGBA(243, 245, 250, 0.24))
-			ui.Text(c, tx.RemoteDesktopTrackpadGuide()).FontSize(kit.FontCaption).TextColor(ui.RGBA(243, 245, 250, 0.34)).TextAlign(ui.Center)
-		})
-	})
-}
-
 func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, showVirtualCursor, dropOver bool) {
-	// Native Drag-and-Drop "Send to remote Desktop" visual overlay.
 	if st.cursorClip.dropHover || dropOver {
-		ui.Box(c.Key("rd-drop-overlay")).Absolute().Fill().IgnoreInput(true).
-			Padding(12).Background(ui.RGBA(12, 16, 28, 0.56)).Center().Children(func() {
-			ui.Box(c).Fill().Radius(14).Border(2, ch.accent).Center().Children(func() {
-				ui.Row(c).Padding(12, 20).Gap(10).Radius(16).AlignItems(ui.Center).
-					Background(ui.RGBA(17, 19, 27, 0.92)).Border(1, ch.accent.Alpha(0.65)).
-					Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.6)).Children(func() {
-					kit.RDDropFileIcon.StandardView(c, ch.accent).Shrink(0)
-					ui.Text(c, tx.RemoteDesktopDropOverlay()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine()
-				})
-			})
-		})
+		r.renderDropHint(c, ch, tx, st)
 	}
 
 	// Toggleable monospace Performance / Debug HUD (Compact 8-line or Expanded diagnostics).
@@ -401,13 +354,6 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 		} else {
 			r.renderRDDebugHUD(c, ch, tx, showVirtualCursor)
 		}
-	}
-
-	// Direct-touch anti-drag vs classic left-drag mode toggle pill on non-native touch canvases.
-	if showVirtualCursor && !(st.svc != nil && st.surface != nil && st.codec.IsVideo() && runtime.GOOS == "ios") && !st.cursorClip.trackpadMode && st.leaseID != "" && st.target.Kind == "display" &&
-		st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen &&
-		!st.appLib.miniMonitor.active && !(r.remoteDesktopIsAppMode(st) && st.appLib.appModeHome) {
-		r.renderRDTouchGesturePill(c, ch, tx, st)
 	}
 
 	// Pointer Lock 3-second floating release hint (open-screen-sharing style).
@@ -431,26 +377,11 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 
 	// Subtle dismissible transient status banner (e.g. window read-only, accessibility needed, or lease conflict).
 	if st.detail != "" {
-		safeBottom := float32(14)
 		bannerMaxW := float32(520)
-		if !r.host.IsDesktopPlatform() {
-			_, _, bot, _ := c.SafeArea()
-			if bot >= kit.KeyboardIMEThreshold {
-				bot = 0
-			}
-			safeBottom = max(safeBottom, bot+14)
-			if st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen {
-				clearOffset := bot + 66
-				if r.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome {
-					clearOffset = bot + 102
-				}
-				safeBottom = max(safeBottom, clearOffset)
-			}
-		}
 		if vw, _ := r.host.ViewportSize(c); vw > 60 {
 			bannerMaxW = min(bannerMaxW, vw-28)
 		}
-		ui.Row(c.Key("rd-detail-banner")).Absolute().Bottom(safeBottom).Left(14).MaxWidth(bannerMaxW).
+		ui.Row(c.Key("rd-detail-banner")).Absolute().Bottom(r.noticeFloor(st)).Left(14).MaxWidth(bannerMaxW).
 			Padding(8, 10, 8, 12).Gap(8).Radius(10).AlignItems(ui.Center).
 			Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
 			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
@@ -473,26 +404,15 @@ func (r *Controller) renderRDHUDToast(c *ui.Context, ch rdChromePalette, st *rem
 	if st == nil || st.appShot.appShotCropping || st.softKB.toastText == "" || !time.Now().Before(st.softKB.toastUntil) {
 		return
 	}
-	botOffset := float32(18)
-	if !r.host.IsDesktopPlatform() {
-		_, _, bot, _ := c.SafeArea()
-		if bot >= kit.KeyboardIMEThreshold {
-			bot = 0
-		}
-		if r.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome && !st.softKB.keyboardOpen {
-			botOffset = max(float32(56), bot+48)
-		} else {
-			botOffset = max(float32(18), bot+12)
-		}
-		if st.appShot.appShotBmp != nil {
-			botOffset += 68
-		}
+	botOffset := r.noticeFloor(st) + 4
+	if !r.host.IsDesktopPlatform() && st.appShot.appShotBmp != nil {
+		botOffset += 68 // clear of the screenshot's own picture
 	}
 	ui.Row(c.Key("rd-hud-toast-row")).Absolute().IgnoreInput(true).Bottom(botOffset).Left(16).Right(16).Justify(ui.Center).Children(func() {
 		ui.Box(c).Padding(7, 14).Radius(16).
 			Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
 			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-			ui.Text(c, st.softKB.toastText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
+			ui.Text(c, st.softKB.toastText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).TextAlign(ui.Center)
 		})
 	})
 }
@@ -533,12 +453,6 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 				st.closeMenus()
 				r.host.InvalidateAllWindows()
 			}
-			// Tapping the picture while the mobile overlay toolbar is open
-			// dismisses it immediately and returns focus to the remote Mac.
-			if showVirtualCursor && st.menusA.mobileToolbarExpanded {
-				st.menusA.mobileToolbarExpanded = false
-				r.host.InvalidateAllWindows()
-			}
 			if !st.softKB.keyboardOpen {
 				st.cursorClip.canvasHandle.Focus(c)
 			}
@@ -555,11 +469,11 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 		if nativeSurface {
 			return false
 		}
-		bounds := st.cursorClip.canvasHandle.Bounds(c)
-		if r.remoteDesktopHandleTouchInput(ev, bounds) {
+		ev, view, taken := r.lookInput(st, ev, st.cursorClip.canvasHandle.Bounds(c))
+		if taken || r.remoteDesktopHandleTouchInput(ev, view) {
 			return true
 		}
-		return r.remoteDesktopInput(ev, bounds)
+		return r.remoteDesktopInput(ev, view)
 	})
 	surface.Children(func() {
 		bounds := st.cursorClip.canvasHandle.Bounds(c)
@@ -569,7 +483,7 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 		dropOver := false
 		if st.surface == nil && controlling {
 			if files := surface.DroppedFiles(); len(files) > 0 {
-				r.remoteDesktopUploadDroppedFiles(files)
+				r.sendFiles(files, nil)
 			}
 			dropOpts := transfer.DropOptions{
 				Formats:    []transfer.Format{transfer.URIList, transfer.FileList},
@@ -577,20 +491,16 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 			}
 			if drop, ok := ui.DropData(surface, dropOpts); ok {
 				if paths := remoteDesktopTransferPaths(drop.Data); len(paths) > 0 {
-					r.remoteDesktopUploadDroppedFiles(paths)
+					r.sendFiles(paths, nil)
 				}
 			}
 			_, dataOver := ui.DataDragOver(surface, dropOpts)
 			dropOver = surface.FileDragOver() || dataOver
 		}
-		r.renderRDVideoCanvasContent(c, ch, tx, st)
-
-		// Note: In mobile App Mode, App Library and docked bottom Home Bar are
-		// rendered cleanly at the mobile stage level (non-overlapping with video).
-
+		r.syncLook(st, bounds.W, bounds.H)
+		r.renderRDVideoCanvasContent(c, ch, tx, st, bounds)
 		if showVirtualCursor {
 			r.renderRDVirtualCursorAndHold(c, ch, st, bounds)
-			renderRDPortraitTrackpadZone(c, tx, st, bounds)
 		}
 
 		r.renderRDVideoCanvasOverlays(c, ch, tx, st, showVirtualCursor, dropOver)

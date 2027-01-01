@@ -123,6 +123,9 @@ func (s *Service) AllWorktreeLeaseIDs() map[string]bool {
 			out[id] = true
 		}
 	}
+	for _, id := range s.ownLeases() {
+		out[id] = true
+	}
 	return out
 }
 

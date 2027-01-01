@@ -200,7 +200,7 @@ func (a *Controller) renderComposerHiveTeam(c *ui.Context, fc *composerRenderCtx
 // something, which a hive does not take yet, so nothing moves under the
 // pointer as the message box goes to a hive and back.
 func (a *Controller) renderComposerHiveNoFiles(c *ui.Context, fc *composerRenderCtx) {
-	if !a.Host.IsDesktopPlatform() {
+	if !a.composerRoomy(c) {
 		return
 	}
 	rest := func(key string, icon kit.IconRef) {
@@ -226,7 +226,7 @@ func (a *Controller) renderComposerHiveToggle(c *ui.Context, fc *composerRenderC
 		return
 	}
 	p, tx, blk := fc.P, fc.Tx, fc.Blk
-	word := (fc.isDraft || fc.hive.on) && a.Host.IsDesktopPlatform()
+	word := (fc.isDraft || fc.hive.on) && a.composerRoomy(c)
 	label, tip := tx.RoomOpenTitle(), tx.RoomOpenTitle()
 	switch {
 	case fc.hive.on:

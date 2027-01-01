@@ -26,7 +26,7 @@ func cardEdges(t *testing.T, s *botsScene, width float32, text string) (left, ri
 	}
 	img := s.tt.Image()
 	scale := float32(img.Bounds().Dx()) / width
-	x, y := int((at.X+1)*scale), int((at.Y-11)*scale)
+	x, y := int((at.X+1)*scale), int((at.Y-9)*scale)
 	bg := color.RGBAModel.Convert(img.At(x, y))
 	from, to := x, x
 	for from > 0 && color.RGBAModel.Convert(img.At(from-1, y)) == bg {

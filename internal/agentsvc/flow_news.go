@@ -56,14 +56,14 @@ func (s *Service) flowHasNews(sum agentproto.FlowSummary, records []agentproto.F
 	flows := &s.sched.flows
 	flows.mu.Lock()
 	last, known := flows.told[sum.ID]
-	asked := flows.asking[sum.ID]
-	if asks := flowAsksUser(sum); asks {
-		if flows.asking == nil {
-			flows.asking = map[string]bool{}
+	was, is := flows.listed[sum.ID], flowListed(sum)
+	if is != "" {
+		if flows.listed == nil {
+			flows.listed = map[string]string{}
 		}
-		flows.asking[sum.ID] = true
+		flows.listed[sum.ID] = is
 	} else {
-		delete(flows.asking, sum.ID)
+		delete(flows.listed, sum.ID)
 	}
 	if news == "" {
 		delete(flows.told, sum.ID)
@@ -77,6 +77,9 @@ func (s *Service) flowHasNews(sum agentproto.FlowSummary, records []agentproto.F
 	// A run that stood like this before Kong started said so then: only a
 	// change that brings the news about tells it again.
 	tell := news != "" && news != last && !own && (known || explained)
+	if s.otherDevice(o.Device) == "" || !o.HasChat() {
+		s.flowListedChanged(was, is)
+	}
 	if !o.HasChat() {
 		s.issues.work.run(&s.sched.schedWG, "flow-notice/"+sum.ID, func() { s.noticeFlow(sum, tell) })
 		return
@@ -85,7 +88,6 @@ func (s *Service) flowHasNews(sum agentproto.FlowSummary, records []agentproto.F
 		s.tellFollower(home, sum, tell)
 		return
 	}
-	s.flowWaitChanged(asked, flowAsksUser(sum))
 	if tell {
 		s.issues.work.run(&s.sched.schedWG, "flow-chat/"+sum.ID, func() { s.hearOfFlow(s.flowStands(sum, true)) })
 	}
@@ -114,7 +116,7 @@ func (s *Service) wakeFlowChat(ctx context.Context, sessionID, prompt string) er
 	if wake != nil {
 		return wake(ctx, sessionID, prompt)
 	}
-	return s.WakeSession(ctx, sessionID, prompt, nil, nil)
+	return s.WakeSession(ctx, sessionID, prompt)
 }
 
 // isFlowOwner reports whether who changed a run is what the run belongs to:

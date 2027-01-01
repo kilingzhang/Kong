@@ -38,7 +38,9 @@ type FlowNodeStart struct {
 	// it is, which lives on BotHost, "" for here.
 	Under        agentproto.SessionRef
 	Bot, BotHost string
-	Issue        *agentproto.IssueRef
+	// Schedule is the scheduled task that started the run, if one did.
+	Schedule string
+	Issue    *agentproto.IssueRef
 }
 
 // StartFlowNode makes the chat that does a node of a run here, on the computer
@@ -66,7 +68,7 @@ func (s *Service) StartFlowNode(ctx context.Context, in FlowNodeStart) (agentpro
 	}
 	start := agentproto.FlowChatStart{
 		ProjectID: proj.ID, Title: in.Title, Mode: in.Mode, Branch: strings.TrimSpace(in.Branch),
-		Who: in.Who, SpawnedBy: in.Under, BotID: bot.ID, BotHost: host, Flow: in.FlowID, Node: in.NodeID,
+		Who: in.Who, SpawnedBy: in.Under, BotID: bot.ID, BotHost: host, Flow: in.FlowID, Node: in.NodeID, Schedule: in.Schedule,
 	}
 	if folder := strings.TrimSpace(in.Folder); folder != strings.TrimSpace(proj.RootPath) {
 		start.Worktree = folder

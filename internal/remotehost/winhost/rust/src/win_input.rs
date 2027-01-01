@@ -1,12 +1,13 @@
-use crate::mygo::{Error, InputEvent, WinhostError};
+use crate::mygo::{Error, InputCount, InputEvent, WinhostError};
 use crate::win_displays::find_monitor;
-use crate::win_system::check_not_own_server_window;
+use crate::win_reach;
+use crate::win_system::{check_not_own_server_window, desktop, drops_input_of_kong, Desktop};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
     KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
@@ -439,32 +440,145 @@ fn resolve_abs_point(display_id: u32, x: f64, y: f64) -> Result<(POINT, i32, i32
     Ok((POINT { x: px, y: py }, abs_x, abs_y))
 }
 
-unsafe fn check_point_not_own_server(pt: POINT) -> Result<(), Error> {
-    let hwnd = WindowFromPoint(pt);
-    if !hwnd.is_invalid() {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        check_not_own_server_window(pid)?;
-    }
-    Ok(())
+const OWN_WINDOW: &str = "a window of Kong";
+const ADMIN_WINDOW: &str = "a window of a program with administrator rights";
+const ATTENTION: &str = "Windows takes Ctrl+Alt+Delete from no program";
+const NO_WINDOW: &str = "the screen is locked, or Windows shows a question that only a person can answer";
+
+/// What the computer did not take so far, and why the last time.
+#[derive(Default)]
+struct Refusals {
+    count: i64,
+    why: &'static str,
+    /// When the helper would have got it through, and was missing.
+    for_helper: Option<Instant>,
 }
 
-unsafe fn check_focus_not_own_server() -> Result<(), Error> {
-    let hwnd = GetForegroundWindow();
-    if !hwnd.is_invalid() {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        check_not_own_server_window(pid)?;
-    }
-    Ok(())
+static REFUSALS: Mutex<Refusals> = Mutex::new(Refusals { count: 0, why: "", for_helper: None });
+
+/// How long ago a window may have asked for the missing helper.
+const JUST_NOW: Duration = Duration::from_secs(5);
+
+/// True when input just failed that Kong's helper gets through.
+pub fn missed_helper() -> bool {
+    REFUSALS.lock().unwrap().for_helper.is_some_and(|at| at.elapsed() < JUST_NOW)
 }
 
-fn dispatch_inputs(inputs: &[INPUT]) {
-    if !inputs.is_empty() {
-        unsafe {
-            let _ = SendInput(inputs, std::mem::size_of::<INPUT>() as i32);
+fn note_refused(why: &'static str) {
+    let mut refusals = REFUSALS.lock().unwrap();
+    refusals.count += 1;
+    refusals.why = why;
+}
+
+pub fn input_count() -> InputCount {
+    let refusals = REFUSALS.lock().unwrap();
+    InputCount { refused: refusals.count, why: refusals.why.to_string() }
+}
+
+/// How input gets to a window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// A window of Kong's own never gets any.
+    Never,
+    Directly,
+    /// Windows keeps it from Kong, and lets Kong's helper through.
+    ByHelper,
+}
+
+fn way_to(window: impl FnOnce() -> HWND, pressing: bool) -> Way {
+    if desktop() == Desktop::Secure {
+        return by_helper(NO_WINDOW, pressing);
+    }
+    let hwnd = window();
+    if hwnd.is_invalid() {
+        return Way::Directly;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if check_not_own_server_window(pid).is_err() {
+        if pressing {
+            note_refused(OWN_WINDOW);
         }
+        return Way::Never;
     }
+    if drops_input_of_kong(pid) {
+        return by_helper(ADMIN_WINDOW, pressing);
+    }
+    Way::Directly
+}
+
+/// Without a helper the input still goes out, in case Windows changes its mind,
+/// but it counts as refused.
+fn by_helper(why: &'static str, pressing: bool) -> Way {
+    if win_reach::ready(false) {
+        return Way::ByHelper;
+    }
+    if pressing {
+        note_refused(why);
+        REFUSALS.lock().unwrap().for_helper = Some(Instant::now());
+    }
+    Way::Directly
+}
+
+fn way_to_point(pt: POINT, pressing: bool) -> Way {
+    let way = way_to(|| unsafe { WindowFromPoint(pt) }, pressing);
+    if way != Way::Directly {
+        return way;
+    }
+    // While a window of a higher program is in front, Windows also drops a
+    // click into an ordinary one beside it.
+    let mut front = 0u32;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front)) };
+    if front != 0 && drops_input_of_kong(front) {
+        return by_helper(ADMIN_WINDOW, pressing);
+    }
+    way
+}
+
+fn way_to_keyboard(pressing: bool) -> Way {
+    way_to(|| unsafe { GetForegroundWindow() }, pressing)
+}
+
+fn dispatch_inputs(inputs: &[INPUT], way: Way) {
+    if inputs.is_empty() {
+        return;
+    }
+    let taken = match way {
+        Way::ByHelper => win_reach::send(inputs).unwrap_or(0),
+        _ => unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) as usize },
+    };
+    if taken < inputs.len() {
+        note_refused(NO_WINDOW);
+    }
+}
+
+/// A key pressed and let go, with another one held if there is one.
+pub(crate) fn key_press(key: VIRTUAL_KEY, with: Option<VIRTUAL_KEY>) -> Vec<INPUT> {
+    let mut out = Vec::with_capacity(4);
+    out.extend(with.map(|held| make_key_input(held, false, true)));
+    out.push(make_key_input(key, false, true));
+    out.push(make_key_input(key, false, false));
+    out.extend(with.map(|held| make_key_input(held, false, false)));
+    out
+}
+
+/// A text as it is, whatever the keyboard has.
+pub(crate) fn text_inputs(text: &str) -> Vec<INPUT> {
+    let unit = |unit: u16, up: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(0),
+                wScan: unit,
+                dwFlags: KEYEVENTF_UNICODE | up,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    text.encode_utf16()
+        .flat_map(|u| [unit(u, KEYBD_EVENT_FLAGS(0)), unit(u, KEYEVENTF_KEYUP)])
+        .collect()
 }
 
 impl InputController {
@@ -503,7 +617,7 @@ impl InputController {
                         .map(|(vk, ext)| make_key_input(VIRTUAL_KEY(vk), ext, false))
                         .collect();
                     drop(state);
-                    dispatch_inputs(&batch);
+                    dispatch_inputs(&batch, way_to_keyboard(false));
                     state = lock.lock().unwrap();
                 }
             })
@@ -519,6 +633,9 @@ impl InputController {
         }
         let mut batch: Vec<INPUT> = Vec::with_capacity(events.len() * 2);
         let mut need_watchdog = false;
+        let mut attention = false;
+        // One event for the helper takes all of them there, in their order.
+        let mut way = Way::Directly;
 
         for ev in events {
             match ev.kind.as_str() {
@@ -527,10 +644,10 @@ impl InputController {
                         Ok(v) => v,
                         Err(_) => continue,
                     };
-                    if ev.kind != "mouse_move" {
-                        if unsafe { check_point_not_own_server(pt) }.is_err() {
-                            continue;
-                        }
+                    match way_to_point(pt, ev.kind == "mouse_down") {
+                        Way::Never if ev.kind != "mouse_move" => continue,
+                        Way::ByHelper => way = Way::ByHelper,
+                        _ => {}
                     }
                     let mut flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
                     match ev.kind.as_str() {
@@ -557,8 +674,10 @@ impl InputController {
                         Ok(v) => v,
                         Err(_) => continue,
                     };
-                    if unsafe { check_point_not_own_server(pt) }.is_err() {
-                        continue;
+                    match way_to_point(pt, true) {
+                        Way::Never => continue,
+                        Way::ByHelper => way = Way::ByHelper,
+                        Way::Directly => {}
                     }
                     let (dx, dy) = if ev.precise || !ev.scroll_phase.is_empty() {
                         if ev.scroll_phase == "began"
@@ -595,10 +714,12 @@ impl InputController {
                     }
                 }
                 "key_down" | "key_up" => {
-                    if unsafe { check_focus_not_own_server() }.is_err() {
-                        continue;
-                    }
                     let down = ev.kind == "key_down";
+                    match way_to_keyboard(down && !ev.repeat) {
+                        Way::Never => continue,
+                        Way::ByHelper => way = Way::ByHelper,
+                        Way::Directly => {}
+                    }
                     let spec = key_spec(&ev.key).or_else(|| {
                         if ev.has_key_code {
                             mac_keycode_to_vk(ev.key_code)
@@ -637,6 +758,14 @@ impl InputController {
                         match transition {
                             KeyTransition::IgnoreDuplicate => continue,
                             KeyTransition::EmitPress => {
+                                let held = |key: VIRTUAL_KEY| {
+                                    state.key_tracker.is_held(key.0)
+                                        || ev.modifiers.iter().filter_map(|m| modifier_vk(m)).any(|(m, _)| m == key)
+                                };
+                                if vk == VK_DELETE && held(VK_LCONTROL) && held(VK_LMENU) {
+                                    attention = by_helper(ATTENTION, true) == Way::ByHelper;
+                                    continue;
+                                }
                                 let mut transient_mods = Vec::new();
                                 for m in &ev.modifiers {
                                     if let Some((mvk, mext)) = modifier_vk(m) {
@@ -661,41 +790,24 @@ impl InputController {
                     }
                 }
                 "text" => {
-                    if ev.text.is_empty() || unsafe { check_focus_not_own_server() }.is_err() {
+                    if ev.text.is_empty() {
                         continue;
                     }
-                    for unit in ev.text.encode_utf16() {
-                        batch.push(INPUT {
-                            r#type: INPUT_KEYBOARD,
-                            Anonymous: INPUT_0 {
-                                ki: KEYBDINPUT {
-                                    wVk: VIRTUAL_KEY(0),
-                                    wScan: unit,
-                                    dwFlags: KEYEVENTF_UNICODE,
-                                    time: 0,
-                                    dwExtraInfo: 0,
-                                },
-                            },
-                        });
-                        batch.push(INPUT {
-                            r#type: INPUT_KEYBOARD,
-                            Anonymous: INPUT_0 {
-                                ki: KEYBDINPUT {
-                                    wVk: VIRTUAL_KEY(0),
-                                    wScan: unit,
-                                    dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                                    time: 0,
-                                    dwExtraInfo: 0,
-                                },
-                            },
-                        });
+                    match way_to_keyboard(true) {
+                        Way::Never => continue,
+                        Way::ByHelper => way = Way::ByHelper,
+                        Way::Directly => {}
                     }
+                    batch.extend(text_inputs(&ev.text));
                 }
                 _ => {}
             }
         }
         drop(state);
-        dispatch_inputs(&batch);
+        dispatch_inputs(&batch, way);
+        if attention && win_reach::attention().is_err() {
+            note_refused(ATTENTION);
+        }
         if need_watchdog {
             self.ensure_watchdog_started();
             cvar.notify_one();
@@ -710,7 +822,7 @@ impl InputController {
             take_release_inputs(&mut state)
         };
         cvar.notify_one();
-        dispatch_inputs(&batch);
+        dispatch_inputs(&batch, way_to_keyboard(false));
         Ok(())
     }
 
@@ -722,7 +834,7 @@ impl InputController {
             take_release_inputs(&mut state)
         };
         cvar.notify_all();
-        dispatch_inputs(&batch);
+        dispatch_inputs(&batch, way_to_keyboard(false));
     }
 }
 

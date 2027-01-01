@@ -115,6 +115,20 @@ func (a *Controller) refreshGitStateAfterTurn(sessionID string) {
 	}
 }
 
+// LastGitSummary returns what the last look at a folder's git state found,
+// without looking again.
+func (a *Controller) LastGitSummary(serverID, rootPath, baseRef string) kongrpc.FSGitSummaryOutput {
+	base := strings.TrimSpace(baseRef)
+	if base == "" {
+		base = "HEAD"
+	}
+	key := GitSummaryCacheKey(pathfmt.NormalizeServerID(serverID), strings.TrimSpace(rootPath), base)
+	if entry := a.State.StatCaches.GitSummaryCache[key]; entry != nil {
+		return entry.Summary
+	}
+	return kongrpc.FSGitSummaryOutput{}
+}
+
 func (a *Controller) AgentGitSummaryForServer(serverID, rootPath, baseRef string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {
 	cleanRoot := strings.TrimSpace(rootPath)
 	if cleanRoot == "" {

@@ -15,6 +15,7 @@ type agentComposerCitation struct {
 	Label       string
 	Text        string
 	chromeWidth float32
+	width       float32
 }
 
 // Snap an interior endpoint outward so mouse selections and word navigation
@@ -163,7 +164,7 @@ func (a *Controller) renderAgentComposerCitations(
 		}
 		labelWidth, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: kit.WeightMedium})
 		width := min(maxWidth, chromeWidth+float32(math.Ceil(float64(labelWidth))))
-		chip := agentComposerCitation{Start: start, End: end, Label: label, Text: text, chromeWidth: chromeWidth}
+		chip := agentComposerCitation{Start: start, End: end, Label: label, Text: text, chromeWidth: chromeWidth, width: width}
 		chips = append(chips, chip)
 		from, to = chip.selection(from, to)
 		// The first rune reserves the inline box. The serialized tail stays

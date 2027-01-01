@@ -44,30 +44,6 @@ func (a *Controller) settleOvertakenAgentThoughts(sv *SessionView, ev agentproto
 	a.recordAgentOvertakenThoughtsDiag(ev.SessionID, ev.ThreadID, settled, len(sv.Items))
 }
 
-func (a *Controller) AgentPaneFastMode(pv *PaneView) bool {
-	if pv == nil {
-		return a.prefs.Interface.FastMode
-	}
-	if !pv.PickerUI.fastModeInited {
-		pv.PickerUI.FastMode = a.prefs.Interface.FastMode
-		pv.PickerUI.fastModeInited = true
-	}
-	return pv.PickerUI.FastMode
-}
-
-func (a *Controller) AgentSetPaneFastMode(pv *PaneView, fast bool) {
-	if pv != nil {
-		pv.PickerUI.FastMode = fast
-		pv.PickerUI.fastModeInited = true
-	}
-	if a.prefs.Interface.FastMode != fast {
-		a.prefs.Interface.FastMode = fast
-		a.Host.PreferencesChanged()
-		return
-	}
-	a.Host.InvalidateAllWindows()
-}
-
 func agentAttachmentFileFilters(tx locales.Messages) []mygo.FileFilter {
 	imageExts := []string{"png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "svg"}
 	videoExts := []string{"mp4", "mov", "m4v", "webm", "mkv", "avi", "mpg", "mpeg", "3gp", "ogv", "m2ts"}

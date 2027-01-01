@@ -285,6 +285,14 @@ func TestPhonePagesAndSearch(t *testing.T) {
 	if usage() != 2 {
 		t.Fatalf("a swipe to the left led to page %d of Usage", usage())
 	}
+	// Cost and Tokens both have a chart, and show together while one turns.
+	f.swipe(60, 600, 260, 3)
+	f.swipe(60, 600, 260, 3)
+	if usage() != 0 {
+		t.Fatalf("two swipes to the right led to page %d of Usage", usage())
+	}
+	f.swipe(330, 600, -260, 3)
+	f.swipe(330, 600, -260, 3)
 
 	open := func() bool {
 		tab, ok := f.tt.AccessByRole(ui.RoleTab, tx.IssuesOpen())

@@ -630,7 +630,7 @@ func (ctrl *Controller) renderPickerGroup(
 				if dev.Booted {
 					dotColor = p.Success
 				}
-				ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dotColor)
+				kit.RenderStatusDot(c, 7, dotColor)
 				kit.RpDeviceIcon.StandardView(c, func() ui.Color {
 					if dev.Booted {
 						return p.Accent
@@ -745,7 +745,7 @@ func (ctrl *Controller) renderPicker(c *ui.Context, args panelArgs) {
 
 			if len(iosDevs) == 0 && len(andDevs) == 0 && len(st.state.BootingDevices) == 0 {
 				ui.Column(c).FillWidth().Center().Padding(32, 16).Gap(10).Children(func() {
-					kit.RpDeviceIcon.StandardView(c, tones.Tertiary)
+					kit.RenderEmptyMark(c, p)
 					ui.Text(c, tx.DevNoDevicesFound()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).TextAlign(ui.Center)
 					ui.Text(c, tx.DevNoDevicesDesc()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).TextAlign(ui.Center)
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

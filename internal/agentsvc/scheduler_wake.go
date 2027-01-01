@@ -5,18 +5,17 @@ package agentsvc
 import (
 	"context"
 	"kong/internal/agentproto"
-	"slices"
 	"strings"
 	"time"
 )
 
-// WakeSession starts or enqueues a continuation turn on sessionID with optional profile override and handoff context.
-func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
-	_, err := s.wakeSessionDetailed(ctx, sessionID, prompt, override, handoff)
+// WakeSession starts or enqueues a continuation turn on sessionID.
+func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string) error {
+	_, err := s.wakeSessionDetailed(ctx, sessionID, prompt)
 	return err
 }
 
-func (s *Service) wakeSessionDetailed(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) (string, error) {
+func (s *Service) wakeSessionDetailed(ctx context.Context, sessionID, prompt string) (string, error) {
 	if err := s.checkSessionCreationPolicy(sessionID); err != nil {
 		return "", err
 	}
@@ -60,17 +59,6 @@ func (s *Service) wakeSessionDetailed(ctx context.Context, sessionID, prompt str
 	opts := agentproto.TurnOptions{
 		IsSchedulerTurn: true,
 		Translation:     agentproto.TranslationSkip,
-	}
-	if override != nil {
-		cp := override.Clone()
-		opts.ProfileOverride = &cp
-	}
-	if handoff != nil {
-		hb := *handoff
-		hb.RecentCommands = slices.Clone(handoff.RecentCommands)
-		hb.TouchedFiles = slices.Clone(handoff.TouchedFiles)
-		hb.UserQueuedDelta = slices.Clone(handoff.UserQueuedDelta)
-		opts.Handoff = &hb
 	}
 	if s.isSessionBusyForQueue(sessionID, sess) {
 		return s.enqueueSchedulerWakeTurnDetailed(sessionID, prompt, opts)

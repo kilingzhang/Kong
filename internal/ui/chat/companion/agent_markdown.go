@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/ui/kit"
 )
 
 func (ctrl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) (ui.Element, bool) {
@@ -24,6 +25,17 @@ func (ctrl *Controller) renderAgentLine(c *ui.Context, blockID, source string, t
 	}
 	// A one-line label sits inside a row or button that owns the interaction;
 	// the Markdown view must not take the pointer from it.
+	return el.IgnoreInput(true), true
+}
+
+// renderAgentName draws a name in the size of the words beside it.
+func (ctrl *Controller) renderAgentName(c *ui.Context, blockID, source string, tone ui.Color, size float32) (ui.Element, bool) {
+	el, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+		BlockID: blockID, Source: source, Tone: tone, ToneOverride: true, MaxLines: 1, Title: true, FontSize: size, FontWeight: kit.WeightRegular,
+	})
+	if !ok {
+		return el, false
+	}
 	return el.IgnoreInput(true), true
 }
 

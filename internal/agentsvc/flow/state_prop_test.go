@@ -132,7 +132,7 @@ func TestDrawnWorkflowsAddUpAndComeToTheirEnd(t *testing.T) {
 
 // TestRandomHistoriesHoldTheInvariants runs random flows through random
 // outcomes and random moves by hand, and holds them to the invariants of
-// docs/specs/workflows.md 13 that the rules alone can keep.
+// docs/specs/workflows.md 12 that the rules alone can keep.
 func TestRandomHistoriesHoldTheInvariants(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		d := drawDrawing(t)

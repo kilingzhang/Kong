@@ -69,10 +69,13 @@ const testGuardPriorityPeer = 31
 
 type stubRoomModule struct {
 	*stubSchedulerModule
-	pendingFn func(s *agentproto.Session) bool
-	idleFn    func(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) error
-	idleCalls atomic.Int32
+	guardPriority int
+	pendingFn     func(s *agentproto.Session) bool
+	idleFn        func(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) error
+	idleCalls     atomic.Int32
 }
+
+func (m *stubRoomModule) GuardPriority() int { return m.guardPriority }
 
 func (m *stubRoomModule) HasPendingWork(s *agentproto.Session) bool {
 	if m.pendingFn != nil {
@@ -90,20 +93,19 @@ func (m *stubRoomModule) OnSessionIdle(ctx context.Context, s *agentproto.Sessio
 }
 
 func TestHookChainDefaultSingleModelZeroCalls(t *testing.T) {
-	reg := NewProfileRegistry()
-	chain := NewHookChain(reg)
+	chain := NewHookChain()
 
 	goalMod := &stubSchedulerModule{id: "goal", order: OrderGoal}
 	roomMod := &stubRoomModule{stubSchedulerModule: &stubSchedulerModule{id: "room", order: OrderRoom}}
-	orcMod := &stubSchedulerModule{id: "orchestrator", order: OrderOrchestrator}
+	flowMod := &stubSchedulerModule{id: "workflow", order: OrderWorkflow}
 	customMod := &stubSchedulerModule{id: "custom", order: 50}
 
-	chain.Register(orcMod)
+	chain.Register(flowMod)
 	chain.Register(customMod)
 	chain.Register(goalMod)
 	chain.Register(roomMod)
 
-	// Default session: all 3 SessionSchedulers pointers nil.
+	// Default session: every SessionSchedulers pointer nil.
 	sess := &agentproto.Session{
 		ID:            "sess-default",
 		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "gpt-5.4", "medium", ""),
@@ -134,7 +136,7 @@ func TestHookChainDefaultSingleModelZeroCalls(t *testing.T) {
 		t.Fatalf("expected SettledLetRest, got %q", settled.Kind)
 	}
 
-	for _, mod := range []*stubSchedulerModule{goalMod, roomMod.stubSchedulerModule, orcMod, customMod} {
+	for _, mod := range []*stubSchedulerModule{goalMod, roomMod.stubSchedulerModule, flowMod, customMod} {
 		if mod.beforeCalls.Load() != 0 || mod.approvalCalls.Load() != 0 || mod.stepCalls.Load() != 0 || mod.settledCalls.Load() != 0 {
 			t.Fatalf("module %s was called in default single-model mode (before=%d approval=%d step=%d settled=%d)",
 				mod.id, mod.beforeCalls.Load(), mod.approvalCalls.Load(), mod.stepCalls.Load(), mod.settledCalls.Load())
@@ -146,15 +148,15 @@ func TestHookChainDefaultSingleModelZeroCalls(t *testing.T) {
 }
 
 func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
-	chain := NewHookChain(NewProfileRegistry())
+	chain := NewHookChain()
 	var seq []string
 
-	orcMod := &stubSchedulerModule{
-		id:    "orchestrator",
-		order: OrderOrchestrator,
+	flowMod := &stubSchedulerModule{
+		id:    "workflow",
+		order: OrderWorkflow,
 		beforeFn: func(_ context.Context, _ *agentproto.Session, plan *TurnPlan) error {
-			seq = append(seq, "orchestrator")
-			plan.AppendContext = append(plan.AppendContext, "<plan>")
+			seq = append(seq, "workflow")
+			plan.AppendContext = append(plan.AppendContext, "<flow>")
 			return nil
 		},
 	}
@@ -178,22 +180,22 @@ func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
 	}
 
 	// Register out of order to verify sorting by Order().
-	chain.Register(orcMod)
+	chain.Register(flowMod)
 	chain.Register(roomMod)
 	chain.Register(goalMod)
 
 	mods := chain.Modules()
 	gotIDs := []string{mods[0].ID(), mods[1].ID(), mods[2].ID()}
-	if !slices.Equal(gotIDs, []string{"goal", "room", "orchestrator"}) {
+	if !slices.Equal(gotIDs, []string{"goal", "room", "workflow"}) {
 		t.Fatalf("unexpected module order: %v", gotIDs)
 	}
 
 	sess := &agentproto.Session{
 		ID: "sess-all3",
 		Schedulers: agentproto.SessionSchedulers{
-			Goal:         &agentproto.GoalState{Status: "active", Objective: "ship"},
-			Room:         &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"},
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
+			Goal: &agentproto.GoalState{Status: "active", Objective: "ship"},
+			Room: &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"},
+			Flow: &agentproto.FlowSeat{Flow: "flow-1"},
 		},
 	}
 
@@ -201,10 +203,10 @@ func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
 	if err := chain.RunBeforeTurnStart(context.Background(), sess, plan); err != nil {
 		t.Fatalf("RunBeforeTurnStart: %v", err)
 	}
-	if !slices.Equal(seq, []string{"goal", "room", "orchestrator"}) {
-		t.Fatalf("expected execution order [goal room orchestrator], got %v", seq)
+	if !slices.Equal(seq, []string{"goal", "room", "workflow"}) {
+		t.Fatalf("expected execution order [goal room workflow], got %v", seq)
 	}
-	if !slices.Equal(plan.AppendContext, []string{"<goal>", "<room>", "<plan>"}) {
+	if !slices.Equal(plan.AppendContext, []string{"<goal>", "<room>", "<flow>"}) {
 		t.Fatalf("unexpected AppendContext: %v", plan.AppendContext)
 	}
 
@@ -229,7 +231,7 @@ func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
 }
 
 func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
-	chain := NewHookChain(NewProfileRegistry())
+	chain := NewHookChain()
 	var called []string
 
 	goalMod := &stubSchedulerModule{
@@ -243,22 +245,22 @@ func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
 			return ApprovalDecision{Action: ApprovalPassThrough}, nil
 		},
 	}
-	orcMod := &stubSchedulerModule{
-		id:    "orchestrator",
-		order: OrderOrchestrator,
+	flowMod := &stubSchedulerModule{
+		id:    "workflow",
+		order: OrderWorkflow,
 		approvalFn: func(_ context.Context, _ *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error) {
-			called = append(called, "orchestrator")
-			return ApprovalDecision{Action: ApprovalDeny, Reason: "soft gate active"}, nil
+			called = append(called, "workflow")
+			return ApprovalDecision{Action: ApprovalDeny, Reason: "not in this step"}, nil
 		},
 	}
-	chain.Register(orcMod)
+	chain.Register(flowMod)
 	chain.Register(goalMod)
 
 	sess := &agentproto.Session{
 		ID: "sess-approval",
 		Schedulers: agentproto.SessionSchedulers{
-			Goal:         &agentproto.GoalState{Status: "active"},
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
+			Goal: &agentproto.GoalState{Status: "active"},
+			Flow: &agentproto.FlowSeat{Flow: "flow-1"},
 		},
 	}
 
@@ -280,7 +282,7 @@ func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
 		t.Fatalf("expected zero module calls for user input requests, got %v", called)
 	}
 
-	// 2. Short-circuit on ApprovalAllow from Goal (Orchestrator must not run).
+	// 2. Short-circuit on ApprovalAllow from Goal (Workflow must not run).
 	dec, err := chain.RunOnApprovalRequest(context.Background(), sess, ApprovalRequest{
 		Kind:     agentproto.PendingRequestCommandExecution,
 		ToolName: "read_only_check",
@@ -295,7 +297,7 @@ func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
 		t.Fatalf("expected short-circuit after goal allow, got %v", called)
 	}
 
-	// 3. Pass-through from Goal -> ApprovalDeny from Orchestrator.
+	// 3. Pass-through from Goal -> ApprovalDeny from Workflow.
 	called = nil
 	dec, err = chain.RunOnApprovalRequest(context.Background(), sess, ApprovalRequest{
 		Kind:     agentproto.PendingRequestCommandExecution,
@@ -304,16 +306,16 @@ func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("deny request error: %v", err)
 	}
-	if dec.Action != ApprovalDeny || dec.HandledBy != "orchestrator" {
-		t.Fatalf("expected ApprovalDeny handled by orchestrator, got %+v", dec)
+	if dec.Action != ApprovalDeny || dec.HandledBy != "workflow" {
+		t.Fatalf("expected ApprovalDeny handled by workflow, got %+v", dec)
 	}
-	if !slices.Equal(called, []string{"goal", "orchestrator"}) {
-		t.Fatalf("expected [goal orchestrator], got %v", called)
+	if !slices.Equal(called, []string{"goal", "workflow"}) {
+		t.Fatalf("expected [goal workflow], got %v", called)
 	}
 }
 
 func TestHookChainStepObservedFanOutAndDynamicActivation(t *testing.T) {
-	chain := NewHookChain(NewProfileRegistry())
+	chain := NewHookChain()
 	var seen []string
 
 	errRoom := errors.New("room step warning")
@@ -322,16 +324,16 @@ func TestHookChainStepObservedFanOutAndDynamicActivation(t *testing.T) {
 		order: OrderRoom,
 		stepFn: func(_ context.Context, s *agentproto.Session, _ StepEvent) error {
 			seen = append(seen, "room")
-			// Simulate a module enabling Orchestrator in memory mid-turn.
-			s.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "plan_review"}
+			// Simulate a module enabling a Workflow in memory mid-turn.
+			s.Schedulers.Flow = &agentproto.FlowSeat{Flow: "flow-1"}
 			return errRoom
 		},
 	}
-	orcMod := &stubSchedulerModule{
-		id:    "orchestrator",
-		order: OrderOrchestrator,
+	flowMod := &stubSchedulerModule{
+		id:    "workflow",
+		order: OrderWorkflow,
 		stepFn: func(_ context.Context, _ *agentproto.Session, _ StepEvent) error {
-			seen = append(seen, "orchestrator")
+			seen = append(seen, "workflow")
 			return nil
 		},
 	}
@@ -344,11 +346,11 @@ func TestHookChainStepObservedFanOutAndDynamicActivation(t *testing.T) {
 		},
 	}
 
-	chain.Register(orcMod)
+	chain.Register(flowMod)
 	chain.Register(roomMod)
 	chain.Register(goalMod)
 
-	// Goal is nil (inactive), Room active, Orchestrator initially nil until the room module enables it.
+	// Goal is nil (inactive), Room active, Workflow nil until the room module enables it.
 	sess := &agentproto.Session{
 		ID: "sess-worker",
 		Schedulers: agentproto.SessionSchedulers{
@@ -360,189 +362,13 @@ func TestHookChainStepObservedFanOutAndDynamicActivation(t *testing.T) {
 	if !errors.Is(err, errRoom) {
 		t.Fatalf("expected joined room error, got %v", err)
 	}
-	if !slices.Equal(seen, []string{"room", "orchestrator"}) {
-		t.Fatalf("expected fan-out to [room orchestrator] (skipping inactive goal), got %v", seen)
+	if !slices.Equal(seen, []string{"room", "workflow"}) {
+		t.Fatalf("expected fan-out to [room workflow] (skipping inactive goal), got %v", seen)
 	}
 }
 
-func TestHookChainOnTurnSettledP1FaultRecoveryChain(t *testing.T) {
-	reg := NewProfileRegistry(
-		agentproto.ExecutionProfile{
-			ID:                 "primary",
-			Driver:             agentproto.DriverClaude,
-			ProviderInstanceID: "claude:default",
-			Model:              "claude-opus-4-6",
-			FailoverChain:      []string{"fallback-a", "fallback-b"},
-		},
-		agentproto.ExecutionProfile{
-			ID:                 "fallback-a",
-			Driver:             agentproto.DriverCodex,
-			ProviderInstanceID: "codex:default",
-			Model:              "gpt-5.3-codex-spark",
-			FailoverChain:      []string{"primary"}, // cyclic back-edge must NOT loop
-		},
-		agentproto.ExecutionProfile{
-			ID:                 "fallback-b",
-			Driver:             agentproto.DriverClaude,
-			ProviderInstanceID: "claude:backup",
-			Model:              "claude-sonnet-4-6",
-		},
-	)
-	chain := NewHookChain(reg)
-
-	orcMod := &stubSchedulerModule{
-		id:    "orchestrator",
-		order: OrderOrchestrator,
-		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
-			return SettledAction{Kind: SettledContinueTurn, Tier: TierIntraTurnPhase}, nil
-		},
-	}
-	roomMod := &stubRoomModule{stubSchedulerModule: &stubSchedulerModule{id: "room", order: OrderRoom}}
-	chain.Register(orcMod)
-	chain.Register(roomMod)
-
-	sess := &agentproto.Session{
-		ID: "sess-failover",
-		Schedulers: agentproto.SessionSchedulers{
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
-			Room:         &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"},
-		},
-	}
-
-	primary, _ := reg.Get("primary")
-
-	// Hop 1: primary hits 429 -> rotates to fallback-a and SKIPS P2/P3/P4.
-	act1, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
-		Status:        "failed",
-		IsRateLimited: true,
-		ActiveProfile: primary,
-		UnifiedDiff:   "diff --git a/x.go b/x.go\n+ok\n",
-		ErrorText:     "HTTP 429 rate_limit_error",
-	})
-	if err != nil {
-		t.Fatalf("hop 1 error: %v", err)
-	}
-	if act1.Kind != SettledRetryWithFailover || act1.Tier != TierFaultRecovery {
-		t.Fatalf("expected P1 SettledRetryWithFailover, got %+v", act1)
-	}
-	if act1.ProfileOverride == nil || act1.ProfileOverride.ID != "fallback-a" {
-		t.Fatalf("expected failover to fallback-a, got %+v", act1.ProfileOverride)
-	}
-	if act1.Handoff == nil || act1.Handoff.Kind != "failover" || act1.Handoff.UnifiedDiff == "" {
-		t.Fatalf("expected failover HandoffBundle preserving diff, got %+v", act1.Handoff)
-	}
-	if orcMod.settledCalls.Load() != 0 || roomMod.settledCalls.Load() != 0 || roomMod.idleCalls.Load() != 0 {
-		t.Fatalf("expected P2/P3/P4 skipped on P1 retry")
-	}
-
-	// Hop 2: fallback-a hits transient fault -> skips cyclic primary, rotates via origin chain to fallback-b.
-	act2, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
-		Status:           "failed",
-		IsTransientFault: true,
-		ActiveProfile:    *act1.ProfileOverride,
-		ErrorText:        "503 upstream overloaded",
-	})
-	if err != nil {
-		t.Fatalf("hop 2 error: %v", err)
-	}
-	if act2.Kind != SettledRetryWithFailover || act2.ProfileOverride == nil || act2.ProfileOverride.ID != "fallback-b" {
-		t.Fatalf("expected failover to fallback-b, got %+v", act2)
-	}
-
-	// Hop 3: fallback-b fails -> failover chain exhausted -> falls through to P2.
-	act3, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
-		Status:           "failed",
-		IsTransientFault: true,
-		ActiveProfile:    *act2.ProfileOverride,
-	})
-	if err != nil {
-		t.Fatalf("hop 3 error: %v", err)
-	}
-	if act3.Kind != SettledContinueTurn || act3.Tier != TierIntraTurnPhase {
-		t.Fatalf("expected fallthrough to P2 once failover chain exhausted, got %+v", act3)
-	}
-
-	// Healthy turn clears failover state so primary can fail over again on a later outage.
-	orcMod.settledFn = nil
-	if _, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
-		Status:        "completed",
-		ActiveProfile: primary,
-	}); err != nil {
-		t.Fatalf("healthy turn error: %v", err)
-	}
-	act4, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
-		Status:        "failed",
-		IsRateLimited: true,
-		ActiveProfile: primary,
-	})
-	if err != nil {
-		t.Fatalf("post-recovery failover error: %v", err)
-	}
-	if act4.Kind != SettledRetryWithFailover || act4.ProfileOverride == nil || act4.ProfileOverride.ID != "fallback-a" {
-		t.Fatalf("expected fresh failover to fallback-a after healthy turn, got %+v", act4)
-	}
-}
-
-func TestHookChainOnTurnSettledP2SkipsP3AndP4(t *testing.T) {
-	chain := NewHookChain(NewProfileRegistry())
-
-	goalMod := &stubSchedulerModule{
-		id:    "goal",
-		order: OrderGoal,
-		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
-			return SettledAction{Kind: SettledContinueTurn, Tier: TierStopGuard, GuardPriority: GuardPriorityGoal, NextPrompt: "continue goal"}, nil
-		},
-	}
-	roomMod := &stubRoomModule{
-		stubSchedulerModule: &stubSchedulerModule{
-			id:    "room",
-			order: OrderRoom,
-			settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
-				return SettledAction{Kind: SettledContinueTurn, Tier: TierStopGuard, GuardPriority: testGuardPriorityPeer, NextPrompt: "unread mention"}, nil
-			},
-		},
-	}
-	orcMod := &stubSchedulerModule{
-		id:    "orchestrator",
-		order: OrderOrchestrator,
-		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
-			return SettledAction{Kind: SettledContinueTurn, Tier: TierIntraTurnPhase, NextPrompt: "execute plan"}, nil
-		},
-	}
-
-	chain.Register(goalMod)
-	chain.Register(roomMod)
-	chain.Register(orcMod)
-
-	sess := &agentproto.Session{
-		ID: "sess-p2-wins",
-		Schedulers: agentproto.SessionSchedulers{
-			Goal:         &agentproto.GoalState{Status: "active"},
-			Room:         &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"},
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
-		},
-	}
-
-	act, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
-		Status:        "completed",
-		ControlSignal: "plan_exit",
-	})
-	if err != nil {
-		t.Fatalf("RunOnTurnSettled: %v", err)
-	}
-	if act.Kind != SettledContinueTurn || act.Tier != TierIntraTurnPhase || act.NextPrompt != "execute plan" {
-		t.Fatalf("expected P2 Orchestrator action, got %+v", act)
-	}
-	if roomMod.settledCalls.Load() != 0 || goalMod.settledCalls.Load() != 0 {
-		t.Fatalf("P3 guards must be skipped when P2 continues (room=%d goal=%d)", roomMod.settledCalls.Load(), goalMod.settledCalls.Load())
-	}
-	if roomMod.idleCalls.Load() != 0 {
-		t.Fatalf("P4 IdleObserver must be skipped when P2 continues (idle=%d)", roomMod.idleCalls.Load())
-	}
-}
-
-func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) {
-	chain := NewHookChain(NewProfileRegistry())
+func TestHookChainOnTurnSettledGuardOrderWatermarkAndIdle(t *testing.T) {
+	chain := NewHookChain()
 	var order []string
 	var pendingWork atomic.Bool
 	var sawPeerPending atomic.Bool
@@ -558,13 +384,11 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 			if outcome.PeerWorkPending {
 				return SettledAction{
 					Kind:          SettledDeferredToPeers,
-					Tier:          TierStopGuard,
 					GuardPriority: GuardPriorityGoal,
 				}, nil
 			}
 			return SettledAction{
 				Kind:          SettledContinueTurn,
-				Tier:          TierStopGuard,
 				GuardPriority: GuardPriorityGoal,
 				GuardKey:      "goal-turn",
 				StateSeq:      1,
@@ -574,6 +398,7 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 	}
 
 	roomMod := &stubRoomModule{
+		guardPriority: testGuardPriorityPeer,
 		stubSchedulerModule: &stubSchedulerModule{
 			id:    "room",
 			order: OrderRoom,
@@ -585,7 +410,6 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 				}
 				return SettledAction{
 					Kind:          SettledContinueTurn,
-					Tier:          TierStopGuard,
 					GuardPriority: testGuardPriorityPeer,
 					GuardKey:      "peer",
 					StateSeq:      seq,
@@ -602,14 +426,14 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 	chain.Register(roomMod)
 
 	sess := &agentproto.Session{
-		ID: "sess-p3",
+		ID: "sess-guards",
 		Schedulers: agentproto.SessionSchedulers{
 			Goal: &agentproto.GoalState{Status: "active", Objective: "finish"},
 			Room: &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"},
 		},
 	}
 
-	// 1. First call at StateSeq=5: peer guard [31] runs FIRST and wins; Goal [32] & P4 skipped.
+	// 1. First call at StateSeq=5: peer guard [31] runs FIRST and wins; Goal [32] and the idle observers are skipped.
 	act, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"})
 	if err != nil {
 		t.Fatalf("call 1 error: %v", err)
@@ -621,12 +445,12 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 		t.Fatalf("expected only [room] invoked when the peer guard wins, got %v", order)
 	}
 	if roomMod.idleCalls.Load() != 0 {
-		t.Fatalf("P4 must not run on continuation")
+		t.Fatalf("the idle observers must not run on continuation")
 	}
 
 	// 2. Second call at EXACT SAME StateSeq=5: watermark suppresses the peer guard [31], so Goal [32] runs!
 	//    With pendingWork=true, PendingWorkInspector populates outcome.PeerWorkPending=true,
-	//    Goal [32] yields SettledDeferredToPeers, AND P4 IdleObserver runs!
+	//    Goal [32] yields SettledDeferredToPeers, AND the idle observers run!
 	order = nil
 	pendingWork.Store(true)
 	act, err = chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"})
@@ -634,7 +458,7 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 		t.Fatalf("call 2 error: %v", err)
 	}
 	if !slices.Equal(order, []string{"room", "goal"}) {
-		t.Fatalf("expected strict P3 order [room goal], got %v", order)
+		t.Fatalf("expected strict order [room goal], got %v", order)
 	}
 	if !sawPeerPending.Load() {
 		t.Fatalf("expected Goal Guard to observe PeerWorkPending=true via PendingWorkInspector")
@@ -643,7 +467,7 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 		t.Fatalf("expected SettledDeferredToPeers, got %+v", act)
 	}
 	if roomMod.idleCalls.Load() != 1 {
-		t.Fatalf("expected P4 IdleObserver called once on SettledDeferredToPeers, got %d", roomMod.idleCalls.Load())
+		t.Fatalf("expected IdleObserver called once on SettledDeferredToPeers, got %d", roomMod.idleCalls.Load())
 	}
 
 	// 3. Advancing StateSeq=6 allows peer guard [31] to intercept again.
@@ -657,7 +481,7 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 		t.Fatalf("expected peer guard [31] intercept at seq 6, got %+v", act)
 	}
 	if roomMod.idleCalls.Load() != 1 {
-		t.Fatalf("expected P4 IdleObserver NOT called on continuation, got %d", roomMod.idleCalls.Load())
+		t.Fatalf("expected IdleObserver NOT called on continuation, got %d", roomMod.idleCalls.Load())
 	}
 
 	// 4. ResetSessionWatermarks allows StateSeq=5 to intercept again, without affecting another session.
@@ -685,8 +509,7 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 }
 
 func TestHookChainConcurrentRaceSafety(t *testing.T) {
-	reg := NewProfileRegistry()
-	chain := NewHookChain(reg)
+	chain := NewHookChain()
 
 	goalMod := &stubSchedulerModule{
 		id:    "goal",
@@ -694,7 +517,6 @@ func TestHookChainConcurrentRaceSafety(t *testing.T) {
 		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 			return SettledAction{
 				Kind:          SettledContinueTurn,
-				Tier:          TierStopGuard,
 				GuardPriority: GuardPriorityGoal,
 				GuardKey:      "goal",
 				StateSeq:      1,
@@ -740,7 +562,7 @@ func TestHookChainConcurrentRaceSafety(t *testing.T) {
 }
 
 func TestHookChainUnboundRoomSkipped(t *testing.T) {
-	chain := NewHookChain(NewProfileRegistry())
+	chain := NewHookChain()
 	roomMod := &stubRoomModule{
 		stubSchedulerModule: &stubSchedulerModule{id: "room", order: OrderRoom},
 	}
@@ -1002,14 +824,14 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 
 	// 2. Scheduler continuation continuity (SettledContinueTurn -> SettledLetRest) + SettledDeferredToPeers settle.
 	var phase atomic.Int32
-	hc := NewHookChain(svc.ProfileRegistry())
+	hc := NewHookChain()
 	hc.Register(&stubSchedulerModule{
 		id:    "goal",
 		order: OrderGoal,
 		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 			switch phase.Add(1) {
 			case 1:
-				return SettledAction{Kind: SettledContinueTurn, Tier: TierStopGuard, NextPrompt: "auto-continue"}, nil
+				return SettledAction{Kind: SettledContinueTurn, NextPrompt: "auto-continue"}, nil
 			case 2:
 				return SettledAction{Kind: SettledLetRest}, nil
 			default:
@@ -1091,16 +913,16 @@ func TestAWakeWhileAGoalSettlesStartsNext(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hc := NewHookChain(svc.ProfileRegistry())
+	hc := NewHookChain()
 	hc.Register(&stubSchedulerModule{id: "goal", order: OrderGoal, settledFn: func(context.Context, *agentproto.Session, TurnOutcome) (SettledAction, error) {
-		return SettledAction{Kind: SettledDeferredToPeers, Tier: TierStopGuard, GuardPriority: GuardPriorityGoal}, nil
+		return SettledAction{Kind: SettledDeferredToPeers, GuardPriority: GuardPriorityGoal}, nil
 	}})
 	room := &stubRoomModule{stubSchedulerModule: &stubSchedulerModule{id: "room", order: OrderRoom}}
 	room.idleFn = func(ctx context.Context, s *agentproto.Session, _ TurnOutcome) error {
 		if room.idleCalls.Load() > 1 {
 			return nil
 		}
-		return svc.WakeSession(ctx, s.ID, "You stopped while holding a task", nil, nil)
+		return svc.WakeSession(ctx, s.ID, "You stopped while holding a task")
 	}
 	hc.Register(room)
 	svc.SetHookChain(hc)

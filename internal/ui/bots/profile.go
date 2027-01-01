@@ -30,9 +30,10 @@ const (
 // pageState is what one Bot's profile shows: the Bot, or one of its routines.
 type pageState struct {
 	routineID string // empty shows the Bot
-	sub       string // the page of the Bot that shows in place of it: subToday, subMemory
+	sub       string // the page of the Bot that shows in place of it: subToday, subCare, and the rest
 	today     todayState
 	memory    memoryState
+	care      careState
 	life      lifeState
 	faceTapAt time.Time // the first tap of what may be a double one
 	edit      *look     // the user changes how it looks
@@ -41,7 +42,6 @@ type pageState struct {
 	// scrolls is the place in each page the user came through, by its level,
 	// so that Back shows the page before as it was left.
 	scrolls [4]ui.ScrollState
-	view    ui.Rect  // where the page shows, as of the last frame
 	testing []string // routines whose test run is starting
 	// drafts are the routines the user is changing, and wholeText unfolds a
 	// long instruction.
@@ -51,6 +51,7 @@ type pageState struct {
 	// profileTab switches between the Bot's profile and its work sessions.
 	profileTab int
 	workQuery  string
+	workMore   int // how many times the user asked for more of the archive
 	workSearch ui.Handle
 	workRows   ui.ListState
 	// workDetailID shows one work session live in the sidebar; workDraft is the
@@ -127,7 +128,7 @@ func (st *pageState) shows() string {
 // renderBefore draws the page stepBack leads to, for a finger that pulls the
 // one that shows away from over it.
 func (ctl *Controller) renderBefore(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	routine, sub, edit, work, view, draft := st.routineID, st.sub, st.edit, st.workDetailID, st.view, st.drafts[st.routineID]
+	routine, sub, edit, work, draft := st.routineID, st.sub, st.edit, st.workDetailID, st.drafts[st.routineID]
 	switch {
 	case draft != nil:
 		delete(st.drafts, routine)
@@ -141,7 +142,7 @@ func (ctl *Controller) renderBefore(c *ui.Context, p kit.Palette, tx locales.Mes
 		st.workDetailID = ""
 	}
 	ctl.renderProfileLevel(c, p, tx, e, st, ctl.host.BotWorkSessions(e.ServerID, e.ID))
-	st.routineID, st.sub, st.edit, st.workDetailID, st.view = routine, sub, edit, work, view
+	st.routineID, st.sub, st.edit, st.workDetailID = routine, sub, edit, work
 	if draft != nil {
 		st.drafts[routine] = draft
 	}
@@ -286,7 +287,6 @@ func (ctl *Controller) renderProfileLevel(c *ui.Context, p kit.Palette, tx local
 // and whether it may notify.
 func (ctl *Controller) renderProfileInfo(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
 	body := ui.Scroll(c.Key("bot-profile-body-")).TrackScroll(st.place()).FillWidth().Grow(1).MinHeight(0)
-	st.view = body.LayoutBounds()
 	body.Children(func() {
 		ui.Column(c).FillWidth().Padding(20, pageEdge, 24, pageEdge).Gap(sectionGap).Children(func() {
 			ctl.renderIdentity(c, p, tx, e, st)
@@ -302,14 +302,16 @@ func (ctl *Controller) renderProfileInfo(c *ui.Context, p kit.Palette, tx locale
 // The pages of a Bot that its profile opens.
 const (
 	subToday  = "today"
+	subCare   = "care"
 	subMemory = "memory"
 	subLife   = "life"
 )
 
-// renderPageRows opens the pages of the Bot: its day, what it remembers, and
-// how it is.
+// renderPageRows opens the pages of the Bot: its day, what the user cares about,
+// what it remembers, and how it is.
 func (ctl *Controller) renderPageRows(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
 	ctl.loadToday(c, e, st)
+	ctl.loadCare(c, e, st)
 	ctl.loadMemory(c, e, st)
 	ctl.loadLife(c, e, st)
 	var links []pageLink
@@ -319,6 +321,9 @@ func (ctl *Controller) renderPageRows(c *ui.Context, p kit.Palette, tx locales.M
 			tone = p.Text
 		}
 		links = append(links, pageLink{subToday, kit.CalendarIcon, tx.BotsToday(), todayGist(tx, st.today.data), tone})
+	}
+	if st.care.loaded {
+		links = append(links, pageLink{subCare, kit.AgentGoalIcon, tx.BotsCare(), careGist(tx, st.care.view), p.Muted})
 	}
 	if st.memory.loaded {
 		links = append(links, pageLink{subMemory, kit.BrainIcon, tx.BotsMemory(), memoryGist(tx, st.memory.data), p.Muted})
@@ -378,7 +383,6 @@ func (ctl *Controller) renderProfilePage(c *ui.Context, p kit.Palette, tx locale
 		ctl.renderRoutineBar(c, p, tx, e, st)
 	}
 	body := ui.Scroll(c.Key("bot-profile-body-" + st.shows())).TrackScroll(st.place()).FillWidth().Grow(1).MinHeight(0)
-	st.view = body.LayoutBounds()
 	body.Children(func() {
 		ui.Column(c).FillWidth().Padding(top, pageEdge, 24, pageEdge).Children(func() {
 			switch {
@@ -388,6 +392,8 @@ func (ctl *Controller) renderProfilePage(c *ui.Context, p kit.Palette, tx locale
 				ui.Column(c).FillWidth().Gap(sectionGap).Children(func() { ctl.renderRoutinePage(c, p, tx, e, st) })
 			case st.edit != nil:
 				ctl.renderEditLook(c, p, tx, e, st, width-2*pageEdge)
+			case st.sub == subCare:
+				ui.Column(c.Key("bot-care-page")).FillWidth().Gap(sectionGap).Children(func() { ctl.renderCarePage(c, p, tx, e, st) })
 			case st.sub == subMemory:
 				ui.Column(c.Key("bot-memory-page")).FillWidth().Gap(sectionGap).Children(func() { ctl.renderMemoryPage(c, p, tx, e, st) })
 			case st.sub == subLife:

@@ -44,6 +44,11 @@ func (a *app) feedbackPickImages(_ bool) {
 	})
 }
 
+// pickPhotos asks for photos and videos on this computer.
+func (a *app) pickPhotos(what string, receive func([]string)) {
+	a.pickDesktopAttachmentImages(a.win, what, receive)
+}
+
 // pickBotPicture asks for one picture from this computer.
 func (a *app) pickBotPicture(onPick func(data []byte)) {
 	title := a.msg().BotsPictureUpload()

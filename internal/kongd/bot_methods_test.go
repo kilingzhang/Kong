@@ -211,6 +211,45 @@ func TestBotRPCRoundTrip(t *testing.T) {
 	if len(cleared.Traces) != 0 {
 		t.Fatalf("after clearing: %+v", cleared.Traces)
 	}
+	// What the user cares about: they put it there, and take it off for good.
+	subject := "A garden that looks after itself"
+	var care agentproto.Interest
+	call("agent.bots.interests.save", agentproto.BotInterestSaveInput{Subject: &subject}, &care)
+	expectCode(cl.Call(ctx, "agent.bots.interests.save", agentproto.BotInterestSaveInput{}, &ok), 400)
+	expectCode(cl.Call(ctx, "agent.bots.interests.save", agentproto.BotInterestSaveInput{ID: "care-gone", Subject: &subject}, &ok), 400)
+	expectCode(cl.Call(ctx, "agent.bots.interests.list", agentproto.BotInterestsInput{BotID: "bot_missing"}, &ok), 404)
+	cares := func() (v agentproto.BotInterestsView) {
+		call("agent.bots.interests.list", agentproto.BotInterestsInput{BotID: bot.ID}, &v)
+		return v
+	}
+	if v := cares(); len(v.Interests) != 1 || v.Interests[0].ID != care.ID || v.Interests[0].Subject != subject || v.Interests[0].State != agentproto.InterestActive || v.Reader != bot.ID {
+		t.Fatalf("what the user cares about = %+v", v)
+	}
+	call("agent.bots.interests.remove", agentproto.BotInterestRemoveInput{ID: care.ID}, nil)
+	if v := cares(); len(v.Interests) != 0 {
+		t.Fatalf("after taking it off: %+v", v)
+	}
+	// Another computer hears that it was taken off, so that it stays away there.
+	var shared agentproto.InterestsNote
+	call("agent.user.interests", nil, &shared)
+	if len(shared.Interests) != 1 || shared.Interests[0].State != agentproto.InterestRemoved {
+		t.Fatalf("shared = %+v", shared)
+	}
+	// What the bots work on of their own accord.
+	var works agentproto.BotOwnWorkView
+	call("agent.bots.own.list", nil, &works)
+	if works.Work == nil || len(works.Work) != 0 {
+		t.Fatalf("own work = %+v", works)
+	}
+	expectCode(cl.Call(ctx, "agent.bots.own.list", agentproto.BotOwnWorkInput{BotID: "bot_missing"}, &ok), 404)
+	call("agent.bots.attention.set", agentproto.BotAttentionSetInput{Senses: agentproto.BotSenses{WordsOff: true}}, &attention)
+	expectCode(cl.Call(ctx, "agent.bots.interests.read", nil, &ok), 400)
+	var words agentproto.UserWordsResult
+	call("agent.user.words", agentproto.UserWordsInput{}, &words)
+	if len(words.Words) != 0 || !cares().Off {
+		t.Fatalf("switched off, and yet %+v", words)
+	}
+	call("agent.bots.attention.set", agentproto.BotAttentionSetInput{}, &attention)
 	var guidance agentproto.BotGuidance
 	call("agent.bots.guidance.get", nil, &guidance)
 	if guidance.Text == "" || guidance.Edited {

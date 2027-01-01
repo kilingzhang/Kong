@@ -34,7 +34,7 @@ func (r *Controller) remoteDesktopDialog(c *ui.Context, p kit.Palette) {
 	closePanel := func() { r.closeRemoteDesktop(true) }
 
 	if r.remoteDesktopUseMobileStage(c) {
-		r.remoteDesktopMobileStage(c, p, tx, closePanel)
+		r.remoteDesktopMobileStage(c, tx, closePanel)
 		return
 	}
 
@@ -53,7 +53,7 @@ func (r *Controller) remoteDesktopDialog(c *ui.Context, p kit.Palette) {
 
 func (r *Controller) remoteDesktopEmbeddedStage(c *ui.Context, p kit.Palette, tx locales.Messages, paneW float32, closePanel func(), popOut func()) {
 	if r.remoteDesktopUseMobileStage(c) || (kit.IsPhoneWorkspace(c) && kit.UsesTouchControls(c)) {
-		r.renderRDMobileEmbeddedStage(c, p, tx, paneW, closePanel)
+		r.renderRDMobileEmbeddedStage(c, tx, paneW, closePanel)
 		return
 	}
 	r.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: p, tx: tx, embedded: true, paneW: paneW, closePanel: closePanel, popOut: popOut})
@@ -187,7 +187,7 @@ func (r *Controller) renderRDDesktopStage(c *ui.Context, args rdDesktopStageArgs
 
 		ui.Box(c.Key("rd-desktop-stage-wrap")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 			r.renderDesktopMainStage(c, p, ch, tx, args.closePanel)
-			r.renderRDLockScreenBanner(c, ch, tx, 14)
+			r.renderRDLockScreenBanner(c, ch, 14)
 		})
 		r.renderRDUnlockModal(c, p, ch, tx)
 	})
@@ -706,7 +706,7 @@ func (r *Controller) rdTargetRow(c *ui.Context, o rdTargetRowOpts) {
 				}
 			})
 			if selected {
-				ui.Box(c).Size(7, 7).Radius(3.5).Background(ch.emerald).Shrink(0)
+				kit.RenderStatusDot(c, 7, ch.emerald)
 			}
 		})
 	})

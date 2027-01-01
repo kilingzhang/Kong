@@ -225,6 +225,67 @@ private func transcribeWithLegacySpeechRecognizer(
     }
 }
 
+/// Writes speech down while it is said where the system has no SpeechAnalyzer.
+private final class RecognizerTranscript: LiveTranscript, @unchecked Sendable {
+    private let request = SFSpeechAudioBufferRecognitionRequest()
+    private let lock = NSLock()
+    private var task: SFSpeechRecognitionTask?
+    private let news: LiveTranscriptNews
+    private let localeID: String
+    private var ended = false
+    // After a pause the recognizer may begin anew and forget what it said
+    // before, so finished pieces are kept here.
+    private var settled: [String] = []
+    private var piece = ""
+    private var pieceClosed = false
+
+    init(recognizer: SFSpeechRecognizer, contextualTerms: [String], news: LiveTranscriptNews) {
+        self.news = news
+        localeID = recognizer.locale.identifier
+        request.shouldReportPartialResults = true
+        request.addsPunctuation = true
+        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        request.contextualStrings = sanitizedContextualTerms(contextualTerms)
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            self?.handle(result, error)
+        }
+    }
+
+    func hear(_ buffer: AVAudioPCMBuffer) { request.append(buffer) }
+    func finish() { request.endAudio() }
+
+    func cancel() {
+        lock.withLock { ended = true }
+        task?.cancel()
+    }
+
+    private func handle(_ result: SFSpeechRecognitionResult?, _ error: Error?) {
+        let said: (words: String, complete: Bool, failure: Error?)? = lock.withLock {
+            if ended { return nil }
+            if let result {
+                let text = result.bestTranscription.formattedString
+                if pieceClosed, !text.isEmpty, !text.hasPrefix(String(piece.prefix(max(1, piece.count / 3)))) {
+                    settled.append(piece)
+                }
+                if !text.isEmpty {
+                    piece = text
+                    pieceClosed = result.speechRecognitionMetadata != nil
+                }
+            }
+            let words = joinTranscriptSegments(settled + [piece], localeIdentifier: localeID)
+            let complete = result?.isFinal == true || (error != nil && (!words.isEmpty || isNoSpeechRecognitionError(error!)))
+            ended = complete || error != nil
+            return (words, complete, complete ? nil : error)
+        }
+        guard let said else { return }
+        if let failure = said.failure {
+            news.failed(failure)
+        } else {
+            news.words(said.words, said.complete)
+        }
+    }
+}
+
 // MARK: - Main Service Implementation
 
 final class IOSMobileVoiceService: Service, @unchecked Sendable {
@@ -249,6 +310,12 @@ final class IOSMobileVoiceService: Service, @unchecked Sendable {
     private var interruptReason: String = ""
     private var lastError: String = ""
     private var observers: [NSObjectProtocol] = []
+
+    // Listening uses the same engine and writes no file.
+    private var live: (any LiveTranscript)?
+    private var liveTurn = 0
+    private var liveWords = ""
+    private var heard: (@Sendable (Heard) -> Void)?
 
     deinit {
         try? close()
@@ -445,6 +512,7 @@ final class IOSMobileVoiceService: Service, @unchecked Sendable {
                 // mid-sentence so Go can transcribe it instead of losing the user's words.
                 let keep = pcmBytes >= voiceMinPreserveBytes
                 finalizeOrAbortLocked(keepFile: keep, markInterruptReason: "route-lost")
+                live?.finish()
             }
         }
     }
@@ -453,6 +521,7 @@ final class IOSMobileVoiceService: Service, @unchecked Sendable {
         lock.withLock {
             guard recording else { return }
             finalizeOrAbortLocked(keepFile: keepFile, markInterruptReason: reason)
+            live?.finish()
         }
     }
 
@@ -519,15 +588,13 @@ final class IOSMobileVoiceService: Service, @unchecked Sendable {
     func startRecording(outPath: String, maxDurationSec: Int, preferBuiltInMic: Bool) throws {
         try lock.withLock {
             if closed { throw NativeError.closed }
+            endListeningLocked()
             if recording {
                 finalizeOrAbortLocked(keepFile: false, markInterruptReason: nil)
             }
 
             let effectiveMaxSec = maxDurationSec > 0 ? maxDurationSec : voiceDefaultMaxDurationSec
             maxPCMBytes = Int64(effectiveMaxSec) * Int64(voiceSampleRate) * 2
-            interrupted = false
-            interruptReason = ""
-            lastError = ""
 
             let url = URL(fileURLWithPath: outPath)
             let dir = url.deletingLastPathComponent()
@@ -538,69 +605,82 @@ final class IOSMobileVoiceService: Service, @unchecked Sendable {
             try fh.seekToEnd()
 
             do {
-                try activateRecordingSessionLocked(preferBuiltInMic: preferBuiltInMic)
+                try startEngineLocked(file: fh, path: outPath, preferBuiltInMic: preferBuiltInMic)
             } catch {
                 try? fh.close()
                 try? FileManager.default.removeItem(at: url)
                 throw error
             }
+        }
+    }
 
-            let eng = AVAudioEngine()
-            let inputNode = eng.inputNode
-            let hwFormat = inputNode.outputFormat(forBus: 0)
-            guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
-                try? fh.close()
-                try? FileManager.default.removeItem(at: url)
-                releaseRecordingSessionLocked()
-                throw NSError(domain: "Mobilevoice", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "Microphone input format unavailable."
-                ])
-            }
-            guard let dstFmt = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: voiceSampleRate, channels: 1, interleaved: true),
-                  let conv = AVAudioConverter(from: hwFormat, to: dstFmt) else {
-                try? fh.close()
-                try? FileManager.default.removeItem(at: url)
-                releaseRecordingSessionLocked()
-                throw NSError(domain: "Mobilevoice", code: 2, userInfo: [
-                    NSLocalizedDescriptionKey: "Unable to create 16kHz PCM16 converter."
-                ])
-            }
+    private func startEngineLocked(file: FileHandle?, path: String, preferBuiltInMic: Bool) throws {
+        interrupted = false
+        interruptReason = ""
+        lastError = ""
+        try activateRecordingSessionLocked(preferBuiltInMic: preferBuiltInMic)
 
-            self.engine = eng
-            self.converter = conv
-            self.targetFormat = dstFmt
-            self.fileHandle = fh
-            self.outPath = outPath
-            self.pcmBytes = 0
-            self.smoothedLevel = 0
-            self.lastDecibels = -160.0
-            self.startedAt = Date()
-            self.recording = true
+        let eng = AVAudioEngine()
+        let inputNode = eng.inputNode
+        let hwFormat = inputNode.outputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
+            releaseRecordingSessionLocked()
+            throw NSError(domain: "Mobilevoice", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Microphone input format unavailable."
+            ])
+        }
+        guard let dstFmt = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: voiceSampleRate, channels: 1, interleaved: true),
+              let conv = AVAudioConverter(from: hwFormat, to: dstFmt) else {
+            releaseRecordingSessionLocked()
+            throw NSError(domain: "Mobilevoice", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Unable to create 16kHz PCM16 converter."
+            ])
+        }
 
-            registerRecordingObserversLocked()
-            setKeepAwakeLocked(true)
+        engine = eng
+        converter = conv
+        targetFormat = dstFmt
+        fileHandle = file
+        outPath = path
+        pcmBytes = 0
+        smoothedLevel = 0
+        lastDecibels = -160.0
+        startedAt = Date()
+        recording = true
 
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
-                self?.handleRecordingTap(buffer)
-            }
-            eng.prepare()
-            do {
-                try eng.start()
-            } catch {
-                finalizeOrAbortLocked(keepFile: false, markInterruptReason: nil)
-                throw error
-            }
+        registerRecordingObserversLocked()
+        setKeepAwakeLocked(true)
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
+            self?.handleRecordingTap(buffer)
+        }
+        eng.prepare()
+        do {
+            try eng.start()
+        } catch {
+            finalizeOrAbortLocked(keepFile: false, markInterruptReason: nil)
+            throw error
         }
     }
 
     private func handleRecordingTap(_ buffer: AVAudioPCMBuffer) {
         let (db, normalized) = measureBufferLevel(buffer)
         var hitDurationLimit = false
+        var tell: (() -> Void)?
 
         lock.withLock {
-            guard recording, let conv = converter, let dstFmt = targetFormat, let fh = fileHandle else { return }
+            guard recording else { return }
             lastDecibels = db
             smoothedLevel = smoothedLevel * 0.45 + normalized * 0.55
+            if let live {
+                live.hear(buffer)
+                if let heard {
+                    let now = Heard(words: liveWords, level: smoothedLevel, done: false, error: "")
+                    tell = { heard(now) }
+                }
+                return
+            }
+            guard let conv = converter, let dstFmt = targetFormat, let fh = fileHandle else { return }
 
             let ratio = dstFmt.sampleRate / max(1.0, buffer.format.sampleRate)
             let cap = AVAudioFrameCount(max(64, Int(ceil(Double(buffer.frameLength) * ratio)) + 32))
@@ -639,9 +719,88 @@ final class IOSMobileVoiceService: Service, @unchecked Sendable {
             }
         }
 
+        tell?()
         if hitDurationLimit {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 self?.handleExternalInterruption(reason: "duration-limit", keepFile: true)
+            }
+        }
+    }
+
+    // MARK: - Listening
+
+    func listen(locale: String, contextualTerms: [String], preferBuiltInMic: Bool, heard: @escaping @Sendable (Heard) -> Void) throws {
+        let candidates = candidateLocaleIdentifiers(preferred: locale)
+        try lock.withLock {
+            if closed { throw NativeError.closed }
+            endListeningLocked()
+            if recording {
+                finalizeOrAbortLocked(keepFile: false, markInterruptReason: nil)
+            }
+            let turn = liveTurn
+            let news = LiveTranscriptNews(
+                words: { [weak self] text, complete in self?.liveNews(turn, text, complete, nil) },
+                failed: { [weak self] error in self?.liveNews(turn, "", false, error) }
+            )
+            if #available(iOS 26, *), AppleSpeechAnalyzerEngine.isAvailable {
+                live = AnalyzerTranscript(candidates: candidates, contextualTerms: contextualTerms, news: news)
+            } else if let found = resolveLegacyRecognizer(candidates: candidates) {
+                live = RecognizerTranscript(recognizer: found.recognizer, contextualTerms: contextualTerms, news: news)
+            } else {
+                throw NativeError.unsupported
+            }
+            self.heard = heard
+            do {
+                try startEngineLocked(file: nil, path: "", preferBuiltInMic: preferBuiltInMic)
+            } catch {
+                endListeningLocked()
+                throw error
+            }
+        }
+    }
+
+    private func liveNews(_ turn: Int, _ text: String, _ complete: Bool, _ error: Error?) {
+        let tell: (() -> Void)? = lock.withLock {
+            guard turn == liveTurn, let heard else { return nil }
+            if error == nil {
+                liveWords = text
+            }
+            let now = Heard(words: liveWords, level: smoothedLevel, done: complete, error: error?.localizedDescription ?? "")
+            if complete || error != nil {
+                endListeningLocked()
+                if recording {
+                    finalizeOrAbortLocked(keepFile: false, markInterruptReason: nil)
+                }
+            }
+            return { heard(now) }
+        }
+        tell?()
+    }
+
+    private func endListeningLocked() {
+        liveTurn += 1
+        live?.cancel()
+        live = nil
+        liveWords = ""
+        heard = nil
+    }
+
+    func finishListening() throws {
+        lock.withLock {
+            guard let live else { return }
+            if recording {
+                finalizeOrAbortLocked(keepFile: false, markInterruptReason: nil)
+            }
+            live.finish()
+        }
+    }
+
+    func cancelListening() throws {
+        lock.withLock {
+            guard live != nil else { return }
+            endListeningLocked()
+            if recording {
+                finalizeOrAbortLocked(keepFile: false, markInterruptReason: nil)
             }
         }
     }
@@ -709,6 +868,7 @@ final class IOSMobileVoiceService: Service, @unchecked Sendable {
         lock.withLock {
             if closed { return }
             closed = true
+            endListeningLocked()
             finalizeOrAbortLocked(keepFile: false, markInterruptReason: nil)
         }
     }

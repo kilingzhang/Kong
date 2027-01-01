@@ -698,7 +698,7 @@ func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
 		d.host.InvalidateAllWindows()
 	}
 
-	ui.DialogBase(c.Key("tailnet-signin-sheet"), &ts.SignInOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("tailnet-signin-sheet"), &ts.SignInOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)

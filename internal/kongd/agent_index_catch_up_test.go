@@ -221,8 +221,8 @@ func TestChatListCatchesUpAcrossRestarts(t *testing.T) {
 			t.Fatalf("%s: the client gets %d deltas and %d chats", when, len(out.AgentIndexDeltas), len(out.AgentIndex.Sessions))
 		}
 		delta := out.AgentIndexDeltas[0]
-		if len(delta.UpsertedSessions) != len(want) || delta.ProjectsReplaced || delta.ProfilesReplaced {
-			t.Fatalf("%s: the client gets %d chats, projects %v, profiles %v; want %d chats", when, len(delta.UpsertedSessions), delta.ProjectsReplaced, delta.ProfilesReplaced, len(want))
+		if len(delta.UpsertedSessions) != len(want) || delta.ProjectsReplaced {
+			t.Fatalf("%s: the client gets %d chats, projects %v; want %d chats", when, len(delta.UpsertedSessions), delta.ProjectsReplaced, len(want))
 		}
 		got, ok := agentproto.ApplyIndexDelta(away.AgentIndex, delta)
 		if !ok {

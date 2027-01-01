@@ -115,6 +115,7 @@ type sessionStartMCPInput struct {
 	Agent              string                        `json:"agent,omitempty"`
 	Model              string                        `json:"model"`
 	ReasoningEffort    string                        `json:"reasoning_effort"`
+	ServiceTier        string                        `json:"service_tier,omitempty"`
 	RuntimeMode        string                        `json:"runtime_mode"`
 	PersonAskedMode    bool                          `json:"person_asked_for_mode"` // a lower mode counts only then
 	UseWorktree        bool                          `json:"use_worktree"`
@@ -131,7 +132,15 @@ type sessionStartMCPInput struct {
 	DismissReason      string                        `json:"dismiss_reason"`
 	// Helper is set by a bot's work tool, never by a caller's arguments.
 	Helper *agentproto.BotHelper `json:"helper,omitempty"`
+	// StartedBy is startedByPerson when the person pressed Start on a proposal:
+	// the chat is theirs then, also when the one that proposed it waits.
+	StartedBy string `json:"started_by,omitempty"`
+	// AgentBy is startedByPerson when they picked the agent on the proposal, with
+	// its model and effort: nothing of the caller's fills in what they left out.
+	AgentBy string `json:"agent_by,omitempty"`
 }
+
+const startedByPerson = "person"
 
 // HandleSessionStartMCP implements `session_start` / `kong session start`.
 func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
@@ -146,6 +155,9 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	in.WakeWhenDone = in.WakeWhenDone || caller != nil && caller.IsBotChat()
 	if caller == nil || caller.BotID == "" || callFromElsewhere(ctx) == nil {
 		in.Helper = nil // only a bot's computer says what is a helper
+	}
+	if callFromElsewhere(ctx) == nil {
+		in.StartedBy, in.AgentBy = "", "" // only Kong says who pressed Start, and what they picked
 	}
 	if caller != nil && caller.BotID != "" {
 		// A bot's work runs in the bot's mode, so it picks no other one, and it
@@ -177,7 +189,7 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 				return nil, err
 			}
 		}
-		meta, created, err := s.StartSessionProposalWithPrompt(ctx, pid, in.Prompt)
+		meta, created, err := s.startSessionProposal(ctx, pid, proposalStart{prompt: in.Prompt})
 		if err != nil {
 			return nil, err
 		}
@@ -343,6 +355,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 		}()
 	}
 	wakeParent := in.WakeWhenDone && spawnedByID != "" && ask == nil
+	reportsBack := in.WakeWhenDone && spawnedByID != "" && in.StartedBy != startedByPerson
 	runtimeMode := strings.TrimSpace(in.RuntimeMode)
 	if runtimeMode == "" && caller != nil {
 		runtimeMode = agentproto.NormalizeRuntimeMode(caller.RuntimeMode)
@@ -378,7 +391,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 			return agentproto.Session{}, err
 		}
 		botID, botHost := s.botOf(ctx, caller)
-		sess = s.adoptForkedSession(sess, spawnedByDevice, spawnedByID, botID, botHost)
+		sess = s.adoptForkedSession(sess, spawnedByDevice, spawnedByID, reportsBack, botID, botHost)
 		if ask != nil {
 			s.askTo(ask.ID, sess.ID, sess.Title)
 		}
@@ -406,6 +419,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 			Engine:          engine,
 			Model:           model,
 			ReasoningEffort: effort,
+			ServiceTier:     in.ServiceTier,
 			RuntimeMode:     runtimeMode,
 		}
 		createOpts.BotID, createOpts.BotHost = s.botOf(ctx, caller)
@@ -414,7 +428,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 		}
 		createOpts.Issue = s.issueOfStarted(ctx, caller, in.Prompt)
 		if spawnedByID != "" {
-			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID, SpawnedByDevice: spawnedByDevice}
+			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID, SpawnedByDevice: spawnedByDevice, ReportsBack: reportsBack}
 			if wakeParent {
 				lin.WakeParentSessionID = spawnedByID
 			}
@@ -433,6 +447,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 					Engine:          engine,
 					Model:           model,
 					ReasoningEffort: effort,
+					ServiceTier:     in.ServiceTier,
 					RuntimeMode:     runtimeMode,
 					Translation:     agentproto.TranslationSkip,
 				},
@@ -474,6 +489,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 		Engine:          engine,
 		Model:           model,
 		ReasoningEffort: effort,
+		ServiceTier:     in.ServiceTier,
 		RuntimeMode:     runtimeMode,
 		SkipTranslation: true,
 	}, ask)
@@ -688,6 +704,7 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 		SessionID       string  `json:"session_id"`
 		Title           *string `json:"title"`
 		Archived        *bool   `json:"archived"`
+		InUserList      *bool   `json:"in_user_list"`
 		PromoteSidechat *bool   `json:"promote_sidechat"`
 		ClearContext    *bool   `json:"clear_context"`
 		Model           *string `json:"model"`
@@ -830,6 +847,13 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 			target = latest
 		}
 	}
+	if in.InUserList != nil {
+		updated, _, uErr := s.SetSessionShowInSessions(targetID, *in.InUserList)
+		if uErr != nil {
+			return nil, uErr
+		}
+		target = updated
+	}
 
 	selection := target.EffectiveUserSelection()
 	return json.Marshal(map[string]any{
@@ -842,6 +866,7 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 		"service_tier":     selection.ServiceTier,
 		"runtime_mode":     agentproto.NormalizeRuntimeMode(target.RuntimeMode),
 		"lineage_kind":     target.Lineage.Kind,
+		"in_user_list":     agentproto.InUserList(&target),
 		"context_cleared":  contextCleared,
 	})
 }
@@ -926,10 +951,10 @@ func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID st
 	})
 }
 
-// adoptForkedSession records the session that asked for a fork and, when a
-// bot asked, that bot and its computer, so work a bot started stays its work.
-// It only fills what is missing.
-func (s *Service) adoptForkedSession(sess agentproto.Session, spawnedByDevice, spawnedByID, callerBotID, botHost string) agentproto.Session {
+// adoptForkedSession records the session that asked for a fork, whether it waits
+// for the result, and, when a bot asked, that bot and its computer, so work a bot
+// started stays its work. It only fills what is missing.
+func (s *Service) adoptForkedSession(sess agentproto.Session, spawnedByDevice, spawnedByID string, reportsBack bool, callerBotID, botHost string) agentproto.Session {
 	if spawnedByID == "" || spawnedByID == sess.ID {
 		return sess
 	}
@@ -939,7 +964,7 @@ func (s *Service) adoptForkedSession(sess agentproto.Session, spawnedByDevice, s
 	updated, snap, changed, err := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 		changed := false
 		if st.Lineage.SpawnedBySessionID == "" {
-			st.Lineage.SpawnedBySessionID, st.Lineage.SpawnedByDevice = spawnedByID, spawnedByDevice
+			st.Lineage.SpawnedBySessionID, st.Lineage.SpawnedByDevice, st.Lineage.ReportsBack = spawnedByID, spawnedByDevice, reportsBack
 			changed = true
 		}
 		if callerBotID != "" && st.BotID == "" {

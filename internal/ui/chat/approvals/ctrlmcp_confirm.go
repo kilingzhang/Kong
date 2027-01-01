@@ -18,7 +18,7 @@ func isConfirmCtrlMCPNamespace(raw string) bool {
 
 func isCanonicalConfirmControlTool(name string) bool {
 	switch name {
-	case "session_delete", "schedule_delete", "session_update":
+	case "session_delete", "schedule_delete", "session_update", agentproto.CtrlMCPToolRemoteControl:
 		return true
 	default:
 		return false
@@ -117,6 +117,8 @@ func controlMCPConfirmationTitle(tx locales.Messages, req agentproto.PendingRequ
 		return tx.CtrlConfirmDeleteScheduleTitle(), true
 	case "session_update":
 		return tx.CtrlConfirmRaiseModeTitle(), true
+	case agentproto.CtrlMCPToolRemoteControl:
+		return tx.CtrlConfirmRemoteControlTitle(), true
 	default:
 		return "", false
 	}
@@ -144,12 +146,18 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 		isDangerAction = true
 	case "session_update":
 		confirmLabel = tx.CtrlConfirmRaiseModeButton()
+	case agentproto.CtrlMCPToolRemoteControl:
+		confirmLabel = tx.CtrlConfirmRemoteControlButton()
 	}
 
 	ui.Column(c.Key("req-ctrlmcp-body-"+req.ID)).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
 		ctrl.renderApprovalReason(c, rc, "req-ctrlmcp-reason-"+req.ID, kit.FontLabel)
 
 		switch toolName {
+		case agentproto.CtrlMCPToolRemoteControl:
+			ui.Text(c, tx.CtrlConfirmRemoteControlBody()).FontSize(ctrl.host.ScaledDocFont(kit.FontLabel)).
+				TextColor(tones.Secondary).FillWidth().MinWidth(0)
+
 		case "session_delete":
 			ids := confirmArgStringSlice(args, "session_ids")
 			if len(ids) > 0 {

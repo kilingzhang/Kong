@@ -258,7 +258,7 @@ func stands(st, cur *flow.State, visit string) bool {
 }
 
 // cannotGoOn pauses a run whose rules refused what Kong was about to do, and
-// says why: a run never stands still silently (docs/specs/workflows.md 13).
+// says why: a run never stands still silently (docs/specs/workflows.md 12).
 func (m *Module) cannotGoOn(ctx context.Context, id string, err error) bool {
 	_, wrote, _ := m.write(ctx, id, "", kong, func(cur *flow.State) ([]agentproto.FlowRecord, error) {
 		if cur.Phase() != agentproto.FlowRunning {
@@ -345,6 +345,9 @@ func (m *Module) after(ctx context.Context, before *flow.State, recs []agentprot
 			}
 			if s := rec.Work.Session; s != nil && rec.Work.State == agentproto.FlowWorkStarted {
 				m.seat(id, now, rec.Work.Visit, *s)
+				if v, ok := before.Visit(rec.Work.Visit); ok && v.Session != nil && v.Session.SessionID != s.SessionID {
+					m.release(id, *v.Session)
+				}
 			}
 		case agentproto.FlowRecordPause:
 			m.inside(ctx, now, agentproto.FlowRecord{Kind: agentproto.FlowRecordPause, Pause: &agentproto.FlowPause{Why: agentproto.FlowWhyOuterPaused.Text()}})
@@ -357,6 +360,11 @@ func (m *Module) after(ctx context.Context, before *flow.State, recs []agentprot
 	}
 	for _, s := range stop {
 		m.stopChat(ctx, s, id)
+	}
+	if now.Phase() == agentproto.FlowOver && before.Phase() != agentproto.FlowOver {
+		for _, s := range m.seated(id) {
+			m.release(id, s)
+		}
 	}
 	// A run that is a node of another tells that one when it stands.
 	if owner := now.Start().Owner; owner.Kind == agentproto.FlowOwnerNode && owner.ID != "" && !running {
@@ -375,12 +383,35 @@ func (m *Module) seat(id string, st *flow.State, visit string, ref agentproto.Se
 	if !ok || m.host == nil || ref.Device != "" {
 		return
 	}
-	if sess, _, found := m.host.FindSession(ref.SessionID); found && sess.Schedulers.Flow != nil && sess.Schedulers.Flow.Flow == id && sess.Schedulers.Flow.Node == v.Node {
+	at := agentproto.FlowSeat{Flow: id, Node: v.Node}
+	if owner := m.ownerOf(st.Start().Owner); owner.Kind == agentproto.FlowOwnerSchedule {
+		at.Schedule = owner.ID
+	}
+	if sess, _, found := m.host.FindSession(ref.SessionID); found && sess.Schedulers.Flow != nil && *sess.Schedulers.Flow == at {
 		return
 	}
-	_, _ = m.host.UpdateSession(ref.SessionID, func(s *agentproto.Session) {
-		s.Schedulers.Flow = &agentproto.FlowSeat{Flow: id, Node: v.Node}
-	})
+	_, _ = m.host.UpdateSession(ref.SessionID, func(s *agentproto.Session) { s.Schedulers.Flow = &at })
+}
+
+// seated are the sessions that did something for a run.
+func (m *Module) seated(id string) []agentproto.SessionRef {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []agentproto.SessionRef
+	for session, at := range m.seats {
+		if at.flow == id {
+			out = append(out, agentproto.SessionRef{Device: at.device, SessionID: session})
+		}
+	}
+	return out
+}
+
+// release tells a session on another computer that its run needs it no more, so
+// that it can be put away there.
+func (m *Module) release(id string, ref agentproto.SessionRef) {
+	if ref.Device != "" && m.link != nil {
+		m.link.News(ref.Device, agentproto.FlowNews{SessionID: ref.SessionID, Flow: id, Over: true})
+	}
 }
 
 // inside passes a pause, a resume, or an end on to the runs that are nodes

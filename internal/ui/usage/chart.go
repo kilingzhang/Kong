@@ -293,7 +293,7 @@ func (u *Controller) renderUsageChartTooltip(c *ui.Context, args usageChartToolt
 				valStr = kongproto.FormatUSD(val)
 			}
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(col)
+				ui.Box(c).Size(7, 7).Radius(2).Shrink(0).Background(col)
 				ui.Text(c, kit.ProviderDisplayName(prov)).FontSize(kit.FontCaption).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine()
 				ui.Text(c, valStr).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 			})
@@ -476,11 +476,11 @@ func (u *Controller) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, sp
 				}
 			})
 
-			plotHandle := &u.ChartPlotHandle
-			if spec.singleSeriesOnly {
-				plotHandle = &u.ModelChartPlotHandle
-			}
-			plotBox := kit.KeepSidewaysDrag(ui.Box(c.Key(spec.key + "-plot"))).Bind(plotHandle).Grow(1).MinWidth(0).Height(plotHeight)
+			// Two charts show at once while the phone turns from Cost to
+			// Tokens, so each has a handle of its own.
+			plotBox := kit.KeepSidewaysDrag(ui.Box(c.Key(spec.key + "-plot"))).Grow(1).MinWidth(0).Height(plotHeight)
+			plotHandle := ui.Local(plotBox, "plot", func() ui.Handle { return ui.Handle{} })
+			plotBox.Bind(plotHandle)
 			px, py, over := plotBox.PointerPosition()
 			hoverIdx := -1
 			bounds := plotHandle.Bounds(c)

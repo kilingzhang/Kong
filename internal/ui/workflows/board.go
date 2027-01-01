@@ -42,6 +42,8 @@ type node struct {
 	state string
 	round int
 	visit *agentproto.FlowVisit
+	// team are the agents that do it together, where it is more than one.
+	team []mate
 }
 
 func smallKind(kind string) bool {
@@ -354,6 +356,7 @@ func (b *board) load(d agentproto.FlowDrawing, tx locales.Messages) {
 		default:
 			n.FlowNode = dn
 		}
+		n.team = teamOf(dn)
 		if x, y := float32(dn.X), float32(dn.Y); placed {
 			// A node that was somewhere else goes to its place; one that
 			// comes, and all of them the first time, are there.

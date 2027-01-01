@@ -128,7 +128,7 @@ func (c flowChats) Start(ctx context.Context, n workflow.NodeChat) (agentproto.S
 	}
 	return c.svc.StartFlowNode(ctx, agentsvc.FlowNodeStart{
 		Run: run, Node: n.Node.Name, FlowID: n.FlowID, NodeID: n.Node.ID, ProjectID: n.ProjectID, Title: n.Title, Mode: n.Mode,
-		Folder: n.Folder, Branch: n.Branch, Who: n.Who, At: n.At, Under: n.Under, Bot: n.Bot, BotHost: n.BotHost, Issue: n.Issue,
+		Folder: n.Folder, Branch: n.Branch, Who: n.Who, At: n.At, Under: n.Under, Bot: n.Bot, BotHost: n.BotHost, Schedule: n.Schedule, Issue: n.Issue,
 	})
 }
 
@@ -158,15 +158,21 @@ func (h flowHives) Open(ctx context.Context, n workflow.NodeHive) (string, error
 	if err := h.heardOf(ctx, n.Lead); err != nil {
 		return "", err
 	}
-	in := room.NodeOpen{Lead: n.Lead.SessionID, Title: n.Title, Goal: n.Goal, After: n.After}
+	in := room.NodeOpen{Lead: n.Lead.SessionID, Title: n.Title, Goal: n.Goal, After: n.After, NamesFrom: n.NamesFrom}
+	if len(n.Names) > 0 {
+		in.Name = n.Names[0]
+	}
 	if n.Shared {
 		in.Files = agentproto.RoomFilesShared
 	}
-	for _, a := range n.With {
+	for i, a := range n.With {
 		if a.Agent == "" && a.Computer == "" {
 			a.Computer = n.Lead.Device // one more of the lead's own
 		}
 		in.With = append(in.With, room.With{Agent: a.Agent, Model: a.Model, ReasoningEffort: a.Effort, ServiceTier: a.ServiceTier, Computer: a.Computer})
+		if i+1 < len(n.Names) {
+			in.With[i].Name = n.Names[i+1]
+		}
 	}
 	r, err := h.rooms.OpenForNode(ctx, in)
 	return r.ID, err

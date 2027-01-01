@@ -420,6 +420,10 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
         view?.setViewport(zoom: zoom, panX: panX, panY: panY)
     }
 
+    @MainActor func lookAt(x: Double, y: Double, zoom: Double) {
+        view?.lookAt(x: x, y: y, zoom: zoom)
+    }
+
     @MainActor func reset() {
         telemetry.reset()
         view?.setViewport(zoom: 1, panX: 0, panY: 0)

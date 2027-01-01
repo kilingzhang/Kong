@@ -22,6 +22,7 @@ type PaneDraft struct {
 	EngineOverride           string
 	ModelOverride            string
 	EffortOverride           string
+	ServiceTierOverride      string
 	SandboxOverride          string
 	ContextWindowOverride    string
 	AlwaysThinkingOverride   *bool
@@ -345,6 +346,7 @@ type SessionSavedPaneState struct {
 	SavedEngineOverride           string
 	SavedModelOverride            string
 	SavedEffortOverride           string
+	SavedServiceTierOverride      string
 	SavedSandboxOverride          string
 	SavedContextWindowOverride    string
 	SavedAlwaysThinkingOverride   *bool
@@ -366,14 +368,13 @@ type SessionSavedPaneState struct {
 
 // SessionSchedCore owns headless scheduler and queued-turn state for a session.
 type SessionSchedCore struct {
-	OrchestratorSoftGateNotice string
-	SchedulerEvents            []agentproto.SchedulerEventMeta
-	QueuedTurns                []agentproto.QueuedTurn
-	PendingSystemEvents        []agentproto.PendingSystemEvent
-	QueueEventSeq              uint64
-	QueueOpInFlight            map[string]bool
-	OptQueueActions            map[string]string
-	OptQueueActionBlock        map[string]string
+	SchedulerEvents     []agentproto.SchedulerEventMeta
+	QueuedTurns         []agentproto.QueuedTurn
+	PendingSystemEvents []agentproto.PendingSystemEvent
+	QueueEventSeq       uint64
+	QueueOpInFlight     map[string]bool
+	OptQueueActions     map[string]string
+	OptQueueActionBlock map[string]string
 }
 
 // SessionTurnCache caches computed display segments, trace groups, and turn metadata.
@@ -459,7 +460,6 @@ type SessionCore struct {
 	SavedPane                 SessionSavedPaneState
 	TurnDiff                  string
 	Goal                      *agentproto.GoalState
-	Orchestrator              *agentproto.OrchestratorState
 	Sched                     SessionSchedCore
 	Warnings                  []string
 	ModelReroute              string

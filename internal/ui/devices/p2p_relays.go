@@ -376,7 +376,7 @@ func (d *Controller) renderPersonalIrohRelayRow(c *ui.Context, p kit.Palette, o 
 	}
 
 	ui.Row(c.Key(keyPrefix + "-relay-item-" + r.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor).Shrink(0)
+		kit.RenderStatusDot(c, 7, dotColor)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")

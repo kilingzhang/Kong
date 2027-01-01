@@ -6,61 +6,6 @@ import UIKit
 import UniformTypeIdentifiers
 
 @MainActor
-private final class PointerLoupeView: UIView {
-    private let borderLayer = CALayer()
-    private let dot = CALayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: CGRect(x: 0, y: 0, width: 64, height: 64))
-        isHidden = true
-        isUserInteractionEnabled = false
-        layer.cornerRadius = 14
-        layer.masksToBounds = true
-        layer.borderWidth = 2
-        layer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
-        backgroundColor = UIColor.black.withAlphaComponent(0.65)
-        dot.backgroundColor = UIColor.systemBlue.cgColor
-        dot.cornerRadius = 3
-        dot.frame = CGRect(x: 29, y: 29, width: 6, height: 6)
-        layer.addSublayer(dot)
-    }
-
-    required init?(coder: NSCoder) { return nil }
-
-    func update(cursorViewPoint: CGPoint, bounds: CGRect, safeArea: UIEdgeInsets, visible: Bool) {
-        guard visible, bounds.width > 0, bounds.height > 0 else {
-            isHidden = true
-            return
-        }
-        let inTopObstructed = safeArea.top > 24 && cursorViewPoint.y < safeArea.top + 8
-        let inLeftObstructed = safeArea.left > 20 && cursorViewPoint.x < safeArea.left + 8
-        let inRightObstructed = safeArea.right > 20 && cursorViewPoint.x > bounds.width - safeArea.right - 8
-        guard inTopObstructed || inLeftObstructed || inRightObstructed else {
-            isHidden = true
-            return
-        }
-        let size: CGFloat = 56
-        var lx = cursorViewPoint.x - size * 0.5
-        var ly = cursorViewPoint.y + 24
-        if inTopObstructed {
-            ly = safeArea.top + 14
-        }
-        if inLeftObstructed {
-            lx = safeArea.left + 14
-            ly = max(safeArea.top + 12, cursorViewPoint.y - size * 0.5)
-        } else if inRightObstructed {
-            lx = bounds.width - safeArea.right - size - 14
-            ly = max(safeArea.top + 12, cursorViewPoint.y - size * 0.5)
-        }
-        lx = min(max(lx, 12), max(12, bounds.width - size - 12))
-        ly = min(max(ly, 12), max(12, bounds.height - size - 12))
-        frame = CGRect(x: lx, y: ly, width: size, height: size)
-        dot.frame = CGRect(x: size * 0.5 - 3, y: size * 0.5 - 3, width: 6, height: 6)
-        isHidden = false
-    }
-}
-
-@MainActor
 final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UIDropInteractionDelegate,
                            AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
     private struct FastDisplayState {
@@ -68,16 +13,25 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         var displayVisible = false
         var frameWidth = 0
         var frameHeight = 0
+        var mapVisible = false
         var lastSample: CMSampleBuffer?
     }
 
     private let display = AVSampleBufferDisplayLayer()
     nonisolated(unsafe) private var videoRenderer: AnyObject?
+    /// Keeps the picture inside its own part of the view.
+    private let displayClip = CALayer()
+    /// The whole computer, small above the part at reading size.
+    private let map = AVSampleBufferDisplayLayer()
+    nonisolated(unsafe) private var mapRenderer: AnyObject?
+    /// Marks the part at reading size in the map.
+    private let mapFrame = CALayer()
+    private var places: (whole: CGRect, part: CGRect)?
+    private var lastViewSize: CGSize = .zero
     nonisolated private let displayQueueLock = NSLock()
     nonisolated(unsafe) private var fastState = FastDisplayState()
     private let cursorOverlay = CursorOverlayLayer()
     private let pressIndicator = PressIndicatorView()
-    private let pointerLoupe = PointerLoupeView()
     private let keyProxy = KeyInputProxy(frame: CGRect(x: 0, y: 0, width: 2, height: 18))
     private let keyboardTracker = UIView()
     private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
@@ -113,7 +67,13 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         localIME: false,
         showCursorOverlay: true,
         cursorScale: 1.0,
-        miniMonitor: false
+        miniMonitor: false,
+        lookMode: false,
+        coveredBottom: 0,
+        keysHeight: 0,
+        typingKnown: false,
+        typingX: 0,
+        typingY: 0
     )
     private var surfaceVisible = false
     private var lastSample: CMSampleBuffer?
@@ -131,7 +91,8 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         case singleFingerScroll
         case holdReady
         case holdDrag
-        case directDrag
+        case lookAround
+        case mapPick
         case twoFingerPending
         case twoFingerScroll
         case twoFingerPan
@@ -168,10 +129,22 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     private var momentumVelocity: CGPoint = .zero
     private var momentumLastTimestamp: CFTimeInterval = 0
     private var momentumRemainder: CGPoint = .zero
+    /// The glide moves the picture here instead of scrolling there.
+    private var momentumLooksAround = false
 
     // Current normalized remote cursor position (0..1)
     private var pointer = CGPoint(x: 0.5, y: 0.5)
     private var lastFocusRequestAt: CFTimeInterval = 0
+
+    /// The finger touches what it sees, instead of moving a pointer.
+    private var directTouch: Bool { !interaction.trackpadMode }
+
+    /// Where a scroll happens on the computer.
+    private var scrollAnchor: CGPoint { directTouch ? scrollOriginRemote : pointer }
+
+    /// A sliding finger looks around in a whole computer that is larger than its
+    /// view. In an app it always scrolls.
+    private var slideLooksAround: Bool { !interaction.appMode && zoom > 1.01 }
 
     private var canControlOrAcquire: Bool {
         interaction.controlling || !interaction.observeOnly
@@ -186,8 +159,8 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private static let tapMaxTravel: CGFloat = 10
-    private static let appTouchSlop: CGFloat = 8
-    private static let appHoldDuration: CFTimeInterval = 0.50
+    private static let directSlop: CGFloat = 8
+    private static let directHold: CFTimeInterval = 0.50
     private static let tapMaxDuration: CFTimeInterval = 0.35
     private static let holdDelay: TimeInterval = 0.15
     private static let holdDuration: TimeInterval = 0.32
@@ -203,10 +176,25 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         if #available(iOS 17.0, *) {
             display.wantsExtendedDynamicRangeContent = true
             videoRenderer = display.sampleBufferRenderer
+            mapRenderer = map.sampleBufferRenderer
         }
         display.isHidden = true
-        layer.addSublayer(display)
-        layer.addSublayer(cursorOverlay)
+        displayClip.masksToBounds = true
+        displayClip.addSublayer(display)
+        displayClip.addSublayer(cursorOverlay)
+        layer.addSublayer(displayClip)
+        map.videoGravity = .resize
+        map.isHidden = true
+        layer.addSublayer(map)
+        mapFrame.borderColor = UIColor.white.cgColor
+        mapFrame.borderWidth = 2.5
+        mapFrame.cornerRadius = 5
+        mapFrame.shadowColor = UIColor.black.cgColor
+        mapFrame.shadowOpacity = 0.7
+        mapFrame.shadowRadius = 4
+        mapFrame.shadowOffset = .zero
+        mapFrame.isHidden = true
+        layer.addSublayer(mapFrame)
 
         // Track iOS keyboardLayoutGuide cleanly for smart non-squishing liftAboveKeyboard()
         if #available(iOS 17, *) {
@@ -225,7 +213,6 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
         addSubview(keyProxy)
         addSubview(pressIndicator)
-        addSubview(pointerLoupe)
 
         keyProxy.onText = { [weak self] text in
             self?.requestControlIfNeeded()
@@ -249,6 +236,20 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
             if !down && mods.contains("cmd") && (code == 8 || code == 7) {
                 self.emitState(kind: "clipboard_copy", active: true)
             }
+        }
+        keyProxy.onSlide = { [weak self] dx, dy, down in
+            guard let self else { return }
+            self.requestControlIfNeeded()
+            self.emit(InputAction.remoteEvent(
+                kind: "slide",
+                point: self.pointer,
+                deltaX: dx,
+                deltaY: dy,
+                viewport: self.viewport,
+                viewSize: self.bounds.size,
+                active: down,
+                zoomMode: self.interaction.zoomMode
+            ))
         }
         keyProxy.onKeyboardVisibilityChanged = { [weak self] visible in
             guard let self else { return }
@@ -312,8 +313,9 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         if hasFrameSize && next == remoteSize { return }
         remoteSize = next
         hasFrameSize = true
-        viewport.syncActualZoomIfNeeded(viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
-        viewport.clampCenter(viewSize: bounds.size, remoteSize: remoteSize)
+        updatePlaces()
+        viewport.syncActualZoomIfNeeded(viewSize: viewBounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        viewport.clampCenter(viewSize: viewBounds.size, remoteSize: remoteSize)
         liftAboveKeyboard()
         layoutDisplay()
         syncFastDisplayState()
@@ -347,25 +349,43 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         if prev.controlling != next.controlling {
             updateSystemGestureDeferral()
         }
+        if prev.lookMode != next.lookMode || prev.coveredBottom != next.coveredBottom || prev.keysHeight != next.keysHeight || prev.typingKnown != next.typingKnown ||
+            prev.typingX != next.typingX || prev.typingY != next.typingY || prev.chromeBlocking != next.chromeBlocking {
+            updatePlaces()
+            liftAboveKeyboard()
+            layoutDisplay(animated: prev.lookMode == next.lookMode)
+            reportViewportIfChanged(force: false)
+            return
+        }
         updateCursorOverlay()
     }
 
     func setScaleMode(actualSize: Bool) {
-        viewport.setScaleMode(actualSize: actualSize, viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        viewport.setScaleMode(actualSize: actualSize, viewSize: viewBounds.size, remoteSize: remoteSize, screenScale: screenScale)
         liftAboveKeyboard()
         layoutDisplay()
         reportViewportIfChanged(force: true)
     }
 
     func stepZoom(factor: Double) {
-        _ = viewport.stepZoom(factor: factor, viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        _ = viewport.stepZoom(factor: factor, viewSize: viewBounds.size, remoteSize: remoteSize, screenScale: screenScale)
         liftAboveKeyboard()
         layoutDisplay()
         reportViewportIfChanged(force: true)
     }
 
     func setViewport(zoom newZoom: Double, panX: Double, panY: Double) {
-        viewport.setViewport(zoom: newZoom, panX: panX, panY: panY, viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        viewport.setViewport(zoom: newZoom, panX: panX, panY: panY, viewSize: viewBounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        liftAboveKeyboard()
+        layoutDisplay()
+        syncFastDisplayState()
+        reportViewportIfChanged(force: false)
+    }
+
+    func lookAt(x: Double, y: Double, zoom newZoom: Double) {
+        guard x.isFinite, y.isFinite, newZoom.isFinite else { return }
+        stopScrollMomentum(sendEnd: true)
+        viewport.lookAt(CGPoint(x: x, y: y), zoom: CGFloat(newZoom), viewSize: viewBounds.size, remoteSize: remoteSize)
         liftAboveKeyboard()
         layoutDisplay()
         syncFastDisplayState()
@@ -508,10 +528,13 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
             CATransaction.setDisableActions(true)
             display.isHidden = true
             display.flushAndRemoveImage()
+            fastState.mapVisible = false
+            map.isHidden = true
+            map.flushAndRemoveImage()
+            mapFrame.isHidden = true
             cursorOverlay.isHidden = true
             CATransaction.commit()
         }
-        pointerLoupe.isHidden = true
         syncFastDisplayState()
     }
 
@@ -536,6 +559,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
     private func recoverDisplayOnMain() {
         display.flush()
+        map.flush()
         needsSampleReplay = true
         replayLastSampleIfNeeded(forceFlush: true)
         if surfaceVisible || pipActive {
@@ -578,12 +602,39 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
             }
             guard renderer.isReadyForMoreMediaData else { return false }
             renderer.enqueue(sample)
-            displayQueueLock.withLock {
+            let mapVisible = displayQueueLock.withLock {
                 fastState.lastSample = sample
+                return fastState.mapVisible
+            }
+            if mapVisible, let small = mapRenderer as? AVSampleBufferVideoRenderer {
+                Self.enqueue(sample, onMap: small)
             }
             return true
         }
         return false
+    }
+
+    /// The map shows the same pictures. One it cannot take is left out there.
+    @available(iOS 17.0, *)
+    nonisolated private static func enqueue(_ sample: CMSampleBuffer, onMap renderer: AVSampleBufferVideoRenderer) {
+        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding || !renderer.isReadyForMoreMediaData {
+            renderer.flush()
+        }
+        if renderer.isReadyForMoreMediaData {
+            renderer.enqueue(sample)
+        }
+    }
+
+    private func enqueueOnMap(_ sample: CMSampleBuffer) {
+        guard !map.isHidden else { return }
+        if #available(iOS 17.0, *), let renderer = mapRenderer as? AVSampleBufferVideoRenderer {
+            Self.enqueue(sample, onMap: renderer)
+            return
+        }
+        if map.status == .failed || map.requiresFlushToResumeDecoding || !map.isReadyForMoreMediaData {
+            map.flush()
+        }
+        map.enqueue(sample)
     }
 
     private func enqueueSample(_ sample: CMSampleBuffer, forceFlush: Bool) -> Bool {
@@ -613,8 +664,9 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         }
         guard enqueued else { return false }
         if unhid {
-            updateCursorOverlay()
+            layoutDisplay()
         }
+        enqueueOnMap(sample)
         needsSampleReplay = false
         syncFastDisplayState()
         return true
@@ -697,14 +749,16 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        viewport.syncActualZoomIfNeeded(viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
-        viewport.clampCenter(viewSize: bounds.size, remoteSize: remoteSize)
+        updatePlaces()
+        viewport.syncActualZoomIfNeeded(viewSize: viewBounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        viewport.clampCenter(viewSize: viewBounds.size, remoteSize: remoteSize)
         let kbTop = coveredKeyboardTop ?? 0
-        if abs(kbTop - lastKeyboardTop) > 1 {
+        let keyboardMoved = abs(kbTop - lastKeyboardTop) > 1
+        if keyboardMoved {
             lastKeyboardTop = kbTop
             liftAboveKeyboard()
         }
-        layoutDisplay()
+        layoutDisplay(animated: keyboardMoved)
         replayLastSampleIfNeeded(forceFlush: false)
         reportViewportIfChanged(force: false)
     }
@@ -726,15 +780,15 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private var fitScale: CGFloat {
-        viewport.fitScale(viewSize: bounds.size, remoteSize: remoteSize)
+        viewport.fitScale(viewSize: viewBounds.size, remoteSize: remoteSize)
     }
 
     private var actualSizeZoom: CGFloat {
-        viewport.actualSizeZoom(viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        viewport.actualSizeZoom(viewSize: viewBounds.size, remoteSize: remoteSize, screenScale: screenScale)
     }
 
     private var maximumZoom: CGFloat {
-        viewport.maximumZoom(viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        viewport.maximumZoom(viewSize: viewBounds.size, remoteSize: remoteSize, screenScale: screenScale)
     }
 
     private var coveredKeyboardTop: CGFloat? {
@@ -743,32 +797,62 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         return (top > 40 && top < bounds.height - 20) ? top : nil
     }
 
-    /// Smart keyboard lift: shifts the display upward enough so the active cursor
-    /// and bottom accessory bar (`rd-mobile-kb-float`) never occlude the target
-    /// Mac region without distorting the remote screen.
+    /// The lower end of what the keyboard and Kong's own panels leave to see, or
+    /// nothing while they cover nothing.
+    private var usableBottom: CGFloat? {
+        var bottom = bounds.height
+        if let top = coveredKeyboardTop {
+            bottom = top - CGFloat(interaction.keysHeight)
+        }
+        bottom = min(bottom, bounds.height - CGFloat(interaction.coveredBottom))
+        return bottom < bounds.height - 1 ? max(80, bottom) : nil
+    }
+
+    /// The part of the view that the picture moves and is touched in.
+    private var viewBounds: CGRect { places?.part ?? bounds }
+
+    /// Gives the picture its place: one view, or the two of a whole computer.
+    private func updatePlaces() {
+        let typing = interaction.lookMode && coveredKeyboardTop != nil
+        places = interaction.lookMode
+            ? RemoteViewportState.lookPlaces(in: bounds, remoteSize: remoteSize, typingBottom: typing ? usableBottom : nil)
+            : nil
+        let size = viewBounds.size
+        if places != nil, lastViewSize != size {
+            viewport.keepScale(from: lastViewSize, to: size, remoteSize: remoteSize)
+        }
+        lastViewSize = size
+        viewport.clampCenter(viewSize: size, remoteSize: remoteSize)
+    }
+
+    /// What must stay in sight while the user types or speaks: the place of the
+    /// next letter, or the last tap where the computer does not tell it.
+    private var typingSpot: CGPoint {
+        interaction.typingKnown ? CGPoint(x: interaction.typingX, y: interaction.typingY) : pointer
+    }
+
+    /// Moves the picture up as far as it takes to see the typing spot over the
+    /// keyboard. The picture keeps its size and shape.
     private func liftAboveKeyboard() {
-        guard let kbTop = coveredKeyboardTop else {
+        guard let bottom = usableBottom else {
             keyboardLift = 0
             return
         }
-        let accessoryH: CGFloat = 54
-        let usableBottom = kbTop - accessoryH
+        if places != nil, places?.whole == .zero {
+            // The part has all the room above the keyboard and looks at the spot.
+            keyboardLift = 0
+            _ = viewport.keepPointerVisible(typingSpot, imageRect: imageRect, viewSize: viewBounds.size, remoteSize: remoteSize)
+            return
+        }
         let margin: CGFloat = 28
         let baseRect = unliftedImageRect
-        let cursorY = baseRect.minY + pointer.y * baseRect.height
-        let maxLift = max(0, baseRect.maxY - usableBottom)
-        let desired = max(0, cursorY - (usableBottom - margin))
-        keyboardLift = min(desired, maxLift)
+        let spotY = baseRect.minY + typingSpot.y * baseRect.height
+        let maxLift = max(0, baseRect.maxY - bottom)
+        keyboardLift = min(max(0, spotY - (bottom - margin)), maxLift)
     }
 
     private var unliftedImageRect: CGRect {
-        viewport.imageRect(
-            viewBounds: bounds,
-            remoteSize: remoteSize,
-            screenScale: screenScale,
-            isBottomUpY: false,
-            anchorZoomedSlackAtTop: true
-        )
+        viewport.imageRect(viewBounds: viewBounds, remoteSize: remoteSize, screenScale: screenScale, isBottomUpY: false)
     }
 
     private var imageRect: CGRect {
@@ -781,7 +865,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
             newZoom,
             keeping: remotePoint,
             at: unliftedPoint,
-            viewBounds: bounds,
+            viewBounds: viewBounds,
             remoteSize: remoteSize,
             screenScale: screenScale,
             isBottomUpY: false
@@ -802,37 +886,76 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private func panViewport(by delta: CGPoint) {
-        if viewport.pan(by: CGSize(width: delta.x, height: delta.y), imageRect: imageRect, viewSize: bounds.size, remoteSize: remoteSize, isBottomUpY: false) {
+        if viewport.pan(by: CGSize(width: delta.x, height: delta.y), imageRect: imageRect, viewSize: viewBounds.size, remoteSize: remoteSize, isBottomUpY: false) {
             layoutDisplay()
         }
     }
 
     private func keepPointerVisible() {
-        let visHeight = coveredKeyboardTop.map { max(40, $0 - 54) } ?? bounds.height
-        let visSize = CGSize(width: bounds.width, height: visHeight)
-        _ = viewport.keepPointerVisible(pointer, imageRect: imageRect, viewSize: visSize, remoteSize: remoteSize)
+        var size = viewBounds.size
+        if places == nil, let bottom = usableBottom {
+            size.height = max(40, bottom)
+        }
+        _ = viewport.keepPointerVisible(pointer, imageRect: imageRect, viewSize: size, remoteSize: remoteSize)
         liftAboveKeyboard()
         layoutDisplay()
     }
 
-    private func layoutDisplay() {
+    private func layoutDisplay(animated: Bool = false) {
         let rect = imageRect
+        let view = viewBounds
         CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        if animated, !UIAccessibility.isReduceMotionEnabled, !display.isHidden {
+            CATransaction.setAnimationDuration(0.25)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        displayClip.frame = view
+        displayClip.bounds = view
         display.transform = CATransform3DIdentity
         display.frame = rect
         CATransaction.commit()
+        layoutMap(imageRect: rect)
         updateCursorOverlay()
     }
 
+    private func layoutMap(imageRect rect: CGRect) {
+        let whole = places?.whole ?? .zero
+        let show = whole.height > 0 && surfaceVisible && !display.isHidden && rect.width > 0 && rect.height > 0
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if show {
+            map.frame = whole
+            let seen = rect.intersection(viewBounds)
+            mapFrame.frame = CGRect(
+                x: whole.minX + (seen.minX - rect.minX) / rect.width * whole.width,
+                y: whole.minY + (seen.minY - rect.minY) / rect.height * whole.height,
+                width: seen.width / rect.width * whole.width,
+                height: seen.height / rect.height * whole.height
+            )
+        }
+        let appears = show && map.isHidden
+        map.isHidden = !show
+        mapFrame.isHidden = !show
+        CATransaction.commit()
+        let latest = displayQueueLock.withLock { () -> CMSampleBuffer? in
+            fastState.mapVisible = show
+            return fastState.lastSample
+        }
+        if appears, let sample = latest ?? lastSample {
+            enqueueOnMap(sample)
+        }
+    }
+
     private func updateCursorOverlay() {
-        let hideInAppTouch = interaction.appMode && !interaction.trackpadMode && !isIPadPointerLocked
-        let show = surfaceVisible && !display.isHidden && !hideInAppTouch && (interaction.showCursorOverlay || interaction.trackpadMode || isIPadPointerLocked) && remoteCursorVisible
+        // A finger that touches what it sees needs no pointer beside it.
+        let hideInTouch = directTouch && !isIPadPointerLocked && (interaction.appMode || interaction.controlling)
+        let show = surfaceVisible && !display.isHidden && !hideInTouch && (interaction.showCursorOverlay || interaction.trackpadMode || isIPadPointerLocked) && remoteCursorVisible
         let vp = viewPoint(for: pointer)
         let shape = !remoteCursorShape.isEmpty ? remoteCursorShape : interaction.cursorShape
         let cScale = interaction.cursorScale > 0 ? CGFloat(interaction.cursorScale) : 1.0
         cursorOverlay.update(viewPoint: vp, shape: shape, visible: show, flipped: true, cursorScale: cScale)
-        pointerLoupe.update(cursorViewPoint: vp, bounds: bounds, safeArea: safeAreaInsets, visible: show && canControlOrAcquire)
     }
 
     private func reportViewportIfChanged(force: Bool) {
@@ -869,19 +992,21 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     private var momentumStopSpeed: CGFloat = 40.0
     private var momentumDecayPerFrame: Double = 0.95
 
-    private func startScrollMomentum(velocity: CGPoint, appScale: CGFloat? = nil) {
+    private func startScrollMomentum(velocity: CGPoint, appScale: CGFloat? = nil, looksAround: Bool = false) {
         stopScrollMomentum(sendEnd: false)
         let speed = hypot(velocity.x, velocity.y)
         let minSpeed: CGFloat = appScale.map { 200.0 * $0 } ?? 60.0
         let stopSpd: CGFloat = appScale.map { 40.0 * $0 } ?? 18.0
-        guard speed >= minSpeed, canControlOrAcquire, !interaction.zoomMode else { return }
+        guard speed >= minSpeed, looksAround || (canControlOrAcquire && !interaction.zoomMode) else { return }
+        momentumLooksAround = looksAround
         momentumVelocity = velocity
         momentumStopSpeed = stopSpd
         momentumDecayPerFrame = appScale != nil ? 0.95 : 0.945
         momentumRemainder = .zero
         momentumLastTimestamp = 0
-        let anchor = interaction.appMode && !interaction.trackpadMode ? scrollOriginRemote : pointer
-        emitScroll(point: anchor, dx: 0, dy: 0, precise: true, phase: "momentum_began")
+        if !looksAround {
+            emitScroll(point: scrollAnchor, dx: 0, dy: 0, precise: true, phase: "momentum_began")
+        }
         let link = CADisplayLink(target: self, selector: #selector(tickScrollMomentum(_:)))
         if #available(iOS 15.0, *) {
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -907,9 +1032,15 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         momentumRemainder.x -= sendX
         momentumRemainder.y -= sendY
 
-        let anchor = interaction.appMode && !interaction.trackpadMode ? scrollOriginRemote : pointer
-        if sendX != 0 || sendY != 0 {
-            emitScroll(point: anchor, dx: Double(sendX), dy: Double(sendY), precise: true, phase: "momentum")
+        if momentumLooksAround {
+            let before = viewport.center
+            panViewport(by: CGPoint(x: sendX, y: sendY))
+            if (sendX != 0 || sendY != 0), viewport.center == before {
+                stopScrollMomentum(sendEnd: false) // at the picture's edge
+                return
+            }
+        } else if sendX != 0 || sendY != 0 {
+            emitScroll(point: scrollAnchor, dx: Double(sendX), dy: Double(sendY), precise: true, phase: "momentum")
         }
 
         // Snug Scrolling.Momentum: 0.95 per 60Hz tick (~0.8s glide), stopping below stopSpeed.
@@ -928,9 +1059,12 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         momentumVelocity = .zero
         momentumRemainder = .zero
         momentumLastTimestamp = 0
-        if sendEnd && canControlOrAcquire {
-            let anchor = interaction.appMode && !interaction.trackpadMode ? scrollOriginRemote : pointer
-            emitScroll(point: anchor, dx: 0, dy: 0, precise: true, phase: "momentum_ended")
+        let lookedAround = momentumLooksAround
+        momentumLooksAround = false
+        if lookedAround {
+            reportViewportIfChanged(force: false)
+        } else if sendEnd && canControlOrAcquire {
+            emitScroll(point: scrollAnchor, dx: 0, dy: 0, precise: true, phase: "momentum_ended")
         }
     }
 
@@ -1003,12 +1137,13 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         let now = CACurrentMediaTime()
         if activeTouches.count >= 2 {
             cancelHoldTimer()
-            if touchMode == .holdDrag || touchMode == .directDrag {
+            if touchMode == .holdDrag {
                 emitPointer(kind: "mouse_up", point: pointer, button: "left", clicks: 1)
             } else if (touchMode == .singleFingerScroll || touchMode == .twoFingerScroll) && canControlOrAcquire {
-                let anchor = interaction.appMode && !interaction.trackpadMode ? scrollOriginRemote : pointer
+                let anchor = scrollAnchor
                 emitScroll(point: anchor, dx: 0, dy: 0, precise: true, phase: "cancelled")
             }
+            appScrollSamples.removeAll(keepingCapacity: true)
             if activeTouches.count == 2 {
                 seedTwoFingerGesture(at: now)
                 touchStartTime = now
@@ -1021,6 +1156,13 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
         guard let touch = activeTouches.values.first else { return }
         let loc = touch.location(in: self)
+        if let whole = places?.whole, whole.height > 0, loc.y < whole.maxY + 4 {
+            primaryTouchID = ObjectIdentifier(touch)
+            touchMode = .mapPick
+            lightHaptic.impactOccurred()
+            pickOnMap(loc, animated: true)
+            return
+        }
         pressStoppedCoast = wasCoasting
         primaryTouchID = ObjectIdentifier(touch)
         startPoint = loc
@@ -1056,6 +1198,17 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         scheduleHoldTimer(at: interaction.trackpadMode ? viewPoint(for: pointer) : loc)
     }
 
+    /// Brings the place under the finger on the map to the middle of the part.
+    private func pickOnMap(_ loc: CGPoint, animated: Bool) {
+        guard let whole = places?.whole, whole.width > 0, whole.height > 0 else { return }
+        viewport.center = CGPoint(
+            x: min(max((loc.x - whole.minX) / whole.width, 0), 1),
+            y: min(max((loc.y - whole.minY) / whole.height, 0), 1)
+        )
+        viewport.clampCenter(viewSize: viewBounds.size, remoteSize: remoteSize)
+        layoutDisplay(animated: animated)
+    }
+
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .indirectPointer {
             handleIndirectMouseDragged(touch)
@@ -1088,7 +1241,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                         touchMode = .twoFingerPan
                     } else {
                         touchMode = .twoFingerScroll
-                        let anchor = interaction.appMode && !interaction.trackpadMode ? scrollOriginRemote : pointer
+                        let anchor = scrollAnchor
                         emitScroll(point: anchor, dx: 0, dy: 0, precise: true, phase: "began")
                     }
                 }
@@ -1110,7 +1263,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                     scrollRemainder.x -= sx
                     scrollRemainder.y -= sy
                     if sx != 0 || sy != 0 {
-                        let anchor = interaction.appMode && !interaction.trackpadMode ? scrollOriginRemote : pointer
+                        let anchor = scrollAnchor
                         emitScroll(point: anchor, dx: Double(sx), dy: Double(sy), precise: true, phase: "changed")
                     }
                 }
@@ -1135,10 +1288,19 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                 panViewport(by: CGPoint(x: dx, y: dy))
             }
 
+        case .mapPick:
+            pickOnMap(loc, animated: false)
+
+        case .lookAround:
+            appScrollSamples.append((now, loc))
+            if appScrollSamples.count > 30 {
+                appScrollSamples.removeFirst(appScrollSamples.count - 30)
+            }
+            panViewport(by: CGPoint(x: dx, y: dy))
+
         case .singlePending:
             let travel = hypot(loc.x - startPoint.x, loc.y - startPoint.y)
-            let isAppTouch = interaction.appMode && !interaction.trackpadMode
-            let slop = isAppTouch ? Self.appTouchSlop : Self.tapMaxTravel
+            let slop = directTouch ? Self.directSlop : Self.tapMaxTravel
             if travel > slop {
                 cancelHoldTimer()
                 if interaction.trackpadMode {
@@ -1152,13 +1314,11 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                         touchMode = .trackpadMove
                         moveTrackpad(dx: dx, dy: dy, dt: dt)
                     }
-                } else if interaction.appMode {
-                    // Snug TouchTranslator: if the finger was held >= 0.5s before
-                    // crossing slop, transition directly to drag-to-select (left mouse drag)
-                    // even if the hold timer hadn't fired yet.
-                    if now - touchStartTime >= Self.appHoldDuration {
-                        pendingTapDrag = false
-                        pressStoppedCoast = false
+                } else {
+                    pendingTapDrag = false
+                    pressStoppedCoast = false
+                    if now - touchStartTime >= Self.directHold {
+                        // Held first, so this drags, even if the timer was late.
                         lightHaptic.impactOccurred()
                         touchMode = .holdDrag
                         emitPointer(kind: "mouse_down", point: pointer, button: "left", clicks: 1)
@@ -1169,24 +1329,14 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                         }
                         return
                     }
-                    // Bottom-edge swipe up returns immediately to the Snug App Library.
-                    let upDy = startPoint.y - loc.y
-                    if bounds.height > 0 && (bounds.height - startPoint.y) <= 22 && upDy >= Self.appTouchSlop && abs(loc.x - startPoint.x) < upDy * 0.65 {
-                        pendingTapDrag = false
-                        pressStoppedCoast = false
-                        touchMode = .idle
-                        lightHaptic.impactOccurred()
-                        emitState(kind: "app_home", active: true)
+                    appScrollSamples.append((now, loc))
+                    if slideLooksAround {
+                        touchMode = .lookAround
+                        panViewport(by: CGPoint(x: dx, y: dy))
                         return
                     }
-                    // Snug-style native touch in App Mode: single-finger swipe
-                    // scrolls the page smoothly with 1:1 remote-point tracking & inertia;
-                    // long-press (0.5s) triggers right-click or drag-to-select.
-                    pendingTapDrag = false
-                    pressStoppedCoast = false
                     touchMode = .singleFingerScroll
                     let s = appScrollScale
-                    appScrollSamples.append((now, loc))
                     scrollRemainder = .zero
                     if canControlOrAcquire {
                         emitScroll(point: scrollOriginRemote, dx: 0, dy: 0, precise: true, phase: "began")
@@ -1199,15 +1349,6 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                         if sx != 0 || sy != 0 {
                             emitScroll(point: scrollOriginRemote, dx: Double(sx), dy: Double(sy), precise: true, phase: "changed")
                         }
-                    }
-                } else {
-                    pendingTapDrag = false
-                    touchMode = .directDrag
-                    emitPointer(kind: "mouse_down", point: pointer, button: "left", clicks: 1)
-                    if let mapped = normalizedPoint(for: loc, clamped: true) {
-                        pointer = mapped
-                        updateCursorOverlay()
-                        emitPointer(kind: "mouse_move", point: pointer, button: "", clicks: 0)
                     }
                 }
             }
@@ -1256,13 +1397,6 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                 emitPointer(kind: "mouse_move", point: pointer, button: "", clicks: 0)
             }
 
-        case .directDrag:
-            if let mapped = normalizedPoint(for: loc, clamped: true) {
-                pointer = mapped
-                updateCursorOverlay()
-                emitPointer(kind: "mouse_move", point: pointer, button: "", clicks: 0)
-            }
-
         default:
             break
         }
@@ -1285,17 +1419,16 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
             switch touchMode {
             case .singlePending:
                 let travel = hypot(lastTouchPoint.x - startPoint.x, lastTouchPoint.y - startPoint.y)
-                let isAppTouch = interaction.appMode && !interaction.trackpadMode
-                let slop = isAppTouch ? Self.appTouchSlop : Self.tapMaxTravel
-                if isAppTouch && duration >= Self.appHoldDuration {
+                let slop = directTouch ? Self.directSlop : Self.tapMaxTravel
+                if directTouch && duration >= Self.directHold {
                     // Snug TouchTranslator: releasing after >= 0.5s in pending opens
                     // right-click context menu with zero dead zone.
                     if canControlOrAcquire {
                         emitPointer(kind: "mouse_down", point: pointer, button: "right", clicks: 1)
                         emitPointer(kind: "mouse_up", point: pointer, button: "right", clicks: 1)
                     }
-                } else if !pressStoppedCoast && travel <= slop && (isAppTouch || duration <= Self.tapMaxDuration) && canControlOrAcquire {
-                    // Snug TouchTranslator: in App Mode any release < 0.5s within slop
+                } else if !pressStoppedCoast && travel <= slop && (directTouch || duration <= Self.tapMaxDuration) && canControlOrAcquire {
+                    // Snug TouchTranslator: in direct touch any release < 0.5s within slop
                     // is a tap (no 0.35s..0.50s dead zone); if press stopped scroll
                     // inertia, lifting only halts the scroll and never fires a stray click.
                     let isQuickRepeat = (now - lastTapTime <= Self.doubleTapWindow) &&
@@ -1322,7 +1455,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                 }
 
             case .holdReady:
-                // Snug-style App Mode: releasing after a long-press without
+                // Direct touch: releasing after a long-press without
                 // dragging opens the native macOS right-click context menu.
                 if canControlOrAcquire {
                     emitPointer(kind: "mouse_down", point: pointer, button: "right", clicks: 1)
@@ -1339,7 +1472,15 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                 appScrollSamples.removeAll(keepingCapacity: true)
                 scrollRemainder = .zero
 
-            case .holdDrag, .directDrag:
+            case .lookAround:
+                startScrollMomentum(velocity: computeAppFlingVelocity(at: now, scale: 1), appScale: 1, looksAround: true)
+                appScrollSamples.removeAll(keepingCapacity: true)
+                reportViewportIfChanged(force: false)
+
+            case .mapPick:
+                reportViewportIfChanged(force: false)
+
+            case .holdDrag:
                 emitPointer(kind: "mouse_up", point: pointer, button: "left", clicks: 1)
 
             case .twoFingerPending:
@@ -1351,7 +1492,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
             case .twoFingerScroll:
                 if canControlOrAcquire && !interaction.zoomMode {
-                    let anchor = interaction.appMode && !interaction.trackpadMode ? scrollOriginRemote : pointer
+                    let anchor = scrollAnchor
                     emitScroll(point: anchor, dx: 0, dy: 0, precise: true, phase: "ended")
                     let v = twoFingerVelocity
                     twoFingerVelocity = .zero
@@ -1410,7 +1551,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     private func scheduleHoldTimer(at indicatorPoint: CGPoint) {
         cancelHoldTimer()
         lightHaptic.prepare()
-        let holdSec: TimeInterval = (interaction.appMode && !interaction.trackpadMode) ? 0.50 : Self.holdDuration
+        let holdSec: TimeInterval = directTouch ? Self.directHold : Self.holdDuration
         pressIndicator.begin(at: indicatorPoint, delay: Self.holdDelay, duration: holdSec)
         holdTimer = Timer.scheduledTimer(withTimeInterval: holdSec, repeats: false) { [weak self] _ in
             Task { @MainActor in
@@ -1427,7 +1568,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         }
         pressIndicator.complete()
         lightHaptic.impactOccurred()
-        if interaction.appMode && !interaction.trackpadMode {
+        if directTouch {
             // Wait to see whether the user releases (right-click) or drags (select text).
             touchMode = .holdReady
             return
@@ -1444,10 +1585,10 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
     private func cancelTouchSession() {
         cancelHoldTimer()
-        if touchMode == .holdDrag || touchMode == .directDrag {
+        if touchMode == .holdDrag {
             emitPointer(kind: "mouse_up", point: pointer, button: "left", clicks: 1)
         } else if (touchMode == .twoFingerScroll || touchMode == .singleFingerScroll) && canControlOrAcquire {
-            let anchor = interaction.appMode && !interaction.trackpadMode ? scrollOriginRemote : pointer
+            let anchor = scrollAnchor
             emitScroll(point: anchor, dx: 0, dy: 0, precise: true, phase: "cancelled")
         }
         for (_, btn) in indirectPressedButtons where canControlOrAcquire {
@@ -1572,35 +1713,49 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
         emitState(kind: "drop_hover", active: false)
-        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("kong-rd-drop-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let place = screenPlace(under: session.location(in: self))
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("kong-rd-drop-\(UUID().uuidString)", isDirectory: true)
         let group = DispatchGroup()
         let lock = NSLock()
-        var paths: [String] = []
-        for item in session.items {
+        var paths: [Int: String] = [:]
+        for (i, item) in session.items.enumerated() {
             group.enter()
             item.itemProvider.loadFileRepresentation(forTypeIdentifier: UTType.item.identifier) { url, _ in
                 defer { group.leave() }
                 guard let url else { return }
-                let dst = tmpDir.appendingPathComponent(url.lastPathComponent)
-                try? FileManager.default.copyItem(at: url, to: dst)
-                lock.withLock { paths.append(dst.path) }
+                // Two of one name must not meet.
+                let folder = copies.appendingPathComponent(String(i), isDirectory: true)
+                let copy = folder.appendingPathComponent(url.lastPathComponent)
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: url, to: copy)
+                } catch { return }
+                lock.withLock { paths[i] = copy.path }
             }
         }
         group.notify(queue: .main) { [weak self] in
-            guard let self, !paths.isEmpty,
-                  let data = try? JSONSerialization.data(withJSONObject: paths),
-                  let jsonStr = String(data: data, encoding: .utf8) else { return }
+            let inOrder = paths.sorted { $0.key < $1.key }.map(\.value)
+            guard let self, let data = try? JSONSerialization.data(withJSONObject: inOrder),
+                  let text = String(data: data, encoding: .utf8) else { return }
             self.emit(InputAction.remoteEvent(
                 kind: "drop_files",
-                point: self.pointer,
-                text: jsonStr,
+                point: place,
+                text: text,
                 viewport: self.viewport,
                 viewSize: self.bounds.size,
                 active: false,
                 zoomMode: self.interaction.zoomMode
             ))
         }
+    }
+
+    /// The part of the computer's screen under a point of the view, also in the
+    /// small picture of the whole screen.
+    private func screenPlace(under point: CGPoint) -> CGPoint {
+        if let whole = places?.whole, whole.width > 0, whole.contains(point) {
+            return CGPoint(x: (point.x - whole.minX) / whole.width, y: (point.y - whole.minY) / whole.height)
+        }
+        return normalizedPoint(for: point, clamped: true) ?? pointer
     }
 
     // MARK: - Emit Helpers

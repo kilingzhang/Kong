@@ -723,6 +723,7 @@ func (a *Controller) renderDesktopQueuedTurnRow(
 					Tones: tones, P: p, Tx: tx,
 					Pv:       args.Pv,
 					location: a.AgentMessageLocation(blk.ID, projectRoot), Item: qItem,
+					picturesInText: true,
 				})
 			})
 		})

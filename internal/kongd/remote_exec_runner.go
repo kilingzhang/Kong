@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/steplock"
 	"kong/internal/childproc"
 	"kong/internal/fdlimit"
 	"kong/internal/kongproto"
@@ -27,12 +28,18 @@ import (
 // streams up to the per-stream cap and waits for it to exit or time out. A
 // timed-out run comes back with TimedOut set and no error; every other failure
 // to start or wait comes back as an error.
-func runRemoteExec(ctx context.Context, resolved kongproto.ResolvedRemoteExec, baseEnv []string) (kongproto.RemoteExecOutput, error) {
+func runRemoteExec(ctx context.Context, resolved kongproto.ResolvedRemoteExec, baseEnv []string, lock *steplock.Lock) (kongproto.RemoteExecOutput, error) {
 	out := kongproto.RemoteExecOutput{ExitCode: -1}
 	env := applyRemoteExecEnv(baseEnv, resolved.Env)
 	program, args, err := remoteExecInvocation(resolved, env)
 	if err != nil {
 		return out, err
+	}
+	if lock != nil {
+		if program, args, err = lock.Wrap(steplock.Agent{}, program, args); err != nil {
+			return out, err
+		}
+		env = applyRemoteExecEnv(env, lock.Env())
 	}
 	dir := resolved.Cwd
 	if dir == "" {

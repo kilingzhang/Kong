@@ -75,7 +75,7 @@ Tools are declared once in `ctrlmcp`. What a talker has is one list, `talkerTool
 
 | Tool | Talker | Helper | Note |
 | --- | --- | --- | --- |
-| `work` (start, tell, answer, stop, list) | yes | no | New. A helper cannot start helpers. With `workflow` it starts a run in place of a helper, and `answer` is for runs only ([workflows.md](workflows.md) 18.3) |
+| `work` (start, tell, answer, stop, list) | yes | no | New. A helper cannot start helpers. With `workflow` it starts a run in place of a helper, and `answer` is for runs only ([workflows.md](workflows.md) 17.3) |
 | `flow` | no | yes | A run a helper starts belongs to the Bot |
 | `say` | yes | yes | New, replaces `bot_report` (section 9) |
 | `glance` | yes | no | New. Small reads with an answer of at most 4,000 characters (4.4) |
@@ -94,10 +94,13 @@ Schema v17 in `internal/kongdb/schema.go`, added the way v13 to v16 were.
 | Table | Lives on | Holds | Kept |
 | --- | --- | --- | --- |
 | `bot_convs` | Bot's home | One row for each conversation of a talker: thread, start, end, last size in tokens, summary, and what it was told (`told_json`) | For good |
-| `bot_places` | Bot's home | `(reader, source) -> mark`. A reader is a Bot or a routine | With the reader |
+| `bot_places` | Bot's home | `(reader, source) -> mark`. A reader is a Bot, a routine, or `interests`, whose marks say how far the words of each computer were read | With the reader |
 | `session_digests` | The session's home | `session_id -> text, up to which position` | With the session |
 | `user_traces` | Bot's home | What the user did: time, device, kind, subject, detail | 14 days |
 | `bot_sayings` | Bot's home | Everything a Bot wanted to say unasked: text, subject, when, reason, state, how it was taken | 90 days |
+| `user_words` (v21) | Every computer | What the user wrote there in chats, without code, addresses, and secrets ([bot-initiative.md](bot-initiative.md) 3) | 14 days |
+| `interests` (v21) | Every computer | What the user cares about: the whole list, the same on all their computers | Until it is forgotten, and 60 days more so that every computer hears of it |
+| `bot_own_work` (v22) | Bot's home | The pieces of work a Bot took up itself: goal, next step, notes, steps, result, how it was taken ([bot-initiative.md](bot-initiative.md) 4) | 90 days after its end |
 | `bot_usage` | Bot's home | Day, Bot, owner kind, owner, calls, input, cached, and output tokens | 90 days |
 
 Changed records:
@@ -233,6 +236,8 @@ One function validates a routine for the tool, the app, and `kong_api` (`Validat
 
 A helper that works for a routine can call `keep` with notes and a time for the next look. Kong stores both in the routine's record, hands the notes back with the next run, and starts the routine by no schedule or watch before that time. An event, a webhook, or the user still can. This replaces state files and scripts a routine builds for itself today.
 
+A step of the Bot's own work ends with `keep` too: `brought`, and `next_step` (with `next_look` or `wait_for`) or `end` ([bot-initiative.md](bot-initiative.md) 4.2). Such a step is a helper with a `WorkID`. How it ended is no news and no message.
+
 ### 7.4 News and check-ins
 
 - `observeBotSessions` and `observeBotDevices` stay. Each event is joined with the user's traces about its session.
@@ -306,7 +311,7 @@ At night the clerk turns the last days into a few lines of guidance in `<StateDi
 | `now` | Posts the text as the Bot's message and routes the notice | `queueBotPost`, `routeBotNotice` |
 | `later` | Keeps the row and looks on every tick whether its moment has come | New, on the Bots timer |
 
-The code is `bots_say.go`. A message for the next check-in is handed to that check-in, which decides. A message whose moment does not come within a day goes back to its author. Moments are computed from the situation, without a model: a break (the app in front changed after a long stretch, a meeting ended, input paused, or Kong is in front on their phone; the user has to be there, so being away is no break), away (no computer in use and Kong not in front on the phone), a time, or the next check-in.
+The code is `bots_say.go`. A message for the next check-in is handed to that check-in, which decides. A message whose moment does not come within a day goes back to its author. A message that waits for a break goes out right after the talker's next answer to the user, the quick first answer included (`sayAfterAnswer`); until then the talker's desk names its helper and subject without the text (`heldSayingLines`). Moments are computed from the situation, without a model: a break (the app in front changed after a long stretch, a meeting ended, input paused, or Kong is in front on their phone; the user has to be there, so being away is no break), away (no computer in use and Kong not in front on the phone), a time, or the next check-in.
 
 Before anything is sent, Kong looks for traces about its subject that are newer than the decision. If there are any, the message is not sent. It goes back to its author with what happened: into the helper's session while that is at most 24 hours old, otherwise as a hidden turn of the talker. Kong never drops a message itself.
 
@@ -326,6 +331,8 @@ Every model call writes to `bot_usage` with an owner:
 | `work` | Turns of helpers the user's messages led to, and the chat's turn that brings their answer (`TurnOriginWorkDone`) |
 | `routine` | Helpers of a routine, by routine |
 | `on_its_own` | Check-ins, news, promises |
+| `own_work` | Steps of work the Bot took up for an interest, by piece |
+| `upkeep` | Helpers the Bot started itself that belong to no routine and no piece |
 | `clerk` | `GenerateText`, once it returns tokens |
 | `review` | The engine's reviewer of commands |
 
@@ -356,6 +363,9 @@ Every one is in `internal/kongproto/methods_table.go` and therefore in `kong_api
 | `agent.bots.presence` (changed) | Adds `front`, `pace`, `outside` |
 | `agent.user.trace` | A single act of the user |
 | `agent.bots.attention.get`, `.set`, `.clear` | The situation and the traces; each sense on or off; clear |
+| `agent.bots.interests.list`, `.save`, `.remove`, `.read` | What the user cares about; add or change; take off for good; read what they wrote now |
+| `agent.bots.own.list` | The work Bots took up themselves, with what each piece used, and when each last looked for some |
+| `agent.user.words`, `agent.user.interests` | For the user's other computers: what they wrote here since a mark, and the whole list |
 | `agent.bots.guidance.get`, `.set` | The lines of guidance |
 | `agent.bots.sayings.list`, `.react` | What was said, held, or left unsaid, with the reason; **Useful** and **Not needed** |
 | `agent.bots.work.list`, `.tell`, `.stop` | Helpers |
@@ -365,7 +375,7 @@ Every one is in `internal/kongproto/methods_table.go` and therefore in `kong_api
 
 `agent.bots.check_in`, routines, memories, and the rest stay.
 
-Three of these are for apps and for Kong's own servers and are not offered to agents (`kongAPIWiring`): `agent.user.trace` and `agent.bots.sayings.react` say what the user did, which an agent must not say for them, and `agent.session.digest.put` is one server writing to another.
+Five of these are for apps and for Kong's own servers and are not offered to agents (`kongAPIWiring`): `agent.user.trace` and `agent.bots.sayings.react` say what the user did, which an agent must not say for them, and `agent.user.words`, `agent.user.interests`, and `agent.session.digest.put` go from one server to another.
 
 A helper has `kong_api`. A Bot's chat does not: it asks a helper.
 

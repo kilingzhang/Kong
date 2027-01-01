@@ -26,6 +26,16 @@ type SpeechCapability struct {
 	PreferredLocale string // Resolved BCP-47 locale identifier
 }
 
+// Heard is what a Listen call has understood so far.
+type Heard struct {
+	Words string
+	Level float64 // how loud it is now, [0..1]
+	// Done is set once: Words is complete and nothing follows.
+	Done bool
+	// Error is why listening ended without its words. Nothing follows it.
+	Error string
+}
+
 // Service manages iOS microphone recording, keep-awake, AVAudioSession lifecycle,
 // and finalized-file on-device speech transcription.
 //
@@ -73,6 +83,19 @@ type Service interface {
 	// with full finalization, zero trailing-word cutoff, and optional contextualTerms
 	// (filenames, branches, symbols) to boost coding terminology accuracy.
 	TranscribeFile(ctx context.Context, filePath string, locale string, contextualTerms []string) (string, error)
+
+	// Listen writes speech down while it is said, on this device. heard gets the
+	// words so far with every change, and how loud it is about ten times a
+	// second. Sound heard before the speech model is ready is written down later.
+	// It ends with FinishListening, CancelListening, or when the system takes the
+	// microphone away.
+	Listen(locale string, contextualTerms []string, preferBuiltInMic bool, heard func(Heard)) error
+
+	// FinishListening ends listening. The complete words follow in a last call.
+	FinishListening() error
+
+	// CancelListening ends listening without another word.
+	CancelListening() error
 
 	// OpenAppSettings opens Kong's page in the iOS Settings app (used when Speech
 	// Recognition permission is denied on iOS 17.5-25).

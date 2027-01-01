@@ -1,10 +1,9 @@
 // Goal scheduler target for the Tear model tests.
 //
-// The bridge drives the real goal.Module over the shared fake SchedulerHost:
+// The bridge drives the real goal.Module over the fake SchedulerHost:
 // set/pause/resume/clear/show, budget checks and turn counting at turn start,
 // token accounting from step events, turn settlement (pause, transient
-// retries, watermark dedup, orchestrator review routing), and the
-// goal_complete tool.
+// retries, watermark dedup), and the goal_complete tool.
 package main
 
 import (
@@ -49,8 +48,6 @@ type goalAction struct {
 	GoalDone      bool   `json:"goalDone"`
 	RateLimited   bool   `json:"rateLimited"`
 	Transient     bool   `json:"transient"`
-	OrcEnabled    bool   `json:"orcEnabled"`
-	OrcPhase      string `json:"orcPhase"`
 	UseChild      bool   `json:"useChild"`
 	Seconds       int    `json:"seconds"`
 	ToolName      string `json:"toolName"`
@@ -97,16 +94,18 @@ func goalAbortKind(reason string) string {
 
 type goalActionView struct {
 	Kind           string `json:"kind"`
-	Tier           int    `json:"tier"`
 	GuardPriority  int    `json:"guardPriority"`
 	GuardKey       string `json:"guardKey"`
 	StateSeq       int64  `json:"stateSeq"`
 	NextPromptKind string `json:"nextPromptKind"`
 	NextPrompt     string `json:"nextPrompt"`
 	EventKind      string `json:"eventKind"`
-	ProfileID      string `json:"profileId"`
-	OrcPhase       string `json:"orcPhase"`
-	HandoffKind    string `json:"handoffKind"`
+}
+
+type goalDecisionView struct {
+	Action    string `json:"action"`
+	Reason    string `json:"reason"`
+	HandledBy string `json:"handledBy"`
 }
 
 type goalResultView struct {
@@ -118,18 +117,18 @@ type goalResultView struct {
 }
 
 type goalReply struct {
-	Session    schedSessionView `json:"session"`
-	Goal       goalStateView    `json:"goal"`
-	Emitted    goalStateView    `json:"emitted"`
-	Events     []schedEventView `json:"events"`
-	EventCount int              `json:"eventCount"`
-	Plan       *goalPlanView    `json:"plan,omitempty"`
-	Action     *goalActionView  `json:"action,omitempty"`
-	Result     *goalResultView  `json:"result,omitempty"`
-	Decision   *orcDecisionView `json:"decision,omitempty"`
-	Exposed    bool             `json:"exposed"`
-	Error      string           `json:"error,omitempty"`
-	ErrorKind  string           `json:"errorKind,omitempty"`
+	Session    string            `json:"session"`
+	Goal       goalStateView     `json:"goal"`
+	Emitted    goalStateView     `json:"emitted"`
+	Events     []schedEventView  `json:"events"`
+	EventCount int               `json:"eventCount"`
+	Plan       *goalPlanView     `json:"plan,omitempty"`
+	Action     *goalActionView   `json:"action,omitempty"`
+	Result     *goalResultView   `json:"result,omitempty"`
+	Decision   *goalDecisionView `json:"decision,omitempty"`
+	Exposed    bool              `json:"exposed"`
+	Error      string            `json:"error,omitempty"`
+	ErrorKind  string            `json:"errorKind,omitempty"`
 }
 
 type goalServer struct {
@@ -223,7 +222,7 @@ func (s *goalServer) sessionView(id string) goalStateView {
 
 func (s *goalServer) reply(id string) goalReply {
 	rep := goalReply{
-		Session: s.host.sessionView(id),
+		Session: id,
 		Goal:    s.sessionView(id),
 		Emitted: goalView(s.host.goalEmittedFor(id)),
 		Events:  s.host.eventsFor(id),
@@ -256,7 +255,7 @@ func (s *goalServer) handle(req request) response {
 		act      *goalActionView
 		result   *goalResultView
 		resultV  goal.CommandResult
-		decision *orcDecisionView
+		decision *goalDecisionView
 	)
 	switch req.Op {
 	case "reset":
@@ -331,7 +330,7 @@ func (s *goalServer) handle(req request) response {
 		var settled agentsvc.SettledAction
 		settled, err = s.module.OnTurnSettled(ctx, sess, outcome)
 		if err == nil {
-			act = goalActionViewOf(settled, sess)
+			act = goalActionViewOf(settled)
 		}
 	case "complete":
 		var raw json.RawMessage
@@ -341,21 +340,6 @@ func (s *goalServer) handle(req request) response {
 			_ = json.Unmarshal(raw, &parsed)
 			result = &goalResultView{Completed: parsed.Status == goal.StatusCompleted, Summary: parsed.Summary, UsedTurns: parsed.UsedTurns, UsedTokens: parsed.UsedTokens}
 		}
-	case "orc_state":
-		_, err = s.host.UpdateSession(id, func(cur *agentproto.Session) {
-			if !a.OrcEnabled {
-				cur.Schedulers.Orchestrator = nil
-				return
-			}
-			phase := a.OrcPhase
-			if strings.TrimSpace(phase) == "" {
-				phase = "execute"
-			}
-			cur.Schedulers.Orchestrator = &agentproto.OrchestratorState{
-				Enabled: true,
-				Phase:   phase,
-			}
-		})
 	case "advance":
 		s.offset += time.Duration(a.Seconds) * time.Second
 	case "room_state":
@@ -376,7 +360,7 @@ func (s *goalServer) handle(req request) response {
 		var d agentsvc.ApprovalDecision
 		d, err = s.module.OnApprovalRequest(ctx, sess, request)
 		if err == nil {
-			decision = &orcDecisionView{Action: string(d.Action), Reason: d.Reason, HandledBy: d.HandledBy}
+			decision = &goalDecisionView{Action: string(d.Action), Reason: d.Reason, HandledBy: d.HandledBy}
 		}
 	case "status":
 	default:
@@ -396,8 +380,6 @@ func (s *goalServer) handle(req request) response {
 
 func goalNextPromptKind(prompt string) string {
 	switch {
-	case strings.HasPrefix(prompt, "Goal review required"):
-		return "goal_review"
 	case strings.HasPrefix(prompt, "Continue working on the active goal"):
 		return "goal_continue"
 	case strings.HasPrefix(prompt, "The previous turn ended due to a transient interruption"):
@@ -409,27 +391,17 @@ func goalNextPromptKind(prompt string) string {
 	}
 }
 
-func goalActionViewOf(settled agentsvc.SettledAction, sess *agentproto.Session) *goalActionView {
+func goalActionViewOf(settled agentsvc.SettledAction) *goalActionView {
 	v := &goalActionView{
 		Kind:           string(settled.Kind),
-		Tier:           int(settled.Tier),
 		GuardPriority:  settled.GuardPriority,
 		GuardKey:       settled.GuardKey,
 		StateSeq:       settled.StateSeq,
 		NextPromptKind: goalNextPromptKind(settled.NextPrompt),
 		NextPrompt:     settled.NextPrompt,
 	}
-	if settled.ProfileOverride != nil {
-		v.ProfileID = settled.ProfileOverride.ID
-	}
 	if settled.TimelineEvent != nil {
 		v.EventKind = settled.TimelineEvent.EventKind
-	}
-	if settled.Handoff != nil {
-		v.HandoffKind = settled.Handoff.Kind
-	}
-	if sess.Schedulers.Orchestrator != nil {
-		v.OrcPhase = sess.Schedulers.Orchestrator.Phase
 	}
 	return v
 }

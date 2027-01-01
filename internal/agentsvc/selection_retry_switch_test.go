@@ -28,7 +28,7 @@ func (c *selectionRecordingChain) RunOnTurnSettled(
 
 func TestSynchronousStartFailureUsesLatestUserSelection(t *testing.T) {
 	svc, _, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
-	chain := &selectionRecordingChain{HookChainRunner: NewHookChain(NewProfileRegistry())}
+	chain := &selectionRecordingChain{HookChainRunner: NewHookChain()}
 	svc.SetHookChain(chain)
 
 	if _, _, err := svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
@@ -43,22 +43,20 @@ func TestSynchronousStartFailureUsesLatestUserSelection(t *testing.T) {
 	if _, _, err := svc.handleSynchronousStartError(
 		context.Background(),
 		sess.ID,
-		"work",
 		oldProfile,
-		false,
 		false,
 		errors.New("429 rate limit"),
 	); err == nil {
 		t.Fatal("expected the original start error")
 	}
 	if chain.outcome.ActiveProfile.Model != "claude-b" || chain.outcome.ActiveProfile.Effort != "high" {
-		t.Fatalf("synchronous failover kept the stale profile: %+v", chain.outcome.ActiveProfile)
+		t.Fatalf("the start failure kept the stale profile: %+v", chain.outcome.ActiveProfile)
 	}
 }
 
 func TestSynchronousStartFailureKeepsScheduledOverride(t *testing.T) {
 	svc, _, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
-	chain := &selectionRecordingChain{HookChainRunner: NewHookChain(NewProfileRegistry())}
+	chain := &selectionRecordingChain{HookChainRunner: NewHookChain()}
 	svc.SetHookChain(chain)
 
 	if _, _, err := svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
@@ -69,21 +67,19 @@ func TestSynchronousStartFailureKeepsScheduledOverride(t *testing.T) {
 	}
 
 	override := sess.UserSelection.Clone()
-	override.ID = agentproto.ProfileSlotPlanner
-	override.Model = "claude-planner"
+	override.ID = "night-shift"
+	override.Model = "claude-night"
 	if _, _, err := svc.handleSynchronousStartError(
 		context.Background(),
 		sess.ID,
-		"plan",
 		override,
-		true,
 		true,
 		errors.New("503 overloaded"),
 	); err == nil {
 		t.Fatal("expected the original start error")
 	}
-	if chain.outcome.ActiveProfile.ID != agentproto.ProfileSlotPlanner ||
-		chain.outcome.ActiveProfile.Model != "claude-planner" {
+	if chain.outcome.ActiveProfile.ID != "night-shift" ||
+		chain.outcome.ActiveProfile.Model != "claude-night" {
 		t.Fatalf("scheduled override was replaced by the user selection: %+v", chain.outcome.ActiveProfile)
 	}
 }
@@ -114,65 +110,6 @@ func TestBeginTurnTrackingUsesLatestSelectionForAutoRetry(t *testing.T) {
 	outcome := svc.buildTurnOutcome(sess.ID, "turn-1", "failed", "503 overloaded", 10, tr, latest)
 	if outcome.ActiveProfile.Model != "claude-b" || outcome.ActiveProfile.Effort != "high" {
 		t.Fatalf("auto retry started from the stale turn profile: %+v", outcome.ActiveProfile)
-	}
-}
-
-func TestUserSelectionChangeResetsFailoverOriginForAutoRetry(t *testing.T) {
-	svc, _, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
-	primary := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
-		ID:                 "primary",
-		Driver:             agentproto.DriverClaude,
-		ProviderInstanceID: "claude:default",
-		Model:              "claude-a",
-		FailoverChain:      []string{"fallback"},
-	})
-	fallback := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
-		ID:                 "fallback",
-		Driver:             agentproto.DriverClaude,
-		ProviderInstanceID: "claude:default",
-		Model:              "claude-fallback",
-	})
-	reg := NewProfileRegistry()
-	reg.Upsert(primary)
-	reg.Upsert(fallback)
-	chain := NewHookChain(reg)
-	svc.SetHookChain(chain)
-
-	first, err := chain.RunOnTurnSettled(context.Background(), &agentproto.Session{ID: sess.ID}, TurnOutcome{
-		Status:        "failed",
-		IsRateLimited: true,
-		ActiveProfile: primary,
-		ErrorText:     "429 rate limit",
-	})
-	if err != nil {
-		t.Fatalf("seed failover: %v", err)
-	}
-	if first.Kind != SettledRetryWithFailover || first.ProfileOverride == nil ||
-		first.ProfileOverride.ID != "fallback" {
-		t.Fatalf("expected the initial failover to fallback, got %+v", first)
-	}
-
-	if _, _, err := svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
-		Engine: agentproto.EngineClaude,
-		Model:  "claude-b",
-	}); err != nil {
-		t.Fatalf("SetSessionSelectionFull: %v", err)
-	}
-	latest, _, ok := svc.store.FindSession(sess.ID)
-	if !ok {
-		t.Fatal("session disappeared")
-	}
-	second, err := chain.RunOnTurnSettled(context.Background(), &agentproto.Session{ID: sess.ID}, TurnOutcome{
-		Status:           "failed",
-		IsTransientFault: true,
-		ActiveProfile:    latest.EffectiveUserSelection(),
-		ErrorText:        "503 overloaded",
-	})
-	if err != nil {
-		t.Fatalf("retry after selection change: %v", err)
-	}
-	if second.Kind != SettledLetRest {
-		t.Fatalf("auto retry reused the old failover origin: %+v", second)
 	}
 }
 
@@ -587,7 +524,7 @@ func TestForkSelectionProfilesUsesLatestSameProviderSelection(t *testing.T) {
 // so the room shows its trouble instead of waiting on it forever.
 func TestStartFailureReachesTheRoom(t *testing.T) {
 	svc, _, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
-	chain := NewHookChain(NewProfileRegistry())
+	chain := NewHookChain()
 	var got TurnOutcome
 	room := &stubRoomModule{stubSchedulerModule: &stubSchedulerModule{id: "room", order: OrderRoom}, idleFn: func(_ context.Context, _ *agentproto.Session, outcome TurnOutcome) error {
 		got = outcome
@@ -600,7 +537,7 @@ func TestStartFailureReachesTheRoom(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.handleSynchronousStartError(context.Background(), sess.ID, "work", sess.UserSelection.Clone(), true, false,
+	if _, _, err := svc.handleSynchronousStartError(context.Background(), sess.ID, sess.UserSelection.Clone(), true,
 		errors.New("claude initialize failed: claude: not found")); err == nil {
 		t.Fatal("expected the original start error")
 	}

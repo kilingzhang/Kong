@@ -322,7 +322,7 @@ func (db *DB) DeleteConfig(key string) error {
 	})
 }
 
-// --- 5. Agent Store (projects, sessions, execution_profiles + agent_store_meta) ---
+// --- 5. Agent Store (projects, sessions + agent_store_meta) ---
 
 const agentStoreMetaConfigKey = "agent_store_meta"
 
@@ -372,25 +372,7 @@ func (db *DB) LoadAgentStore() (AgentStoreState, error) {
 		r.Background = bg != 0
 		st.Sessions = append(st.Sessions, r)
 	}
-	if err := sRows.Err(); err != nil {
-		return st, err
-	}
-
-	epRows, err := db.core.sqlDB.Query(`
-		SELECT id, data_json, updated_at_ms FROM execution_profiles ORDER BY rowid ASC
-	`)
-	if err != nil {
-		return st, err
-	}
-	defer epRows.Close()
-	for epRows.Next() {
-		var r ExecutionProfileRow
-		if err := epRows.Scan(&r.ID, &r.DataJSON, &r.UpdatedAtMs); err != nil {
-			return st, err
-		}
-		st.Profiles = append(st.Profiles, r)
-	}
-	return st, epRows.Err()
+	return st, sRows.Err()
 }
 
 // SaveAgentStore replaces the complete agent store in one transaction.
@@ -415,17 +397,6 @@ func (db *DB) SaveAgentStore(st AgentStoreState) error {
 				INSERT INTO sessions (id, project_id, provider, status, archived, background, sort_order, data_json, updated_at_ms)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			`, s.ID, s.ProjectID, s.Provider, s.Status, boolToInt(s.Archived), boolToInt(s.Background), s.SortOrder, s.DataJSON, s.UpdatedAtMs); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`DELETE FROM execution_profiles`); err != nil {
-			return err
-		}
-		for _, ep := range st.Profiles {
-			if _, err := tx.Exec(`
-				INSERT INTO execution_profiles (id, data_json, updated_at_ms)
-				VALUES (?, ?, ?)
-			`, ep.ID, ep.DataJSON, ep.UpdatedAtMs); err != nil {
 				return err
 			}
 		}

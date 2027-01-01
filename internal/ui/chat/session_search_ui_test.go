@@ -27,7 +27,7 @@ func TestAgentMatchingSessionsRespectsScopeAndSemanticHits(t *testing.T) {
 	}
 	ctrl.State.SidebarSearch.SessionScope = agentproto.SessionSearchScopeAll
 	ctrl.sessionSearch.appliedQuery = "alpha"
-	ctrl.sessionSearch.appliedScope = agentproto.SessionSearchScopeAll
+	ctrl.sessionSearch.appliedFilter = sessionSearchFilter{scope: agentproto.SessionSearchScopeAll, openedBy: agentproto.OpenedByAll}
 	ctrl.sessionSearch.hits = map[string]agentproto.SessionSearchHit{
 		"archived": {SessionID: "archived", Source: "semantic", Score: 0.9, Subtitle: "semantic match"},
 	}
@@ -62,7 +62,7 @@ func TestAgentSessionSearchHitMatchesTheAppliedSearch(t *testing.T) {
 	ctrl, _ := newTestChatController(host)
 	ctrl.State.SidebarSearch.SessionScope = agentproto.SessionSearchScopeAll
 	ctrl.sessionSearch.appliedQuery = "alpha beta"
-	ctrl.sessionSearch.appliedScope = agentproto.SessionSearchScopeAll
+	ctrl.sessionSearch.appliedFilter = sessionSearchFilter{scope: agentproto.SessionSearchScopeAll, openedBy: agentproto.OpenedByAll}
 	ctrl.sessionSearch.hits = map[string]agentproto.SessionSearchHit{
 		"s1": {SessionID: "s1", Score: 0.8, Subtitle: "match"},
 	}

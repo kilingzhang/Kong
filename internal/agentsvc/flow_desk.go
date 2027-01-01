@@ -68,8 +68,8 @@ type flowDesk struct {
 	// told is what the chat of each run was told last (flow_news.go), and
 	// wakeChat wakes such a chat; nil wakes it as the scheduler does.
 	told map[string]string
-	// asking are the runs of chats here that wait for the user.
-	asking   map[string]bool
+	// listed is what the list of chats shows of each run of a chat here.
+	listed   map[string]string
 	wakeChat func(ctx context.Context, sessionID, prompt string) error
 	// said are the messages of scripts that were passed on to a chat, by
 	// their change (flow_script.go).
@@ -98,6 +98,7 @@ func (s *Service) openFlows() error {
 			s.flowHasNews(sum, records)
 			s.botFlowMoved(sum)
 			s.flowStartsListening(records)
+			s.flowEnds(records)
 			s.sched.flows.mu.Lock()
 			tell := s.sched.flows.onChanged
 			s.sched.flows.mu.Unlock()

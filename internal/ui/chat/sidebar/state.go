@@ -25,6 +25,9 @@ type SearchState struct {
 	SearchShownQuery string
 	// SessionScope widens search from running work to settled and archived sessions.
 	SessionScope agentproto.SessionSearchScope
+	// OpenedBy narrows search to the chats of the user or to those that agents
+	// opened, one of the OpenedBy constants.
+	OpenedBy string
 	// SemanticDisabled turns off the optional SystemOne relevance pass. Semantic
 	// search is on by default whenever the node has a working SystemOne provider.
 	SemanticDisabled          bool
@@ -93,13 +96,12 @@ const (
 
 // DesktopTriageState owns desktop sidebar triage filters, grouping, density, and collapse maps.
 type DesktopTriageState struct {
-	Filter              DesktopStatusFilter
-	GroupMode           SidebarGroupMode
-	PinnedToggle        DrawerToggleState
-	CompactRows         bool
-	HideIdle            bool
-	ProjectCollapsed    map[string]bool
-	FamilyQuietExpanded map[string]bool
+	Filter           DesktopStatusFilter
+	GroupMode        SidebarGroupMode
+	PinnedToggle     DrawerToggleState
+	CompactRows      bool
+	HideIdle         bool
+	ProjectCollapsed map[string]bool
 }
 
 // SidebarHoverCardState tracks pointer dwell, bridge grace across the anchor gap, and inline card hover.
@@ -110,6 +112,9 @@ type SidebarHoverCardState struct {
 	Anchor      ui.Handle
 	CardHovered bool
 	RowHovered  bool
+	// Pressed is set while the pointer is still on a row it has pressed: the user
+	// is with the chat that opened, and a card would lie over it.
+	Pressed bool
 }
 
 // ShelfState owns sidebar shelf drawer expansion, scroll positions, hover card, and cache state.
@@ -224,6 +229,7 @@ type PaletteEntry struct {
 	Title         string
 	sess          *agentproto.Session
 	subtitle      string
+	owner         string // what a helper works for
 	projectName   string
 	sessionCopyID string
 	tag           string
@@ -266,6 +272,7 @@ type QuickPaletteCacheState struct {
 	searchRev       uint64
 	tasksRev        uint64
 	searchScope     agentproto.SessionSearchScope
+	searchOpenedBy  string
 	semanticEnabled bool
 	sessionCount    int
 	projectCount    int

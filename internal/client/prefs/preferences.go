@@ -2,6 +2,7 @@ package prefs
 
 import (
 	"kong/internal/configmeta"
+	"kong/internal/kongproto"
 	"reflect"
 	"runtime"
 )
@@ -22,10 +23,13 @@ type Preferences struct {
 	Developer     DeveloperPreferences     `json:"developer"`
 	Usage         UsagePreferences         `json:"usage,omitempty"`
 	RemoteDesktop RemoteDesktopPreferences `json:"remoteDesktop,omitempty"`
-	Archive       ArchivePreferences       `json:"archive,omitempty"`
-	Tasks         TaskPreferences          `json:"tasks,omitzero"`
-	Workflows     WorkflowPreferences      `json:"workflows,omitzero"`
-	Files         FilePreferences          `json:"files"`
+	// RemoteKeys are the rows of keys the user changed in remote control, by
+	// app. They follow the account.
+	RemoteKeys map[string][]kongproto.RemoteKey `json:"remoteKeys,omitempty"`
+	Archive    ArchivePreferences               `json:"archive,omitempty"`
+	Tasks      TaskPreferences                  `json:"tasks,omitzero"`
+	Workflows  WorkflowPreferences              `json:"workflows,omitzero"`
+	Files      FilePreferences                  `json:"files"`
 }
 
 // Default returns a normalized Preferences document initialized with platform defaults.
@@ -71,6 +75,7 @@ func NormalizeAll(p *Preferences) {
 	p.Usage.Normalize()
 	p.Developer.Normalize()
 	p.RemoteDesktop.Normalize()
+	p.RemoteKeys = kongproto.CleanRemoteKeyRows(p.RemoteKeys)
 	p.Archive.Normalize()
 	p.Files.Normalize()
 }

@@ -324,10 +324,11 @@ func (a *Controller) AgentToggleSessionPin(sessionID string) {
 	}
 }
 
-// AgentCanShowBotWorkInSessions reports whether sess is an active bot work
-// session belonging to a real user project (not the hidden Bots workspace).
-func (a *Controller) AgentCanShowBotWorkInSessions(sess agentproto.Session) bool {
-	if !sess.IsBotWork() || sess.ArchivedAt != nil {
+// AgentMayShowInList reports whether the user can take a chat that something
+// else owns into their list: one outside the archive, and not in the project of
+// the Bots, which has no place there.
+func (a *Controller) AgentMayShowInList(sess agentproto.Session) bool {
+	if !agentproto.MayShowInList(&sess) || sess.ArchivedAt != nil {
 		return false
 	}
 	if proj, ok := a.AgentFindProject(sess.ProjectID); ok && proj.IsBotWorkspace() {
@@ -336,8 +337,8 @@ func (a *Controller) AgentCanShowBotWorkInSessions(sess agentproto.Session) bool
 	return true
 }
 
-// AgentSetSessionShowInSessions moves a bot work session into or back out of
-// the user's Sessions list with optimistic local index update.
+// AgentSetSessionShowInSessions takes a chat that something else owns into the
+// user's list, or back out of it. The app shows it at once.
 func (a *Controller) AgentSetSessionShowInSessions(sessionID string, show bool) {
 	if sessionID == "" {
 		return

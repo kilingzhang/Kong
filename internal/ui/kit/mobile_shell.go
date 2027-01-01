@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -82,7 +83,21 @@ type phoneModalUnderlayEntry struct {
 type phoneModalUnderlayState struct {
 	entries     []phoneModalUnderlayEntry
 	prevEntries []phoneModalUnderlayEntry
+	// left is how far the page still is behind for a sheet that has closed, which
+	// the page comes forward with (SheetLeaves).
+	left float32
 }
+
+// bringPageForward starts the page forward from where a dialog that has closed
+// had it.
+func (st *phoneModalUnderlayState) bringPageForward(c *ui.Context, from float32) {
+	if from > st.left && !MotionContextDisabled(c) {
+		st.left = c.Root().Jump(phonePageComesForward, from)
+		c.AnimationFrame()
+	}
+}
+
+const phonePageComesForward = "phone-page-comes-forward"
 
 func BeginPhoneModalUnderlayFrame(c *ui.Context) {
 	if c == nil {
@@ -91,8 +106,18 @@ func BeginPhoneModalUnderlayFrame(c *ui.Context) {
 	st := ui.Local(c.Root(), phoneModalUnderlayKey{}, func() phoneModalUnderlayState {
 		return phoneModalUnderlayState{}
 	})
+	was := float32(0)
+	for _, entry := range st.prevEntries {
+		if entry.lateOverlay && !slices.ContainsFunc(st.entries, func(e phoneModalUnderlayEntry) bool { return e.key == entry.key }) {
+			was = max(was, entry.prog)
+		}
+	}
 	st.prevEntries = append(st.prevEntries[:0], st.entries...)
 	st.entries = st.entries[:0]
+	st.bringPageForward(c, was)
+	if st.left > 0 {
+		st.left = c.Root().AnimateTo(phonePageComesForward, 0, ui.Animation{Duration: sheetLeaves, Ease: MotionEaseOut})
+	}
 }
 
 func ResetPhoneModalUnderlayProgress(c *ui.Context) {
@@ -144,20 +169,20 @@ func ClearPhoneModalUnderlayProgress(c *ui.Context, key string) {
 	st := ui.Local(c.Root(), phoneModalUnderlayKey{}, func() phoneModalUnderlayState {
 		return phoneModalUnderlayState{}
 	})
-	out := st.entries[:0]
-	for _, entry := range st.entries {
-		if entry.key != key {
-			out = append(out, entry)
+	was := float32(0) // how far a dialog, which goes on its own, had the page behind
+	others := func(entries []phoneModalUnderlayEntry) []phoneModalUnderlayEntry {
+		out := entries[:0]
+		for _, entry := range entries {
+			if entry.key != key {
+				out = append(out, entry)
+			} else if entry.lateOverlay {
+				was = max(was, entry.prog)
+			}
 		}
+		return out
 	}
-	st.entries = out
-	prevOut := st.prevEntries[:0]
-	for _, entry := range st.prevEntries {
-		if entry.key != key {
-			prevOut = append(prevOut, entry)
-		}
-	}
-	st.prevEntries = prevOut
+	st.entries, st.prevEntries = others(st.entries), others(st.prevEntries)
+	st.bringPageForward(c, was)
 }
 
 func MaxPhoneModalUnderlayProgress(c *ui.Context) float32 {
@@ -167,7 +192,7 @@ func MaxPhoneModalUnderlayProgress(c *ui.Context) float32 {
 	st := ui.Local(c.Root(), phoneModalUnderlayKey{}, func() phoneModalUnderlayState {
 		return phoneModalUnderlayState{}
 	})
-	var best float32
+	best := st.left
 	for _, entry := range st.entries {
 		if entry.prog > best {
 			best = entry.prog
@@ -329,7 +354,7 @@ func PhoneHomeTopBarTitle(c *ui.Context, opts PhoneHomeTopBarTitleOpts) ui.Eleme
 	dark := opts.Theme != nil && opts.Theme.Dark
 	renderInner := func() {
 		RenderPixelKongMark(c, 18, dark, opts.Palette, opts.Running, opts.DisableMotion)
-		ui.Text(c, opts.Title).FontSize(FontDisplay).FontWeight(WeightStrong).TextColor(opts.Palette.Text).SingleLine()
+		ui.Text(c, opts.Title).FontSize(phoneTopBarTitleSize(c)).FontWeight(WeightStrong).TextColor(opts.Palette.Text).SingleLine()
 	}
 	if opts.OnClick != nil {
 		h := opts.Height
@@ -369,9 +394,17 @@ func PhoneHomeTopBarPages(c *ui.Context, opts PhoneHomeTopBarTitleOpts, pages []
 	if h <= 0 {
 		h = PhoneTopBarRowHeight
 	}
-	row := ui.Row(c.Key(opts.Key)).Gap(4).AlignItems(ui.Center)
+	size := phoneTopBarTitleSize(c)
+	// The names come before the gaps to the buttons, and before the mark.
+	row := ui.Row(c.Key(opts.Key)).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Margin(0, -10, 0, 0)
+	w, _ := c.Size()
+	if w < 300 {
+		row.Margin(0, -10, 0, -4)
+	}
 	row.Children(func() {
-		RenderPixelKongMark(c, 18, dark, opts.Palette, opts.Running, opts.DisableMotion)
+		if w >= 300 {
+			RenderPixelKongMark(c, 18, dark, opts.Palette, opts.Running, opts.DisableMotion).Shrink(0)
+		}
 		for i, page := range pages {
 			tone := opts.Palette.Text
 			if !page.On {
@@ -379,11 +412,16 @@ func PhoneHomeTopBarPages(c *ui.Context, opts PhoneHomeTopBarTitleOpts, pages []
 			}
 			btn := ui.ButtonBase(c.Key(i)).Height(h).Padding(0, 4).Radius(8).AlignItems(ui.Center).
 				TabStop(false).FocusRing(false).Label(page.Title).AccessSelected(page.On)
+			if page.On {
+				btn.Shrink(0)
+			} else {
+				btn.Shrink(1).MinWidth(0) // it shortens before it runs under the buttons
+			}
 			btn.Children(func() {
-				vis := ui.Row(c).AlignItems(ui.Center)
+				vis := ui.Row(c).AlignItems(ui.Center).MinWidth(0)
 				ApplyTouchPressScaleTarget(c, btn, vis, 0.95, opts.DisableMotion)
 				vis.Children(func() {
-					ui.Text(c, page.Title).FontSize(FontDisplay).FontWeight(WeightStrong).TextColor(tone).SingleLine()
+					ui.Text(c, page.Title).FontSize(size).FontWeight(WeightStrong).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
 				})
 			})
 			btn.OnClick(page.OnClick)
@@ -481,6 +519,20 @@ type PhoneHomeTopBarUtilitiesOpts struct {
 	OnOpenSettings func()
 }
 
+// phoneTopBarHasRoom reports whether the bar has room for all its buttons beside
+// titles in full size. A phone whose interface is scaled up has not.
+func phoneTopBarHasRoom(c *ui.Context) bool {
+	w, _ := c.Size()
+	return w >= 360
+}
+
+func phoneTopBarTitleSize(c *ui.Context) float32 {
+	if phoneTopBarHasRoom(c) {
+		return FontDisplay
+	}
+	return FontTitle
+}
+
 // PhoneHomeTopBarUtilities renders the shared theme-toggle and settings icons
 // inside one sleek iOS 26 Liquid Glass capsule pill, flush with the 14pt page rail.
 func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) {
@@ -540,7 +592,10 @@ func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) 
 		for _, item := range opts.LeadingItems {
 			renderItem(item)
 		}
-		renderItem(PhoneTopBarUtilityItem{Key: opts.KeyPrefix + "-theme-toggle", Label: opts.Tx.SidebarToggleAppearance(), Icon: themeIcon, OnClick: opts.OnToggleTheme})
+		// Settings has the appearance too.
+		if phoneTopBarHasRoom(c) || len(opts.LeadingItems) == 0 {
+			renderItem(PhoneTopBarUtilityItem{Key: opts.KeyPrefix + "-theme-toggle", Label: opts.Tx.SidebarToggleAppearance(), Icon: themeIcon, OnClick: opts.OnToggleTheme})
+		}
 		renderItem(PhoneTopBarUtilityItem{Key: opts.KeyPrefix + "-settings-btn", Label: opts.Tx.SidebarOpenSettings(), Icon: SettingsIcon, OnClick: opts.OnOpenSettings})
 	})
 }

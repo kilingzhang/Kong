@@ -52,9 +52,6 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 	case "agent_opencode", "agent_grok", "agent_cursor", "agent_kimi":
 		s.cliRuntimeSingleSubpage(c, p, card, strings.TrimPrefix(s.Nav.Subpage, agentPagePrefix))
 		return
-	case "agent_profiles":
-		s.executionProfilesSettingsSection(c, p, card, true)
-		return
 	case "agent_ai_providers":
 		s.aiProvidersSubpage(c, p, card)
 		return
@@ -74,13 +71,6 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 		kit.SettingsRule(c, p)
 		kit.SettingsDrillRow(c, "agents-open-systemone", p, tx.SystemOneTitle(), tx.SystemOneDesc(), systemOneSummaryText(tx, nc), func() {
 			s.NavigateSubpage("agent_systemone")
-		})
-	})
-
-	kit.SettingsHeading(c, p, tx.AgentsOrchestrationHeading())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsDrillRow(c, "agents-open-profiles", p, tx.SchedProfilesBuiltInHeading(), "", tx.AgentsRoleSlotsCountFmt(len(agentproto.BuiltInProfileSlotIDs)-1), func() {
-			s.NavigateSubpage("agent_profiles")
 		})
 	})
 }

@@ -114,7 +114,7 @@ func isBotCardStep(it *AgentRenderItem) bool {
 		// Starting a helper is a line that opens it, see botChange. Asking
 		// after one, telling it more, and stopping it are the bot's affair.
 		return action != "start" || it.Status == "failed" || agentTurnItemRunning(it)
-	case agentproto.CtrlMCPToolBotKeep, agentproto.CtrlMCPToolBotGlance, agentproto.CtrlMCPToolBotRecall:
+	case agentproto.CtrlMCPToolBotKeep, agentproto.CtrlMCPToolBotCopy, agentproto.CtrlMCPToolBotGlance, agentproto.CtrlMCPToolBotRecall:
 		// What a routine keeps is its own, and looking something up is how
 		// the bot thinks.
 		return true

@@ -67,13 +67,14 @@ func (db *DB) ListBotUsage(fromDay string) ([]BotUsageRow, error) {
 }
 
 // DeleteBotRuntime removes everything the runtime keeps of a bot: its usage,
-// its conversations, its places, and what it wanted to say.
+// its conversations, its places, what it wanted to say, and its own work.
 func (db *DB) DeleteBotRuntime(botID string) error {
 	return db.withWriteTx(func(tx *sql.Tx) error {
 		for _, stmt := range []string{
 			`DELETE FROM bot_usage WHERE bot_id = ?`,
 			`DELETE FROM bot_convs WHERE bot_id = ?`,
 			`DELETE FROM bot_sayings WHERE bot_id = ?`,
+			`DELETE FROM bot_own_work WHERE bot_id = ?`,
 		} {
 			if _, err := tx.Exec(stmt, botID); err != nil {
 				return err

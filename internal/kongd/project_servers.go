@@ -274,7 +274,7 @@ func headersFrom(ctx context.Context, dir, command string, env []string) (map[st
 	out, err := runRemoteExec(ctx, kongproto.ResolvedRemoteExec{
 		Command: []string{command}, Shell: kongproto.RemoteExecDefaultShell, Cwd: dir,
 		Timeout: 10 * time.Second, MaxOutputBytes: 64 << 10,
-	}, env)
+	}, env, nil)
 	if err != nil {
 		return nil, err
 	}

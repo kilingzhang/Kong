@@ -29,7 +29,7 @@ func (d *Controller) RenderConfirmation(c *ui.Context, p kit.Palette) {
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	cm := &d.ConfirmModal
 	cancel := func() { cm.ConfirmOpen = false; cm.ConfirmAction = nil }
-	ui.DialogBase(c.Key("server-confirmation"), &cm.ConfirmOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("server-confirmation"), &cm.ConfirmOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)

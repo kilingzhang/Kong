@@ -36,7 +36,7 @@ func TestRunRemoteExecCapturesExitAndStreams(t *testing.T) {
 	resolved := remoteExecTestResolved(t, func(in *kongproto.RemoteExecInput) {
 		in.Command = []string{"/bin/sh", "-c", "echo out; echo err >&2; exit 7"}
 	})
-	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv())
+	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv(), nil)
 	if err != nil {
 		t.Fatalf("runRemoteExec: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestRunRemoteExecPassesStdinEnvAndCwd(t *testing.T) {
 		in.Env = map[string]string{"REMOTE_EXEC_TEST_VALUE": "from-env"}
 		in.Stdin = "from-stdin\n"
 	})
-	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv())
+	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv(), nil)
 	if err != nil {
 		t.Fatalf("runRemoteExec: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestRunRemoteExecShellModeUsesDefaultShell(t *testing.T) {
 		in.Command = []string{"echo $((1 + 1)); pwd"}
 		in.Shell = kongproto.RemoteExecDefaultShell
 	})
-	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv())
+	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv(), nil)
 	if err != nil {
 		t.Fatalf("runRemoteExec: %v", err)
 	}
@@ -91,11 +91,11 @@ func TestRunRemoteExecResolvesProgramFromChildPath(t *testing.T) {
 	resolved := remoteExecTestResolved(t, func(in *kongproto.RemoteExecInput) {
 		in.Command = []string{"sh", "-c", "echo resolved"}
 	})
-	out, err := runRemoteExec(context.Background(), resolved, []string{"PATH=/nonexistent"})
+	out, err := runRemoteExec(context.Background(), resolved, []string{"PATH=/nonexistent"}, nil)
 	if err == nil || !strings.Contains(err.Error(), `"sh" was not found in PATH`) {
 		t.Fatalf("expected PATH lookup failure, got err=%v out=%+v", err, out)
 	}
-	out, err = runRemoteExec(context.Background(), resolved, remoteExecTestEnv())
+	out, err = runRemoteExec(context.Background(), resolved, remoteExecTestEnv(), nil)
 	if err != nil || out.Stdout != "resolved\n" {
 		t.Fatalf("expected resolved program to run, err=%v out=%+v", err, out)
 	}
@@ -111,7 +111,7 @@ func TestRunRemoteExecParentCancelStopsTheCommand(t *testing.T) {
 		cancel()
 	}()
 	started := time.Now()
-	_, err := runRemoteExec(ctx, resolved, remoteExecTestEnv())
+	_, err := runRemoteExec(ctx, resolved, remoteExecTestEnv(), nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected the caller's cancellation, got %v", err)
 	}
@@ -125,7 +125,7 @@ func TestRunRemoteExecTruncatesAndSanitizesOutput(t *testing.T) {
 		in.Command = []string{"/bin/sh", "-c", `head -c 5000 /dev/zero | tr "\0" a`}
 		in.MaxOutputBytes = 1024
 	})
-	out, err := runRemoteExec(context.Background(), truncated, remoteExecTestEnv())
+	out, err := runRemoteExec(context.Background(), truncated, remoteExecTestEnv(), nil)
 	if err != nil {
 		t.Fatalf("runRemoteExec: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestRunRemoteExecTruncatesAndSanitizesOutput(t *testing.T) {
 	invalidUTF8 := remoteExecTestResolved(t, func(in *kongproto.RemoteExecInput) {
 		in.Command = []string{"/bin/sh", "-c", `printf 'a\377b'`}
 	})
-	out, err = runRemoteExec(context.Background(), invalidUTF8, remoteExecTestEnv())
+	out, err = runRemoteExec(context.Background(), invalidUTF8, remoteExecTestEnv(), nil)
 	if err != nil {
 		t.Fatalf("runRemoteExec: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestRunRemoteExecReportsSignalExit(t *testing.T) {
 	resolved := remoteExecTestResolved(t, func(in *kongproto.RemoteExecInput) {
 		in.Command = []string{"/bin/sh", "-c", "kill -TERM $$"}
 	})
-	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv())
+	out, err := runRemoteExec(context.Background(), resolved, remoteExecTestEnv(), nil)
 	if err != nil {
 		t.Fatalf("runRemoteExec: %v", err)
 	}
@@ -162,13 +162,13 @@ func TestRunRemoteExecStartFailures(t *testing.T) {
 	missing := remoteExecTestResolved(t, func(in *kongproto.RemoteExecInput) {
 		in.Command = []string{"kong-remote-exec-missing-program"}
 	})
-	if _, err := runRemoteExec(context.Background(), missing, remoteExecTestEnv()); err == nil {
+	if _, err := runRemoteExec(context.Background(), missing, remoteExecTestEnv(), nil); err == nil {
 		t.Fatal("expected an error for a program that is not in PATH")
 	}
 	badCwd := remoteExecTestResolved(t, func(in *kongproto.RemoteExecInput) {
 		in.Cwd = filepath.Join(t.TempDir(), "missing")
 	})
-	if _, err := runRemoteExec(context.Background(), badCwd, remoteExecTestEnv()); err == nil {
+	if _, err := runRemoteExec(context.Background(), badCwd, remoteExecTestEnv(), nil); err == nil {
 		t.Fatal("expected an error for a working directory that does not exist")
 	}
 }

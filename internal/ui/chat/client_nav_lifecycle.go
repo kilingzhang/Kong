@@ -74,11 +74,18 @@ func (a *Controller) CurrentWorkspaceNavEntry() (WorkspaceNavEntry, bool) {
 					blockID = parent.ID
 				}
 			}
+			beside := ""
+			if !sess.IsHiddenChild() && a.Host.IsCompanionBlock(blk) {
+				if parent := a.Host.OwningChatBlockInWindow(win, blk); parent != nil {
+					beside, blockID = parent.SessionID, parent.ID
+				}
+			}
 			return WorkspaceNavEntry{
 				WindowID:  win.ID,
 				BlockID:   blockID,
 				Kind:      "session",
 				SessionID: sess.ID,
+				BesideID:  beside,
 				ProjectID: sess.ProjectID,
 			}, true
 		}
@@ -266,6 +273,11 @@ func (a *Controller) ApplyNavEntry(e WorkspaceNavEntry) {
 	switch e.Kind {
 	case "session":
 		a.agentEnsureProjectRevealed(e.ProjectID)
+		if _, ok := a.AgentFindSession(e.BesideID); ok {
+			a.BindWorkspaceSession(e.BesideID, e.BlockID)
+			a.Host.Companion().OpenHelperPane(e.SessionID, e.BesideID, e.BlockID)
+			return
+		}
 		a.BindWorkspaceSession(e.SessionID, e.BlockID)
 	case "draft":
 		a.agentEnsureProjectRevealed(e.ProjectID)
@@ -313,7 +325,9 @@ func IsUntouchedEmptySession(s agentproto.Session) bool {
 		s.SettledAt == nil &&
 		s.ArchivedAt == nil &&
 		strings.TrimSpace(s.LastError) == "" &&
-		s.SidebarGroupParentID() == ""
+		s.FolderParentID() == "" &&
+		strings.TrimSpace(s.Lineage.SpawnedBySessionID) == "" &&
+		strings.TrimSpace(s.Lineage.WakeParentSessionID) == ""
 }
 
 func derivePromptSessionTitle(prompt string) string {
@@ -485,7 +499,7 @@ func (a *Controller) startDraft(projectID, bindBlockID string, about paneAbout) 
 	pv.paneAbout = about
 	pv.PickerUI.ModelOverride = ""
 	pv.PickerUI.EffortOverride = ""
-	pv.PendingOrchestrationID = ""
+	pv.PickerUI.ServiceTierOverride = ""
 	pv.Flow = FlowDraft{} // a new chat is an ordinary one
 	pv.Cosmos = cosmos.DirectorState{}
 	pv.EmptyFluid = kit.PixelFluidState{}
@@ -612,7 +626,6 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 	var pendingMedia []agentproto.MediaInput
 	var pendingSkills []agentproto.SkillInput
 	var pendingMentions []agentproto.MentionInput
-	var pendingOrch string
 	if blockID != "" {
 		pv = a.State.EnsurePaneView(blockID)
 		pendingDraft = pv.Draft
@@ -620,8 +633,6 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 		pendingMedia = agentchat.CloneMedia(pv.Media)
 		pendingSkills = agentchat.CloneSkills(pv.SelectedSkills)
 		pendingMentions = agentchat.CloneMentions(pv.Mentions)
-		pendingOrch = pv.PendingOrchestrationID
-		pv.PendingOrchestrationID = ""
 	}
 	ownerSID, _ := kit.SplitServerEntityID(sess.ID)
 	a.gwMgr.RecordMutationAgentIndex(ownerSID, snap)
@@ -683,12 +694,6 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 	if catchUpCreatedReplay && !sv.Hydration.AttachInFlight {
 		a.AgentAttachSession(sess.ID, false)
 	}
-	startTurn := func() {
-		a.SubmitAgentTurn(AgentTurnSubmitRequest{
-			SessionID: sess.ID, BlockID: blockID, Prompt: prompt,
-			Attachments: atts, Media: media, Skills: skills, Mentions: mentions, PrebuiltOpt: prebuiltOpt,
-		})
-	}
 	if bind.Message != nil {
 		a.showFlowStart(blockID, sess.ID, prebuiltOpt, *bind.Message)
 	} else if turnStarted {
@@ -696,22 +701,11 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 			req.PrebuiltOpt = prebuiltOpt
 		}
 		a.ApplyBoundAtomicTurnStart(sv, pv, req, startedTurnID)
-	} else if pendingOrch == OrchestrationIDOrchestrator {
-		sv.Orchestrator = &agentproto.OrchestratorState{
-			Enabled:      true,
-			Phase:        "plan",
-			PlannerSlot:  agentproto.ProfileSlotPlanner,
-			ExecutorSlot: agentproto.ProfileSlotExecutor,
-		}
-		if a.HasAttachedServerForSession(sess.ID) {
-			a.agentOrchestratorEnable(sess.ID, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor, func(_ AgentOrchestratorStatusResult, _ error) {
-				startTurn()
-			})
-		} else {
-			startTurn()
-		}
 	} else {
-		startTurn()
+		a.SubmitAgentTurn(AgentTurnSubmitRequest{
+			SessionID: sess.ID, BlockID: blockID, Prompt: prompt,
+			Attachments: atts, Media: media, Skills: skills, Mentions: mentions, PrebuiltOpt: prebuiltOpt,
+		})
 	}
 	if pv != nil {
 		if pendingDraft != "" {

@@ -33,7 +33,7 @@ while [ "$#" -gt 0 ]; do
       cat <<'EOF'
 Usage: script/build-windows.sh [--arch amd64|arm64|amd64,arm64] [--out DIR] [--skip-installer] [--skip-server]
 
-Builds the Windows Kong desktop app (Kong.exe + KongServer.exe + ghostty-vt.dll + Irohp2p.dll + Mfdec.dll + Winhost.dll),
+Builds the Windows Kong desktop app (Kong.exe + KongServer.exe + ghostty-vt.dll + Irohp2p.dll + Mfdec.dll + Winhost.dll + Kong Helper.exe),
 NSIS installer (kong-setup-<version>-<arch>.exe), signed update archive &
 manifest (when MYGO_UPDATER_PRIVATE_KEY or the default key file is available),
 and standalone Windows server tarball (kong-server-<version>-windows-<arch>.tar.gz).
@@ -314,6 +314,10 @@ for arch in ${ARCHES//,/ }; do
   # The app does not link it, so mygo build never compares it with its
   # sources: it is built here, from the sources of this tree.
   "$SCRIPT_DIR/windows-native-lib.sh" "$arch" internal/remotehost/winhost Winhost.dll "$helper_dir/Winhost.dll"
+  # The helper for the windows that Windows keeps from ordinary programs. Kong
+  # installs it as a service the first time it is needed.
+  CGO_ENABLED=0 GOOS=windows GOARCH="$arch" GOWORK=off \
+    go build -trimpath -ldflags "-s -w" -o "$helper_dir/Kong Helper.exe" ./cmd/kong-reach
 done
 
 echo "==> Building Kong desktop app for $PLATFORMS"

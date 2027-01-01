@@ -614,35 +614,23 @@ func rdWindowCountSummary(tx locales.Messages, count int) string {
 	}
 }
 
-// renderRDAppLibrary renders the Snug-aligned App Library home screen on mobile,
-// styled strictly with Kong's active theme palette (DESIGN.md §2.3 & §4).
-func (r *Controller) renderRDAppLibrary(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, isMobile bool, closePanel func()) {
+// renderRDAppLibrary shows all of the computer's apps in the place of its
+// picture. The bar below leads away from it.
+func (r *Controller) renderRDAppLibrary(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	st := r.remoteDesktopState()
-	// Ensure apps are fetched automatically once the control client connects
-	// and keep the 1.5s live refresh loop active while the App Library is shown.
-	if st.client != nil && st.appLib.appRefresh == nil {
-		if len(st.appLib.remoteApps) == 0 && !st.appLib.appsLoading {
-			r.remoteDesktopRefreshAppLibrarySession(st)
-		}
-		r.remoteDesktopEnsureAppLibraryRefreshLoopSession(st)
-	}
 	sp := rdAppModeColors(p, c.Theme().Dark)
-	top, right, bottom, left := c.SafeArea()
-	padTop := max(float32(14), top+10)
-	if r.isEmbeddedRemoteDesktop() {
-		padTop = 12
-	}
-	padBot := max(float32(18), bottom+12)
-	padLeft := max(float32(14), left+12)
-	padRight := max(float32(14), right+12)
 	viewW, _ := c.Size()
-	twoCol := viewW >= 680
-
+	if b := st.cursorClip.canvasHandle.Bounds(c); b.W > 0 {
+		viewW = b.W
+	}
 	ui.Box(c.Key("rd-app-library-overlay")).Absolute().Fill().
 		Background(sp.bg).
 		OnClick(func() {}).Children(func() {
-		libArgs := rdSnugLibraryArgs{sp: sp, tx: tx, st: st, viewW: viewW, padTop: padTop, padRight: padRight, padBot: padBot, padLeft: padLeft, closePanel: closePanel}
-		if twoCol {
+		libArgs := rdSnugLibraryArgs{sp: sp, tx: tx, st: st, viewW: viewW, padTop: 14, padRight: 14, padBot: 0, padLeft: 14}
+		if st.saysLocked() {
+			libArgs.padBot = rdLockBannerRoom
+		}
+		if viewW >= 680 {
 			r.renderSnugLandscapeLibrary(c, libArgs)
 		} else {
 			r.renderSnugPortraitLibrary(c, libArgs)
@@ -818,7 +806,7 @@ func (r *Controller) renderSnugPortraitLibrary(c *ui.Context, args rdSnugLibrary
 	sp, tx, st, viewW, padTop, padRight, padBot, padLeft :=
 		args.sp, args.tx, args.st, args.viewW, args.padTop, args.padRight, args.padBot, args.padLeft
 	ui.Column(c).Fill().Padding(padTop, padRight, padBot, padLeft).Gap(12).Children(func() {
-		// 1. Top Navigation Row: Back capsule (if an app is placed) or Title + Desktop / Refresh / More / Close.
+		// 1. Top Navigation Row: Back capsule (if an app is placed) or the title, then Refresh.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			if st.appLib.activeAppWindow != nil {
 				r.renderSnugBackCapsule(c, sp, st)
@@ -832,41 +820,12 @@ func (r *Controller) renderSnugPortraitLibrary(c *ui.Context, args rdSnugLibrary
 				})
 			}
 
-			deskBtn := ui.ButtonBase(c.Key("rd-app-to-desktop")).Height(30).Padding(0, 11).Radius(15).Center().
-				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopViewModeDesktop()).Shrink(0)
-			deskBtn.Children(func() {
-				ui.Text(c, tx.RemoteDesktopViewModeDesktop()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(sp.label).SingleLine()
-			})
-			deskBtn.OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				r.remoteDesktopSetViewMode(rdViewModeDesktop)
-			})
-
 			refBtn := ui.ButtonBase(c.Key("rd-app-refresh")).Size(30, 30).Radius(15).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopAppRefresh()).Disabled(st.appLib.appsLoading).Shrink(0)
 			refBtn.Children(func() { kit.RefreshIcon.StandardView(c, sp.secondary) })
 			refBtn.OnClick(func() {
 				kit.PlayTouchHapticLight(c)
 				r.remoteDesktopRefreshAppLibrary()
-			})
-
-			moreBtn := ui.ButtonBase(c.Key("rd-app-mobile-more")).Size(30, 30).Radius(15).Center().
-				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopMoreControls()).Shrink(0)
-			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
-			moreBtn.OnClick(func() {
-				kit.PlayTouchHapticSelection(c)
-				r.openMobileControlSheet(c, st)
-			})
-
-			closeBtn := ui.ButtonBase(c.Key("rd-app-mobile-close")).Size(30, 30).Radius(15).Center().
-				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopClose()).Shrink(0)
-			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, sp.secondary) })
-			closeBtn.OnClick(func() {
-				if args.closePanel != nil {
-					args.closePanel()
-				} else {
-					r.closeRemoteDesktop(true)
-				}
 			})
 		})
 

@@ -26,7 +26,7 @@ type sessionSearchRuntime struct {
 	timer    *time.Timer
 	cancel   context.CancelFunc
 	query    string
-	scope    agentproto.SessionSearchScope
+	filter   sessionSearchFilter
 	semantic bool
 	seq      uint64
 	busy     bool
@@ -38,7 +38,7 @@ type sessionSearchRuntime struct {
 	hits            map[string]agentproto.SessionSearchHit
 	sessions        map[string]agentproto.Session
 	appliedQuery    string
-	appliedScope    agentproto.SessionSearchScope
+	appliedFilter   sessionSearchFilter
 	appliedSemantic bool
 	appliedAt       time.Time
 	rev             uint64
@@ -47,6 +47,17 @@ type sessionSearchRuntime struct {
 	available bool
 	hasResult bool
 	warmAt    time.Time
+}
+
+// sessionSearchFilter is which chats a search is for: those of a stage of their
+// life, opened by the user, by agents, or by either.
+type sessionSearchFilter struct {
+	scope    agentproto.SessionSearchScope
+	openedBy string
+}
+
+func (f sessionSearchFilter) takes(sess *agentproto.Session) bool {
+	return agentproto.SessionInSearchScope(*sess, f.scope) && agentproto.WasOpenedBy(sess, f.openedBy)
 }
 
 // sessionSearchPart is what one computer is asked: to look up the words, or
@@ -66,7 +77,7 @@ type sessionSearchAnswer struct {
 type sessionSearchRun struct {
 	seq       uint64
 	query     string
-	scope     agentproto.SessionSearchScope
+	filter    sessionSearchFilter
 	semantic  bool
 	serverIDs []string
 }
@@ -83,6 +94,19 @@ func (a *Controller) AgentSessionSearchScope() agentproto.SessionSearchScope {
 		return agentproto.SessionSearchScopeActive
 	}
 	return agentproto.NormalizeSessionSearchScope(string(a.State.SidebarSearch.SessionScope))
+}
+
+// AgentSessionSearchOpenedBy says whose chats the search is for, one of the
+// OpenedBy constants.
+func (a *Controller) AgentSessionSearchOpenedBy() string {
+	if a == nil {
+		return agentproto.OpenedByAll
+	}
+	return agentproto.NormalizeOpenedBy(a.State.SidebarSearch.OpenedBy)
+}
+
+func (a *Controller) sessionSearchFilter() sessionSearchFilter {
+	return sessionSearchFilter{scope: a.AgentSessionSearchScope(), openedBy: a.AgentSessionSearchOpenedBy()}
 }
 
 func (a *Controller) AgentSessionSearchSemanticEnabled() bool {
@@ -107,9 +131,20 @@ func (a *Controller) AgentCycleSessionSearchScope(query string, composing bool) 
 	}
 	next := agentproto.NextSessionSearchScope(a.AgentSessionSearchScope())
 	a.State.SidebarSearch.SessionScope = next
-	a.State.StatCaches.search.valid = false
 	a.sessionSearchBump()
 	a.AgentSessionSearchQueryChanged(query, composing)
+	return next
+}
+
+// AgentCycleSessionSearchOpenedBy turns to the next of those who open chats.
+func (a *Controller) AgentCycleSessionSearchOpenedBy(query string) string {
+	if a == nil {
+		return agentproto.OpenedByAll
+	}
+	next := agentproto.NextOpenedBy(a.AgentSessionSearchOpenedBy())
+	a.State.SidebarSearch.OpenedBy = next
+	a.sessionSearchBump()
+	a.AgentSessionSearchQueryChanged(query, false)
 	return next
 }
 
@@ -129,7 +164,7 @@ func (a *Controller) AgentSessionSearchQueryChanged(query string, composing bool
 		return
 	}
 	q := compactSearchQuery(query)
-	scope := a.AgentSessionSearchScope()
+	filter := a.sessionSearchFilter()
 	if q == "" {
 		a.sessionSearch.mu.Lock()
 		a.sessionSearch.stop()
@@ -147,27 +182,27 @@ func (a *Controller) AgentSessionSearchQueryChanged(query string, composing bool
 	a.sessionSearch.mu.Lock()
 	if a.sessionSearch.busy &&
 		a.sessionSearch.query == q &&
-		a.sessionSearch.scope == scope &&
+		a.sessionSearch.filter == filter &&
 		a.sessionSearch.semantic == semantic {
 		a.sessionSearch.mu.Unlock()
 		return
 	}
 	a.sessionSearch.stop()
 	a.sessionSearch.query = q
-	a.sessionSearch.scope = scope
+	a.sessionSearch.filter = filter
 	a.sessionSearch.semantic = semantic
 	if a.sessionSearch.appliedQuery == q &&
-		a.sessionSearch.appliedScope == scope &&
+		a.sessionSearch.appliedFilter == filter &&
 		a.sessionSearch.appliedSemantic == semantic &&
 		time.Since(a.sessionSearch.appliedAt) < 2*time.Second {
 		a.sessionSearch.mu.Unlock()
 		return
 	}
-	if a.sessionSearch.appliedScope != scope || !oneQueryContinuesTheOther(a.sessionSearch.appliedQuery, q) {
+	if a.sessionSearch.appliedFilter != filter || !oneQueryContinuesTheOther(a.sessionSearch.appliedQuery, q) {
 		a.sessionSearch.forget()
 	}
 	a.sessionSearch.busy = true
-	run := sessionSearchRun{query: q, scope: scope, semantic: semantic, serverIDs: a.sessionSearchServerIDs()}
+	run := sessionSearchRun{query: q, filter: filter, semantic: semantic, serverIDs: a.sessionSearchServerIDs()}
 	a.sessionSearch.timer = time.AfterFunc(sessionSearchDebounce, func() {
 		a.runSessionSearch(run)
 	})
@@ -186,7 +221,7 @@ func (a *Controller) AgentSessionSearchWarmUp() {
 	}
 	a.sessionSearch.warmAt = time.Now()
 	a.sessionSearch.mu.Unlock()
-	go a.runSessionSearch(sessionSearchRun{scope: a.AgentSessionSearchScope(), serverIDs: a.sessionSearchServerIDs()})
+	go a.runSessionSearch(sessionSearchRun{filter: a.sessionSearchFilter(), serverIDs: a.sessionSearchServerIDs()})
 }
 
 func (a *Controller) sessionSearchBump() {
@@ -253,9 +288,10 @@ func (a *Controller) runSessionSearch(run sessionSearchRun) {
 			asked.Go(func() {
 				var out agentproto.SessionSearchResult
 				if _, err := a.gwMgr.CallAgentRPC(ctx, serverID, "agent.session.search", map[string]any{
-					"query":    run.query,
-					"scope":    run.scope,
-					"semantic": semantic,
+					"query":     run.query,
+					"scope":     run.filter.scope,
+					"opened_by": run.filter.openedBy,
+					"semantic":  semantic,
 				}, &out); err != nil {
 					return
 				}
@@ -290,7 +326,7 @@ func (a *Controller) takeSessionSearch(run sessionSearchRun, part sessionSearchP
 		st.answers = map[sessionSearchPart]sessionSearchAnswer{}
 	}
 	st.answers[part] = sessionSearchAnswer{seq: run.seq, result: result}
-	st.appliedQuery, st.appliedScope, st.appliedAt = run.query, run.scope, time.Time{}
+	st.appliedQuery, st.appliedFilter, st.appliedAt = run.query, run.filter, time.Time{}
 	st.show()
 	st.mu.Unlock()
 	a.State.StatCaches.search.valid = false
@@ -323,7 +359,7 @@ func (a *Controller) finishSessionSearch(run sessionSearchRun) {
 		st.notice = "search_failed"
 	}
 	st.timer, st.cancel, st.busy = nil, nil, false
-	st.appliedQuery, st.appliedScope, st.appliedSemantic, st.appliedAt = run.query, run.scope, run.semantic, time.Now()
+	st.appliedQuery, st.appliedFilter, st.appliedSemantic, st.appliedAt = run.query, run.filter, run.semantic, time.Now()
 	st.hasResult = true
 	st.show()
 	st.mu.Unlock()
@@ -388,8 +424,8 @@ func (st *sessionSearchRuntime) show() {
 // shows reports whether what was found is for query. While the answers to
 // query are on their way, what was found for the letters before it counts too,
 // so the rows do not go away with every key.
-func (st *sessionSearchRuntime) shows(query string, scope agentproto.SessionSearchScope) bool {
-	if query == "" || st.appliedQuery == "" || st.appliedScope != scope {
+func (st *sessionSearchRuntime) shows(query string, filter sessionSearchFilter) bool {
+	if query == "" || st.appliedQuery == "" || st.appliedFilter != filter {
 		return false
 	}
 	return st.appliedQuery == query ||
@@ -407,10 +443,10 @@ func (a *Controller) AgentSessionSearchHit(query, sessionID string) (agentproto.
 	// A list asks for every session's hit each frame, so this looks the one
 	// hit up rather than copying the hits as searchHitsForQuery does.
 	q := compactSearchQuery(query)
-	scope := a.AgentSessionSearchScope()
+	filter := a.sessionSearchFilter()
 	a.sessionSearch.mu.Lock()
 	defer a.sessionSearch.mu.Unlock()
-	if !a.sessionSearch.shows(q, scope) {
+	if !a.sessionSearch.shows(q, filter) {
 		return agentproto.SessionSearchHit{}, false
 	}
 	hit, ok := a.sessionSearch.hits[sessionID]
@@ -421,7 +457,7 @@ func (a *Controller) AgentSessionSearchSessions(query string) []agentproto.Sessi
 	if a == nil {
 		return nil
 	}
-	return a.searchSessionsForQuery(query, a.AgentSessionSearchScope())
+	return a.searchSessionsForQuery(query, a.sessionSearchFilter())
 }
 
 // AgentOpenSessionFromSearch opens a session result, restoring an archived
@@ -440,13 +476,8 @@ func (a *Controller) AgentOpenSessionFromSearch(sessionID string) {
 		})
 		return
 	}
-	if _, ok := a.AgentFindSessionAny(sessionID); ok {
-		a.AgentUnarchiveSessionWithDone(sessionID, func() {
-			a.BindActivePaneToSession(sessionID)
-		})
-		return
-	}
-	a.BindActivePaneToSession(sessionID)
+	// What the index does not have is in the archive, which stays on its computer.
+	a.AgentUnarchiveSessionWithDone(sessionID, func() { a.BindActivePaneToSession(sessionID) })
 }
 
 func (a *Controller) AgentSessionSearchRev() uint64 {
@@ -476,14 +507,14 @@ func (a *Controller) AgentSessionSearchNotice() string {
 	return a.sessionSearch.notice
 }
 
-func (a *Controller) searchHitsForQuery(query string, scope agentproto.SessionSearchScope) map[string]agentproto.SessionSearchHit {
+func (a *Controller) searchHitsForQuery(query string, filter sessionSearchFilter) map[string]agentproto.SessionSearchHit {
 	if a == nil {
 		return nil
 	}
 	q := compactSearchQuery(query)
 	a.sessionSearch.mu.Lock()
 	defer a.sessionSearch.mu.Unlock()
-	if !a.sessionSearch.shows(q, scope) {
+	if !a.sessionSearch.shows(q, filter) {
 		return nil
 	}
 	out := make(map[string]agentproto.SessionSearchHit, len(a.sessionSearch.hits))
@@ -493,14 +524,14 @@ func (a *Controller) searchHitsForQuery(query string, scope agentproto.SessionSe
 	return out
 }
 
-func (a *Controller) searchSessionsForQuery(query string, scope agentproto.SessionSearchScope) []agentproto.Session {
+func (a *Controller) searchSessionsForQuery(query string, filter sessionSearchFilter) []agentproto.Session {
 	if a == nil {
 		return nil
 	}
 	q := compactSearchQuery(query)
 	a.sessionSearch.mu.Lock()
 	defer a.sessionSearch.mu.Unlock()
-	if !a.sessionSearch.shows(q, scope) {
+	if !a.sessionSearch.shows(q, filter) {
 		return nil
 	}
 	out := make([]agentproto.Session, 0, len(a.sessionSearch.sessions))

@@ -99,8 +99,7 @@ func (ctrl *Controller) RenderSideOrb(c *ui.Context, opts SideOrbOpts) {
 			if opts.Pane.Err != "" {
 				dotCol = opts.P.Danger
 			}
-			ui.Box(c).Absolute().Top(3).Right(3).Size(7, 7).Radius(3.5).
-				Background(dotCol).Border(1, opts.P.SurfaceRaised).IgnoreInput(true)
+			kit.RenderBadgeDot(c, 6, 1, dotCol, opts.P.SurfaceRaised).Absolute().Top(2).Right(2)
 		}
 	})
 	kit.BindTouchClick(c, orb, func() {
@@ -176,7 +175,7 @@ func (ctrl *Controller) renderOrbPopoverHeader(c *ui.Context, opts SideOrbOpts, 
 			statusText = opts.Tx.ChatTransStatusSessionOnFmt(modeLbl)
 		}
 		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(statusDotCol).Shrink(0)
+			kit.RenderStatusDot(c, 6, statusDotCol)
 			ui.Text(c, statusText).FontSize(kit.FontCaption).FontWeight(mapBoolInt(active, kit.WeightMedium, kit.WeightRegular)).TextColor(statusTextCol).SingleLine().Ellipsis("…")
 		})
 	})

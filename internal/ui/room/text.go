@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -217,45 +218,18 @@ func inCode(before string) bool {
 	return strings.Count(line, "`")%2 == 1
 }
 
-// startsBlock reports Markdown whose first line is no plain paragraph, so
-// nothing can stand before it on that line.
-func startsBlock(text string) bool {
-	t := strings.TrimSpace(text)
-	for _, mark := range []string{"#", "- ", "* ", "+ ", ">", "|", "```", "~~~"} {
-		if strings.HasPrefix(t, mark) {
-			return true
-		}
-	}
-	num := strings.TrimLeft(t, "0123456789")
-	return num != t && (strings.HasPrefix(num, ". ") || strings.HasPrefix(num, ") "))
-}
-
 // keepLines keeps the lines of text apart where Markdown would run them
 // together: every one the person broke, and else those that end in a wide
 // character. Nobody breaks such text to fit a width, and the space in place of
 // the break would show as a hole.
 func keepLines(text string, all bool) string {
-	if !strings.Contains(text, "\n") {
-		return text
+	if all {
+		return kit.KeepLines(text, nil)
 	}
-	lines := strings.Split(text, "\n")
-	fence := false
-	for i, line := range lines[:len(lines)-1] {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fence = !fence
-			continue
-		}
-		next := strings.TrimSpace(lines[i+1])
-		quote := strings.HasPrefix(t, ">") && strings.HasPrefix(next, ">")
-		if fence || t == "" || next == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "|") || startsBlock(next) && !quote {
-			continue
-		}
-		if last, _ := utf8.DecodeLastRuneInString(t); all || runeWidth(last) == 1 {
-			lines[i] = strings.TrimRight(line, " \t\r") + "  "
-		}
-	}
-	return strings.Join(lines, "\n")
+	return kit.KeepLines(text, func(line string) bool {
+		last, _ := utf8.DecodeLastRuneInString(line)
+		return runeWidth(last) == 1
+	})
 }
 
 // closeUp takes out the space after name in a line, which only a name in Latin

@@ -241,7 +241,7 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 			res = json.RawMessage(`{}`)
 		}
 		out := mcpCallToolResult{Content: buildMCPCallContent(callParams.Name, res), StructuredContent: res}
-		if callParams.Name == ToolBrowser || slices.ContainsFunc(out.Content, func(b mcpContentBlock) bool { return b.Type == "image" }) {
+		if callParams.Name == ToolBrowser || callParams.Name == ToolRemoteControl || slices.ContainsFunc(out.Content, func(b mcpContentBlock) bool { return b.Type == "image" }) {
 			// Codex gives a model the structured form instead of the blocks,
 			// which would turn a picture into text.
 			out.StructuredContent = nil
@@ -254,7 +254,7 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 }
 
 func buildMCPCallContent(toolName string, res json.RawMessage) []mcpContentBlock {
-	if toolName == ToolBrowser {
+	if toolName == ToolBrowser || toolName == ToolRemoteControl {
 		var page struct {
 			Text    string `json:"text"`
 			Picture string `json:"picture"`

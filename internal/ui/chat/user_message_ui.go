@@ -21,8 +21,6 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 	itemKey := agentchat.ItemKey(item)
 	media, _ := AgentNormalizeMediaAndAttachments(item.Media, item.Attachments)
 	media = a.agentUserMediaWithoutMentionFiles(location, item, media)
-	trimmedText := strings.TrimSpace(item.Text)
-	hideText := trimmedText == "" || (len(media) > 0 && trimmedText == AgentOptimisticMediaLabel("", item.Media, item.Attachments))
 
 	var imageItems, audioItems, fileItems []agentproto.MediaInput
 	for _, m := range media {
@@ -35,6 +33,14 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 			fileItems = append(fileItems, m)
 		}
 	}
+	text := a.Host.Translation().UserBubbleDisplayText(a.TranslationSnapshotForBlock(location.BlockID, item))
+	pics := &messagePictures{items: imageItems, words: text}
+	if !args.picturesInText {
+		pics = collectMessagePictures(text, imageItems)
+	}
+	trimmedText := strings.TrimSpace(item.Text)
+	hideText := trimmedText == "" || strings.TrimSpace(pics.words) == "" ||
+		(len(media) > 0 && trimmedText == AgentOptimisticMediaLabel("", item.Media, item.Attachments))
 
 	mc := userMessageBodyRenderCtx{
 		Tones: tones, P: p, Tx: tx, Sv: sv,
@@ -43,6 +49,7 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 		sidebarPreview: sidebarPreview,
 		hideSteerBadge: args.hideSteerBadge,
 		toBot:          args.toBot,
+		pictures:       pics,
 	}
 
 	var measureEl ui.Element
@@ -51,7 +58,7 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 	body.Children(func() {
 		ui.Column(c).MinWidth(0).Gap(7).Children(func() {
 			a.renderUserMessagePhaseBadges(c, mc)
-			a.renderUserMessageImageGallery(c, mc, imageItems)
+			a.renderUserMessagePictures(c, mc)
 			a.renderUserMessageAudioList(c, mc, a.renderUserVoiceNotes(c, mc, audioItems))
 			a.renderUserMessageFileChips(c, mc, fileItems)
 			if !hideText {
@@ -74,7 +81,8 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 
 // agentUserMediaWithoutMentionFiles keeps files and media already present inline
 // inside the message text (as @mention or inline citation cards) out of the top
-// attachment strip so they are shown only once at their authored position.
+// attachment strip so they are shown only once. Pictures in the text join the
+// strip through collectMessagePictures.
 func (a *Controller) agentUserMediaWithoutMentionFiles(
 	location UserMessageLocation, item *AgentRenderItem, media []agentproto.MediaInput,
 ) []agentproto.MediaInput {
@@ -217,14 +225,24 @@ func (a *Controller) renderAgentUserMessageToggle(c *ui.Context, tones kit.Agent
 	})
 }
 
+// agentFollowUp names what a message to a working agent does: it waits in the
+// queue, or steers the turn.
+func (a *Controller) agentFollowUp(tx locales.Messages, blk *kit.UIBlock) (label, tooltip string, steer bool) {
+	steer = a.gwMgr.DefaultFollowUpSteer()
+	if sv := a.State.Sessions[blk.SessionID]; sv != nil && len(agentchat.RedirectableApprovals(blk.SessionID, sv.PendingRequests)) > 0 {
+		steer = true
+	}
+	if steer {
+		return tx.AgentSteerButton(), tx.AgentSteerTooltip(), true
+	}
+	return tx.AgentQueueButton(), tx.AgentQueueTooltip(), false
+}
+
 func (a *Controller) renderAgentRunningActionCluster(c *ui.Context, args agentRunningClusterArgs) {
 	p, tx, blk, pv, local, actionSize, hasContent, disableMotion, fireWithMode :=
 		args.P, args.Tx, args.Blk, args.Pv, args.local, args.actionSize, args.hasContent, args.DisableMotion, args.fireWithMode
 	showSendToQueue := hasContent && !pv.Creating.CreatingSession
-	defaultSteer := a.gwMgr.DefaultFollowUpSteer()
-	if sv := a.State.Sessions[blk.SessionID]; sv != nil && len(agentchat.RedirectableApprovals(blk.SessionID, sv.PendingRequests)) > 0 {
-		defaultSteer = true
-	}
+	primaryLabel, primaryTooltip, defaultSteer := a.agentFollowUp(tx, blk)
 	sendDraftWithMode := func(steerNow bool) {
 		if pv.TransUI.Busy {
 			return
@@ -232,12 +250,8 @@ func (a *Controller) renderAgentRunningActionCluster(c *ui.Context, args agentRu
 		text := pv.Draft
 		fireWithMode(text, steerNow)
 	}
-	primaryLabel := tx.AgentQueueButton()
-	primaryTooltip := tx.AgentQueueTooltip()
 	primaryIcon := kit.AgentQueueIcon
 	if defaultSteer {
-		primaryLabel = tx.AgentSteerButton()
-		primaryTooltip = tx.AgentSteerTooltip()
 		primaryIcon = kit.AgentSteerIcon
 	}
 	now := c.Now()
@@ -336,13 +350,8 @@ func (a *Controller) renderAgentTouchRunningActions(
 	if st.defaultSteer {
 		primaryIcon = kit.AgentSteerIcon
 	}
-	clusterGap := float32(10)
-	pillPadX := float32(13)
-	if a.Host.Viewport().IsShort() && a.Host.Viewport().KeyboardOpen {
-		clusterGap = 8
-		pillPadX = 11
-	}
-	ui.Row(c.Key("composer-running-actions-" + blk.ID)).Gap(clusterGap).AlignItems(ui.Center).Shrink(0).Children(func() {
+	look := a.touchFollowUp(st.actionSize, args.wordless)
+	ui.Row(c.Key("composer-running-actions-" + blk.ID)).Gap(look.gap).AlignItems(ui.Center).Shrink(0).Children(func() {
 		stopBtn := ui.ButtonBase(c.Key("composer-stop-"+blk.ID)).
 			Size(st.actionSize, st.actionSize).Radius(st.actionSize / 2).Center().Shrink(0).
 			Label(tx.AgentStop()).Tooltip(tx.AgentStop())
@@ -374,8 +383,8 @@ func (a *Controller) renderAgentTouchRunningActions(
 				Label(st.primaryLabel).Tooltip(st.primaryTooltip)
 			_, _, _ = queueBtn.PressedPointer()
 			queueBtn.Children(func() {
-				pill := ui.Row(c).Height(st.actionSize).MinWidth(st.actionSize).Padding(0, pillPadX).Radius(st.actionSize/2).
-					Gap(5).Center().
+				pill := ui.Row(c).Height(st.actionSize).Width(look.width(c, st.primaryLabel)).Radius(st.actionSize/2).
+					Gap(touchFollowUpWordGap).Center().
 					Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
 					Opacity(st.alpha)
 				if queueBtn.Pressed() {
@@ -389,8 +398,12 @@ func (a *Controller) renderAgentTouchRunningActions(
 					pill.Scale(st.scale, st.scale)
 				}
 				pill.Children(func() {
-					primaryIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
-					ui.Text(c, st.primaryLabel).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
+					ui.Box(c).Size(kit.UIIconSize, kit.UIIconSize).Center().Shrink(0).Children(func() {
+						primaryIcon.StandardView(c, p.AccentOnSolid)
+					})
+					if !look.wordless {
+						ui.Text(c, st.primaryLabel).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
+					}
 				})
 			})
 			queueBtn.OnClick(func() {

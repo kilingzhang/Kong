@@ -28,7 +28,6 @@ import (
 	"kong/internal/ui/explorer"
 	issuesui "kong/internal/ui/issues"
 	"kong/internal/ui/kit"
-	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/internal/ui/remotedesktop"
 	roomui "kong/internal/ui/room"
 	settingsui "kong/internal/ui/settings"
@@ -116,23 +115,10 @@ func (a *app) paneTD(blockID string, create bool) *paneTDState {
 	return st
 }
 
-func (a *app) ensureOrchestratorPaneUIState(sessionID string) *orchestratorui.PaneUIState {
-	if a.paneMaps.orchPaneUI == nil {
-		a.paneMaps.orchPaneUI = make(map[string]*orchestratorui.PaneUIState)
-	}
-	st := a.paneMaps.orchPaneUI[sessionID]
-	if st == nil {
-		st = &orchestratorui.PaneUIState{}
-		a.paneMaps.orchPaneUI[sessionID] = st
-	}
-	return st
-}
-
 type appWorkspacePaneMaps struct {
 	explorerCtrl        *explorer.Controller
 	remoteMediaCacheDir string
 	paneTD              map[string]*paneTDState
-	orchPaneUI          map[string]*orchestratorui.PaneUIState
 	terminalCwdMu       sync.Mutex
 }
 
@@ -151,7 +137,6 @@ type appFeatureSubsystems struct {
 	devices          *devicesui.Controller
 	wireInspector    *wireinspector.Controller
 	approvals        *approvalsui.Controller
-	orchestrator     *orchestratorui.Controller
 	toolCards        *toolcards.Controller
 	worktree         *worktreeui.Controller
 	companion        *companionui.Controller

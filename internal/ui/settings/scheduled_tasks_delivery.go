@@ -35,7 +35,7 @@ func (v *deliveriesPen) one(c *ui.Context, back func()) {
 			ui.Row(c.Key("one-head")).FillWidth().Height(46).Padding(0, 14, 0, 8).AlignItems(ui.Center).Shrink(0).Children(func() { v.backButton(c, back) })
 		}
 		if dl.SelectedDeliveryErr != "" {
-			v.middle(c, kit.StatusErrorIcon, dl.SelectedDeliveryErr, "", nil)
+			v.middle(c, v.errorMark(c), dl.SelectedDeliveryErr, "", nil)
 		}
 		return
 	}
@@ -151,10 +151,11 @@ func (v *deliveriesPen) block(c *ui.Context, key, title, text string, code bool)
 			v.copyButton(c, "sched-deliv-copy-"+key, v.tx.SchedTaskWebhookCopyAction(), text).Margin(0, -8, 0, 0) // under the button that deletes
 		})
 		ui.Box(c).FillWidth().Padding(10, 12).Radius(8).Background(v.p.Text.Alpha(.035)).Children(func() {
-			el := ui.Text(c, text).FontSize(kit.FontLabel).LineHeight(1.6).TextColor(v.p.Text).Selectable()
-			if code {
-				el.Font(v.s.host.MonoFontFamily())
+			if !code {
+				kit.MarkdownText(c, text, kit.MarkdownThemeOf(v.s.host, c, kit.MarkdownNotes, kit.FontBody)).FillWidth()
+				return
 			}
+			ui.Text(c, text).FontSize(kit.FontLabel).LineHeight(1.6).Font(v.s.host.MonoFontFamily()).TextColor(v.p.Text).Selectable()
 		})
 	})
 }

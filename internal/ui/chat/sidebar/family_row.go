@@ -101,7 +101,6 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 		s.renderFamilyToggleBar(c, spec, summary, expanded, prog, dropHover)
 
 		if expanded || prog > 0.005 {
-			visibleChildren, foldedQuiet := s.splitFamilyVisibleChildren(fam, spec.activeSessionID)
 			clip := ui.Column(c.Key(keyPrefix + "fam-children-" + parent.ID)).FillWidth().MinWidth(0).Shrink(0)
 			var content ui.Element
 			kit.HoldSelection(c, clip, func() {
@@ -111,8 +110,8 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 				kit.HoldSelection(c, content, func() {
 					kit.HoldSelection(c, ui.Column(c.Key(keyPrefix+"fam-rows-"+parent.ID)).
 						FillWidth().MinWidth(0).Gap(childGap).Shrink(0), func() {
-						for i := range visibleChildren {
-							child := visibleChildren[i]
+						for i := range fam.Children {
+							child := fam.Children[i]
 							s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
 								t:               t,
 								p:               p,
@@ -128,62 +127,15 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 								hideProjectMeta: spec.hideProjectMeta,
 							})
 						}
-						if foldedQuiet > 0 {
-							s.renderFamilyQuietFoldRow(c, spec, parent.ID, foldedQuiet, compactChrome)
-						}
 					})
 				})
 			})
 			if prog < 0.999 {
-				childrenH := childTopPad + float32(len(visibleChildren))*rowH + float32(max(0, len(visibleChildren)-1))*childGap
-				if foldedQuiet > 0 {
-					childrenH += childGap + s.sidebarFamilyQuietBarHeight(c, compactChrome)
-				}
+				childrenH := childTopPad + float32(len(fam.Children))*rowH + float32(max(0, len(fam.Children)-1))*childGap
 				contentH := max(content.LayoutBounds().H, childrenH)
 				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!expanded)
 			}
 		}
-	})
-}
-
-func (s *Controller) renderFamilyQuietFoldRow(
-	c *ui.Context,
-	spec agentSidebarFamilyCardSpec,
-	parentID string,
-	foldedQuiet int,
-	compactChrome bool,
-) {
-	t, p, tx := spec.t, spec.p, spec.tx
-	sideTones := kit.AgentSidebarTextTones(t, p)
-	surf := s.h.AgentSurfaces(t, p)
-	barH := s.sidebarFamilyQuietBarHeight(c, compactChrome)
-	label := tx.SidebarFamilyQuietFolded(foldedQuiet)
-	btn := ui.ButtonBase(c.Key(spec.keyPrefix+"fam-quiet-"+parentID)).
-		FillWidth().Height(barH).Radius(5).
-		Padding(0, 8, 0, 8).Gap(4).
-		AlignItems(ui.Center).Justify(ui.Start).
-		Label(label)
-	hovered := kit.TouchHover(c, btn)
-	tone := sideTones.Meta
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-		tone = p.Text
-	} else if hovered {
-		btn.Background(surf.RowHover)
-		tone = sideTones.TitleRecede
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.985, kit.MotionDisabled(s.h.Motion(), c))
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightRegular).
-			FontFeatures("tnum").TextColor(tone).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		kit.RenderDisclosureChevron(c, 10, 0.68, 0, tone)
-	})
-	btn.OnClick(func() {
-		s.h.TouchHapticSelection(c)
-		if s.shelves.Triage.FamilyQuietExpanded == nil {
-			s.shelves.Triage.FamilyQuietExpanded = make(map[string]bool)
-		}
-		s.shelves.Triage.FamilyQuietExpanded[parentID] = true
 	})
 }
 
@@ -327,7 +279,7 @@ func (s *Controller) renderFamilySummaryBadges(
 
 	if summary.Pending > 0 {
 		ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
-			kit.RenderPixelPendingBeacon(c, 8, t.Dark, kit.SidebarStatusSpritePalette(statusColors.Pending))
+			kit.RenderPixelPendingBeacon(c, 8, statusColors.Pending)
 			ui.Text(c, tx.SidebarFamilyPendingCount(summary.Pending)).
 				FontSize(badgeFont).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 				TextColor(statusColors.Pending).SingleLine().Shrink(0)
@@ -343,7 +295,7 @@ func (s *Controller) renderFamilySummaryBadges(
 	}
 	if summary.Failed > 0 {
 		ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Failed).Shrink(0)
+			kit.RenderStatusDot(c, 6, statusColors.Failed)
 			ui.Text(c, tx.SidebarFamilyFailedCount(summary.Failed)).
 				FontSize(badgeFont).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 				TextColor(statusColors.Failed).SingleLine().Shrink(0)
@@ -351,7 +303,7 @@ func (s *Controller) renderFamilySummaryBadges(
 	}
 	if summary.Unread > 0 && summary.Pending == 0 && summary.Failed == 0 {
 		ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Completed).Shrink(0)
+			kit.RenderStatusDot(c, 6, statusColors.Completed)
 			ui.Text(c, tx.SidebarFamilyDoneCount(summary.Unread)).
 				FontSize(badgeFont).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 				TextColor(statusColors.Completed).SingleLine().Shrink(0)

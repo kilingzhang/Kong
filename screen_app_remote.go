@@ -9,7 +9,6 @@ import (
 	"kong/internal/client/screenapp"
 	"kong/internal/kongproto"
 	"kong/internal/ui/remotedesktop"
-	"kong/locales"
 )
 
 // screenAppHost is the Remote Desktop feature's view of a screen app. What it
@@ -31,13 +30,15 @@ func (h *screenAppHost) EnsureEmbeddedTab(string, string) (string, string, bool)
 	return "", "", false
 }
 func (h *screenAppHost) MarkVisibleActiveSessionRead() {}
-func (h *screenAppHost) ActiveSessionReplyNotice(locales.Messages) (string, string, bool) {
-	return "", "", false
-}
+func (h *screenAppHost) ChatBehind() (bool, bool)      { return false, false }
 
 func (h *screenAppHost) HostConnSnapshot(hostID string) (remotedesktop.HostConnInfo, bool) {
 	l, ok := h.s.hostLink(hostID)
-	return remotedesktop.HostConnInfo{LinkPath: l.Path, Connected: l.Connected, Connecting: l.Connecting}, ok
+	return remotedesktop.HostConnInfo{LinkPath: l.Path, Connected: l.Connected, Connecting: l.Connecting, LastSeenMs: l.LastSeenMs, Wake: l.Wake}, ok
+}
+
+func (h *screenAppHost) WakeHost(hostID string) {
+	h.s.link.Send(screenapp.Event{Kind: screenapp.EventWake, Host: &kongproto.HostRecord{ID: hostID}})
 }
 
 // toMainApp brings the main app forward, then sends it e.
@@ -104,6 +105,11 @@ func (h *screenAppHost) ToggleToolbarItemHidden(id string) {
 	if h.a.prefs.RemoteDesktop.ToggleToolbarItemHidden(id) {
 		h.sendOptions()
 	}
+}
+
+func (h *screenAppHost) SetAutoCover(enabled bool) {
+	h.a.prefs.RemoteDesktop.NoAutoCover = !enabled
+	h.sendOptions()
 }
 
 func (h *screenAppHost) SetKeepBackgroundFullFPS(enabled bool) {

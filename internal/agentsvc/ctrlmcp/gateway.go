@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -56,11 +55,6 @@ type registeredTool struct {
 	handler ToolHandler
 }
 
-type toolGateState struct {
-	allowedSet  map[string]bool
-	allowedList []string
-}
-
 type notificationSub struct {
 	ch     chan []byte
 	doneCh chan struct{}
@@ -93,7 +87,6 @@ type Gateway struct {
 	tools       map[string]*registeredTool
 	toolOrder   []string
 	sessions    map[string]*agentproto.Session
-	gates       map[string]*toolGateState
 	subscribers map[string]map[*notificationSub]struct{}
 	closed      bool
 
@@ -122,7 +115,6 @@ func NewGateway(opts Options) (*Gateway, error) {
 		deviceEligible:   opts.DeviceEligible,
 		tools:            make(map[string]*registeredTool),
 		sessions:         make(map[string]*agentproto.Session),
-		gates:            make(map[string]*toolGateState),
 		subscribers:      make(map[string]map[*notificationSub]struct{}),
 		listenAddr:       listenAddr,
 		disableHTTP:      opts.DisableHTTP,
@@ -467,7 +459,7 @@ func (g *Gateway) TouchToken(sessionID, rawToken string, sess *agentproto.Sessio
 	return !closed
 }
 
-// RevokeSession invalidates all Bearer tokens, clears cached snapshots and soft gates,
+// RevokeSession invalidates all Bearer tokens, clears cached snapshots,
 // and closes any active SSE notification streams for sessionID.
 func (g *Gateway) RevokeSession(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
@@ -478,7 +470,6 @@ func (g *Gateway) RevokeSession(sessionID string) {
 	g.mu.Lock()
 	g.tokens.RevokeSession(sid)
 	delete(g.sessions, sid)
-	delete(g.gates, sid)
 	subs := g.subscribers[sid]
 	delete(g.subscribers, sid)
 	g.mu.Unlock()
@@ -488,14 +479,12 @@ func (g *Gateway) RevokeSession(sessionID string) {
 	}
 }
 
-// VisibleTools evaluates the live dynamic tool list for sess, applying ExposeToModel rules,
-// role-narrowed schemas, and any active GateToolsUntil soft gate.
-// Returns nil/empty for default single-model sessions (all three SessionSchedulers pointers nil).
+// VisibleTools evaluates the live dynamic tool list for sess, applying ExposeToModel rules.
+// Returns nil/empty for default single-model sessions (every SessionSchedulers pointer nil).
 func (g *Gateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescriptor {
 	if sess == nil || !g.hasAnyToolsForSession(sess) {
 		return nil
 	}
-	sid := strings.TrimSpace(sess.ID)
 
 	g.mu.RLock()
 	order := slices.Clone(g.toolOrder)
@@ -505,15 +494,11 @@ func (g *Gateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescri
 			decls = append(decls, entry.decl)
 		}
 	}
-	gate := g.gates[sid]
 	g.mu.RUnlock()
 
 	out := make([]agentproto.ToolDescriptor, 0, len(decls))
 	for _, decl := range decls {
 		if !decl.offered(sess) {
-			continue
-		}
-		if gate != nil && !gate.allows(decl.Name) {
 			continue
 		}
 		desc := decl.Description
@@ -528,83 +513,6 @@ func (g *Gateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescri
 		})
 	}
 	return out
-}
-
-// GateToolsUntil activates a synchronous soft gate for sessionID restricting tool exposure
-// and execution strictly to allowedTools, and broadcasts notifications/tools/list_changed.
-func (g *Gateway) GateToolsUntil(sessionID string, allowedTools []string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	allowedSet := make(map[string]bool, len(allowedTools))
-	allowedList := make([]string, 0, len(allowedTools))
-	for _, raw := range allowedTools {
-		name := strings.TrimSpace(raw)
-		if name == "" || allowedSet[name] {
-			continue
-		}
-		allowedSet[name] = true
-		allowedList = append(allowedList, name)
-	}
-	sort.Strings(allowedList)
-
-	g.mu.Lock()
-	if len(allowedList) == 0 {
-		delete(g.gates, sid)
-	} else {
-		g.gates[sid] = &toolGateState{
-			allowedSet:  allowedSet,
-			allowedList: allowedList,
-		}
-	}
-	g.mu.Unlock()
-
-	g.NotifyToolsChanged(sid)
-}
-
-// ClearToolGate lifts any active soft gate for sessionID and broadcasts notifications/tools/list_changed.
-func (g *Gateway) ClearToolGate(sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	g.mu.Lock()
-	delete(g.gates, sid)
-	g.mu.Unlock()
-
-	g.NotifyToolsChanged(sid)
-}
-
-// IsToolGated reports whether toolName is currently refused by an active GateToolsUntil soft gate.
-// AskUserQuestion is never gated.
-func (g *Gateway) IsToolGated(sessionID, toolName string) (bool, string) {
-	sid := strings.TrimSpace(sessionID)
-	name := strings.TrimSpace(toolName)
-	if sid == "" || name == "" || strings.EqualFold(name, "AskUserQuestion") {
-		return false, ""
-	}
-	g.mu.RLock()
-	gate := g.gates[sid]
-	g.mu.RUnlock()
-	return gate.check(name)
-}
-
-func (gs *toolGateState) allows(toolName string) bool {
-	if gs == nil {
-		return true
-	}
-	if strings.EqualFold(strings.TrimSpace(toolName), "AskUserQuestion") {
-		return true
-	}
-	return gs.allowedSet[strings.TrimSpace(toolName)]
-}
-
-func (gs *toolGateState) check(toolName string) (bool, string) {
-	if gs == nil || gs.allows(toolName) {
-		return false, ""
-	}
-	return true, fmt.Sprintf("soft gate active: only [%s] permitted until handoff completes", strings.Join(gs.allowedList, ", "))
 }
 
 // SubscribeNotifications subscribes to raw JSON-RPC 2.0 server notifications (such as
@@ -671,7 +579,7 @@ func (g *Gateway) NotifyToolsChanged(sessionID string) {
 }
 
 // CallTool executes an in-process control tool call (Codex RegisterDynamicTool fast path)
-// through the exact same authorization, exposure, soft-gate, and TargetCheck pipeline as HTTP /mcp.
+// through the exact same authorization, exposure, and TargetCheck pipeline as HTTP /mcp.
 func (g *Gateway) CallTool(ctx context.Context, callerSessionID, toolName string, args json.RawMessage) (json.RawMessage, error) {
 	return g.executeToolCall(ctx, callerSessionID, nil, toolName, args)
 }
@@ -767,7 +675,6 @@ func (g *Gateway) executeToolCall(
 			return capabilityDenied(name, "caller session not found or inactive")
 		}
 		entry, exists := g.tools[name]
-		gate := g.gates[sid]
 		botCheck, botWrap = nil, nil
 		if liveSess.BotID != "" {
 			botCheck, botWrap = g.botCheck, g.botWrap
@@ -779,26 +686,17 @@ func (g *Gateway) executeToolCall(
 		}
 		g.mu.RUnlock()
 
-		// 1. Check policy exposure first so unauthorized role/phase calls always return capability_denied.
+		// 1. Check policy exposure first so unauthorized calls always return capability_denied.
 		if exists {
 			if !g.hasAnyToolsForSession(liveSess) {
 				return capabilityDenied(name, "control tools are unavailable in default single-model mode")
 			}
 			if !decl.offered(liveSess) {
-				return capabilityDenied(name, fmt.Sprintf("tool %q is not exposed in the caller's current role or phase", name))
+				return capabilityDenied(name, fmt.Sprintf("tool %q is not offered to the caller's session", name))
 			}
 		}
 
-		// 2. Check synchronous soft gate (GateToolsUntil).
-		if gated, reason := gate.check(name); gated {
-			return &GatewayError{
-				Code:    ErrCodeToolGated,
-				Message: reason,
-				Tool:    name,
-			}
-		}
-
-		// 3. Unknown tool fails cleanly when not soft-gated.
+		// 2. Unknown tool fails cleanly.
 		if !exists {
 			return &GatewayError{
 				Code:    ErrCodeToolNotFound,
@@ -807,7 +705,7 @@ func (g *Gateway) executeToolCall(
 			}
 		}
 
-		// 4. Derive caller identity STRICTLY from the authenticated session (never JSON args)
+		// 3. Derive caller identity STRICTLY from the authenticated session (never JSON args)
 		//    and validate TargetCheck against the live session state.
 		caller = buildCallerIdentity(sid)
 		effectiveCheck := decl.TargetCheck
@@ -924,7 +822,6 @@ func (g *Gateway) Close() error {
 	g.closed = true
 	g.tokens.RevokeAll()
 	g.sessions = make(map[string]*agentproto.Session)
-	g.gates = make(map[string]*toolGateState)
 	allSubs := g.subscribers
 	g.subscribers = make(map[string]map[*notificationSub]struct{})
 	srv := g.httpServer

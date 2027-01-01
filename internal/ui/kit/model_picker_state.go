@@ -33,9 +33,7 @@ func (p *ModelPickerUI) Reset(engine string) {
 // ModelRuntimeFieldsOpts points the shared model and runtime mode fields at a form's draft.
 type ModelRuntimeFieldsOpts struct {
 	// Key keeps the popover and runtime select of different forms apart.
-	// A nil RuntimeMode hides the Runtime mode field. NameAgent heads the model
-	// with the agent it belongs to; Bare leaves the heading out, where the
-	// place says whose model it is.
+	// A nil RuntimeMode hides the Runtime mode field.
 	Key         string
 	ServerID    string
 	Cwd         string
@@ -46,6 +44,4 @@ type ModelRuntimeFieldsOpts struct {
 	RuntimeMode *string
 	Picker      *ModelPickerUI
 	Disabled    bool
-	NameAgent   bool
-	Bare        bool
 }

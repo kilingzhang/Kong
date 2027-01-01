@@ -555,17 +555,19 @@ func (g *Manager) WakeIdleRemoteHostConnect(serverID string) {
 	st.LastIdleProbeAt = now
 	g.rt.Mu.Unlock()
 
-	go func() {
-		ctx := context.Background()
-		var out kongrpc.MeshNodesListOutput
-		in := kongrpc.MeshPeersReconcileInput{HostID: sid, ProbeOnce: true}
-		if err := g.CallServerNode(ctx, LocalServerID, "mesh.peers.reconcile", in, &out); err == nil && len(out.Nodes) > 0 {
-			g.host.PostHubUIUpdate(func() {
-				g.ApplyMeshNodesSnapshot(out.Nodes)
-				g.host.InvalidateAllWindows()
-			})
-		}
-	}()
+	go g.probeRemoteHost(sid)
+}
+
+// probeRemoteHost has Kong's server try the link to one computer now.
+func (g *Manager) probeRemoteHost(sid string) {
+	var out kongrpc.MeshNodesListOutput
+	in := kongrpc.MeshPeersReconcileInput{HostID: sid, ProbeOnce: true}
+	if err := g.CallServerNode(context.Background(), LocalServerID, "mesh.peers.reconcile", in, &out); err == nil && len(out.Nodes) > 0 {
+		g.host.PostHubUIUpdate(func() {
+			g.ApplyMeshNodesSnapshot(out.Nodes)
+			g.host.InvalidateAllWindows()
+		})
+	}
 }
 
 func (g *Manager) ShutdownRemoteHub() {

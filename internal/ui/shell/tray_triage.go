@@ -146,7 +146,7 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 						Grow(1).MinWidth(0).Height(15).Gap(5).AlignItems(ui.Center).
 						Label(titleLabel).Tooltip(it.StatusLabel)
 					titleBtn.Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
+						kit.RenderStatusDot(c, 6, dotCol)
 						if agentTitle {
 							if md, ok := ctl.renderAgentMarkdown(c, AgentMarkdownOpts{
 								Source: title, Title: true, FontSize: kit.FontLabel, FontWeight: kit.WeightStrong,

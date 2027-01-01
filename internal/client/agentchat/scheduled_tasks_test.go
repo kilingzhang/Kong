@@ -93,7 +93,7 @@ func TestScheduledTasksControllerLifecycle(t *testing.T) {
 	if projs := ctrl.ProjectsOnServer(localServerID); len(projs) != 1 || projs[0].ID != "proj-1" {
 		t.Fatalf("unexpected ProjectsOnServer: %+v", projs)
 	}
-	if dests := ctrl.DestinationSessionsForProject("proj-1"); len(dests) != 1 || dests[0].ID != "sess-1" {
+	if dests := ctrl.DestinationSessionsForProject("proj-1", ""); len(dests) != 1 || dests[0].ID != "sess-1" {
 		t.Fatalf("unexpected DestinationSessionsForProject: %+v", dests)
 	}
 

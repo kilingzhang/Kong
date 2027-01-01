@@ -25,7 +25,7 @@ func (ctrl *Controller) renderSubagentRowFields(
 			titleRow.Grow(1)
 		}
 		titleRow.Children(func() {
-			if md, ok := ctrl.renderAgentLine(c, args.BlockID, v.title, labelCol); ok {
+			if md, ok := ctrl.renderAgentName(c, args.BlockID, v.title, labelCol, rowFont); ok {
 				md.Grow(1).Shrink(1).MinWidth(0)
 			} else {
 				ui.Text(c, v.title).FontSize(rowFont).TextColor(labelCol).
@@ -84,7 +84,7 @@ func (ctrl *Controller) renderSubagentRowFields(
 		}
 		return
 	}
-	if md, ok := ctrl.renderAgentLine(c, args.BlockID, v.title, labelCol); ok {
+	if md, ok := ctrl.renderAgentName(c, args.BlockID, v.title, labelCol, rowFont); ok {
 		md.Grow(1).Shrink(1).MinWidth(0)
 	} else {
 		ui.Text(c, v.title).FontSize(rowFont).TextColor(labelCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)

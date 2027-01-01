@@ -81,3 +81,31 @@ func (s *Server) putSessionDigestElsewhere(ctx context.Context, id string, d age
 	}
 	return cli.Call(ctx, "agent.session.digest.put", d, nil)
 }
+
+// userWordsElsewhere asks another of the user's computers for what they wrote
+// on it.
+func (s *Server) userWordsElsewhere(ctx context.Context, id string, in agentproto.UserWordsInput) (out agentproto.UserWordsResult, err error) {
+	err = s.askAboutUser(ctx, id, "agent.user.words", in, &out)
+	return out, err
+}
+
+// interestsElsewhere asks it for its list of what they care about.
+func (s *Server) interestsElsewhere(ctx context.Context, id string) (out agentproto.InterestsNote, err error) {
+	err = s.askAboutUser(ctx, id, "agent.user.interests", nil, &out)
+	return out, err
+}
+
+// askAboutUser asks another computer something a Kong from before it knew
+// interests does not answer. It has nothing to say then, which is no error.
+func (s *Server) askAboutUser(ctx context.Context, id, method string, in, out any) error {
+	cli, ok := s.peerClientForAttachedHost(id)
+	if !ok {
+		return agentsvc.ErrPeerOffline
+	}
+	err := cli.Call(ctx, method, in, out)
+	var apiErr *kongproto.APIError
+	if errors.As(err, &apiErr) && (apiErr.Code == kongproto.ErrCodeUnsupportedByPeer || apiErr.Code == kongproto.ErrCodeMethodNotFound) {
+		return nil
+	}
+	return err
+}

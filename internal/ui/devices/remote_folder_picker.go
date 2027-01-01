@@ -375,7 +375,7 @@ func (d *Controller) RenderRemoteFolderPickerOverlay(c *ui.Context, p kit.Palett
 		}
 	}
 
-	ui.DialogBase(c.Key("remote-folder-picker"), &st.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("remote-folder-picker"), &st.Open, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)

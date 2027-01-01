@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/kongproto"
@@ -71,6 +72,7 @@ func (s *Server) registerSessionCapabilityHandlers() {
 	})
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolRemoteExec, s.handleRemoteExecCapability)
+	_ = gw.SetToolHandler(ctrlmcp.ToolRemoteControl, s.newRemoteControlTool(svc).handle)
 	gw.SetBotToolCheck(svc.CheckBotTool)
 	gw.SetOwnerForwarder(svc.CallOwnerTool)
 	s.registerKongAPITool(gw, svc)
@@ -217,12 +219,16 @@ func (s *Server) registerSessionProposalRPCs() {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 503, "Agent service is unavailable.")
 		}
 		var in struct {
-			ProposalID string `json:"proposal_id"`
+			ProposalID string                            `json:"proposal_id"`
+			Choice     *agentproto.SessionProposalChoice `json:"choice"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProposalID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "proposal_id is required")
 		}
-		meta, sess, err := s.agent.StartSessionProposal(ctx, in.ProposalID)
+		if in.Choice != nil && strings.TrimSpace(in.Choice.Agent) == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "choice needs an agent")
+		}
+		meta, sess, err := s.agent.StartSessionProposal(ctx, in.ProposalID, in.Choice)
 		if err != nil {
 			if errors.Is(err, agentsvc.ErrSessionProposalNotFound) {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, err.Error())

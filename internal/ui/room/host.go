@@ -267,6 +267,10 @@ type composerState struct {
 	pick  int
 	seen  string
 	caret int
+	// ink shows the message formatted as it is typed, and typing helps with its
+	// lists.
+	ink    kit.MarkdownInk
+	typing kit.MarkdownTyping
 }
 
 // textEdit puts text in place of the runes of the message in from..to.

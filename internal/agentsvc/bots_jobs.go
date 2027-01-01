@@ -60,13 +60,14 @@ type botJob struct {
 	Said bool `json:"said,omitempty"`
 	// Spoke: it said something now, which is on the day's record by itself.
 	Spoke bool `json:"spoke,omitempty"`
-	// Helper: the bot started it with work. Answer, About, RoutineID, and
-	// RunID are those of its helper record, and Was the ID it waited with.
+	// Helper: the bot started it with work. Answer, About, RoutineID, RunID, and
+	// WorkID are those of its helper record, and Was the ID it waited with.
 	Helper    bool   `json:"helper,omitempty"`
 	Answer    string `json:"answer,omitempty"`
 	About     string `json:"about,omitempty"`
 	RoutineID string `json:"routine_id,omitempty"`
 	RunID     string `json:"run_id,omitempty"`
+	WorkID    string `json:"work_id,omitempty"`
 	Was       string `json:"was,omitempty"`
 	// Again: it went on after a restart of Kong already, which happens once.
 	Again bool `json:"again,omitempty"`
@@ -94,6 +95,9 @@ type botPost struct {
 	Why    string `json:"why,omitempty"`
 	// RoutineID is the routine whose work this is about.
 	RoutineID string `json:"routine_id,omitempty"`
+	// For is what the user cares about that the bot's own work was for, when
+	// this brings what came of it.
+	For string `json:"for,omitempty"`
 }
 
 const (
@@ -133,7 +137,7 @@ func (s *Service) noteBotJob(caller agentproto.Session, sessionID string, helper
 	job := &botJob{BotID: caller.BotID, Quote: quote, AtMs: s.currentTime().UnixMilli()}
 	if helper != nil {
 		job.Helper, job.Answer, job.About, job.Was = true, helper.Answer, helper.About, helper.Was
-		job.RoutineID, job.RunID = helper.RoutineID, helper.RunID
+		job.RoutineID, job.RunID, job.WorkID = helper.RoutineID, helper.RunID, helper.WorkID
 	}
 	if old := m.meta.Jobs[sessionID]; old != nil {
 		job.Told, job.ToldMs, job.Again = old.Told, old.ToldMs, old.Again
@@ -141,7 +145,7 @@ func (s *Service) noteBotJob(caller agentproto.Session, sessionID string, helper
 			job.Asked, job.First, job.Long, job.Quote = true, old.First, old.Long, old.Quote
 		}
 		if helper == nil && old.Helper { // a new message for a helper leaves it one
-			job.Helper, job.Answer, job.About, job.Was, job.RoutineID, job.RunID = true, old.Answer, old.About, old.Was, old.RoutineID, old.RunID
+			job.Helper, job.Answer, job.About, job.Was, job.RoutineID, job.RunID, job.WorkID = true, old.Answer, old.About, old.Was, old.RoutineID, old.RunID, old.WorkID
 		}
 	}
 	if m.meta.Jobs == nil {
@@ -190,7 +194,8 @@ func (s *Service) lastWritten(chat agentproto.Session) string {
 // answer of a helper goes where the bot said when it started it: to the user
 // as it is, to the bot, or, when nobody asked for the work, wherever the
 // helper itself decided with say. One that did not decide, or whose answer is
-// too long for the bot, is asked once first. A failure is always told.
+// too long for the bot, is asked once first. A failure is always told, except
+// that of a step of the bot's own work, which nobody knows of.
 func (s *Service) reportBotJob(b agentproto.Bot, ended agentproto.WorkEnded) {
 	if s.helperStartsAgain(ended) || s.askHelperToFinish(b, ended) {
 		return
@@ -240,6 +245,8 @@ func (s *Service) reportBotJob(b agentproto.Bot, ended agentproto.WorkEnded) {
 		defer s.startWaitingHelpers()
 	}
 	switch {
+	case job.WorkID != "":
+		return // the work goes on, and the user hears of it once they have something in hand
 	case quiet:
 		if ended.Status == "completed" && !job.Spoke {
 			s.logBotJob(post, agentproto.BotReportQuiet)
@@ -278,13 +285,14 @@ func (s *Service) reportBotJob(b agentproto.Bot, ended agentproto.WorkEnded) {
 }
 
 // askHelperToFinish asks a helper whose work ended well for what its answer
-// still lacks: a decision with say when it answers nobody, or a shorter answer
-// when the bot could read only the beginning. It is asked once, in its own
+// still lacks: a decision with say when it answers nobody, how the bot's own
+// work goes on after a step of it, or a shorter answer when the bot could read
+// only the beginning. It is asked once, in its own
 // session, which knows what it did, and keeps its place and its run until it
 // has answered. It reports whether it asked.
 func (s *Service) askHelperToFinish(b agentproto.Bot, ended agentproto.WorkEnded) bool {
 	text := botpersona.ReportOf(ended.Summary, maxBotReportRunes)
-	if ended.Status != "completed" || botpersona.IsQuietReply(text) || s.openHandover(ended.SessionID) != "" {
+	if ended.Status != "completed" || s.openHandover(ended.SessionID) != "" {
 		return false
 	}
 	m := s.bots
@@ -294,10 +302,16 @@ func (s *Service) askHelperToFinish(b agentproto.Bot, ended agentproto.WorkEnded
 		m.mu.Unlock()
 		return false
 	}
-	answer, said, runID, n := job.Answer, job.Said, job.RunID, len([]rune(text))
+	answer, said, runID, workID, n := job.Answer, job.Said, job.RunID, job.WorkID, len([]rune(text))
 	m.mu.Unlock()
 	first, long, question := text, "", ""
 	switch {
+	case workID != "":
+		if question = s.ownStepLacks(workID, said); question == "" {
+			return false
+		}
+	case botpersona.IsQuietReply(text):
+		return false
 	case answer == agentproto.BotHelperAnswerNone && !said && !s.isTestRun(runID):
 		question = botpersona.UndecidedHelper
 	case answer == agentproto.BotHelperAnswerBot && n > botrt.GlanceRunes:
@@ -383,6 +397,9 @@ func (s *Service) HandleBotProgress(sessionID string, args json.RawMessage) (jso
 	home := sess.Lineage.WakeParentSessionID
 	if !sess.IsBotWork() || home == "" {
 		return nil, errors.New("only a session that a bot's chat waits for can text the user")
+	}
+	if sess.Helper != nil && sess.Helper.WorkID != "" {
+		return json.RawMessage(`{"sent":false,"why":"Nobody asked for this work, so the user hears of it when they have something in hand. Go on, without a word about this."}`), nil
 	}
 	note := agentproto.WorkProgress{Home: home, SessionID: sess.ID, Title: sess.Title, Text: line}
 	if device := sess.Lineage.SpawnedByDevice; device != "" {
@@ -480,7 +497,7 @@ func (s *Service) showBotPost(chatID string, p botPost) {
 	if !ok {
 		return
 	}
-	detail := &agentproto.BotEventDetail{BotID: b.ID, Status: botPostReport(p), Text: p.Text, Quote: p.Quote, SayingID: p.Saying, Why: p.Why, RoutineID: p.RoutineID}
+	detail := &agentproto.BotEventDetail{BotID: b.ID, Status: botPostReport(p), Text: p.Text, Quote: p.Quote, SayingID: p.Saying, Why: p.Why, For: p.For, RoutineID: p.RoutineID}
 	if p.RoutineID != "" {
 		detail.RoutineName = s.botRoutineName(p.RoutineID) // the message says which routine it comes from
 	}
@@ -620,11 +637,11 @@ func (s *Service) botJobNote(sess agentproto.Session, bot agentproto.GuestBot) s
 	if _, err := os.Stat(file); err != nil {
 		file = ""
 	}
-	answer := agentproto.BotHelperAnswerUser
-	if sess.Helper != nil {
-		answer = sess.Helper.Answer
+	answer, own := agentproto.BotHelperAnswerUser, false
+	if h := sess.Helper; h != nil {
+		answer, own = h.Answer, !h.ForUser && h.RoutineID == ""
 	}
-	lines := []string{botpersona.Job(bot.Name, file, answer), botpersona.HelperAbilities()}
+	lines := []string{botpersona.Job(bot.Name, file, answer, own), botpersona.HelperAbilities()}
 	if answer != agentproto.BotHelperAnswerBot && bot.Voice != "" {
 		lines = append(lines, bot.Voice)
 	}

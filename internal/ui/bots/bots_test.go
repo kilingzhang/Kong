@@ -146,15 +146,19 @@ func TestMeetingTheMainBot(t *testing.T) {
 	}
 }
 
-// Another Bot starts the same way, waits in the list, and can be dropped.
+// Another Bot starts the same way. The list shows it once the user is done.
 func TestMeetingAnotherBot(t *testing.T) {
 	app := newFakeApp(bot("b1", "Assistant", primary))
 	ctl := New(app)
 	tt := show(t, app, ctl, "chat-b1")
 	click(t, tt, ui.RoleButton, tx.BotsNewBot())
-	if !app.meeting || !tt.HasText(tx.BotsMeetHello()) || !tt.HasText(tx.BotsSayHello()) {
+	if !app.meeting || !tt.HasText(tx.BotsMeetHello()) {
 		t.Fatalf("meeting = %v, texts=%v", app.meeting, tt.Texts())
 	}
+	if tt.HasText(tx.BotsSayHello()) {
+		t.Fatalf("a Bot that is not saved should not be in the list, texts=%v", tt.Texts())
+	}
+	shot(tt, "bots-meet-another.png")
 	click(t, tt, ui.RoleButton, tx.BotsMeetDone())
 	if !tt.HasText(tx.BotsNameRequired()) {
 		t.Fatalf("a Bot needs a name, texts=%v", tt.Texts())
@@ -165,12 +169,6 @@ func TestMeetingAnotherBot(t *testing.T) {
 		t.Fatalf("a taken name should be refused, texts=%v calls=%q", tt.Texts(), app.calls)
 	}
 
-	// It waits while the user looks at another chat.
-	click(t, tt, ui.RoleButton, "Assistant")
-	if app.meeting || !tt.HasText(tx.BotsSayHello()) {
-		t.Fatalf("meeting = %v, texts=%v", app.meeting, tt.Texts())
-	}
-	click(t, tt, ui.RoleButton, "assistant")
 	retype(t, tt, tx.BotsFieldName(), "Scout")
 	if tt.HasText(tx.BotsNameTaken()) {
 		t.Fatal("a new name should clear the error")
@@ -186,12 +184,50 @@ func TestMeetingAnotherBot(t *testing.T) {
 	if app.shown != "chat-new" {
 		t.Fatalf("the new Bot's chat should open, shown=%q", app.shown)
 	}
+}
 
+// A new Bot the user does not finish leaves nothing behind.
+func TestLeavingANewBot(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", primary), bot("b2", "Triage", nil))
+	ctl := New(app)
+	tt := show(t, app, ctl, "chat-b2")
+	begin := func() {
+		t.Helper()
+		click(t, tt, ui.RoleButton, tx.BotsNewBot())
+		if name, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsFieldName()); !ok || name.Value != "" {
+			t.Fatalf("a new Bot should start without a name, field=%+v", name)
+		}
+		retype(t, tt, tx.BotsFieldName(), "Scout")
+	}
+	begin()
+	click(t, tt, ui.RoleButton, tx.BotsCancel())
+	if app.shown != "chat-b2" || ctl.meet != nil {
+		t.Fatalf("Cancel should go back to the chat before, shown = %q, meeting = %v", app.shown, ctl.meet)
+	}
+	begin()
+	click(t, tt, ui.RoleButton, "Assistant")
+	if app.shown != "chat-b1" || ctl.meet != nil || tt.HasText("Scout") {
+		t.Fatalf("another Bot should end it, shown = %q, meeting = %v, texts=%v", app.shown, ctl.meet, tt.Texts())
+	}
+	begin()
+	if calls := app.takeCalls(); len(calls) != 0 {
+		t.Fatalf("nothing should be saved, calls=%q", calls)
+	}
+}
+
+// A user who does not wait for a new Bot to be saved still hears that it failed.
+func TestANewBotThatFailsAfterTheUserLeft(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", primary))
+	ctl := New(app)
+	tt := show(t, app, ctl, "chat-b1")
 	click(t, tt, ui.RoleButton, tx.BotsNewBot())
-	run(t, app.menus["bots-meet-menu"](), tx.BotsMeetDrop())
+	retype(t, tt, tx.BotsFieldName(), "Scout")
+	app.fail["upsert"] = errors.New("the computer is asleep")
+	app.OpenSession("chat-b1") // before the answer is there
+	ctl.finishMeeting(tx)
 	frames(tt)
-	if app.shown != "chat-b1" || ctl.meet != nil || tt.HasText(tx.BotsSayHello()) {
-		t.Fatalf("shown = %q, meeting = %v", app.shown, ctl.meet)
+	if want := tx.BotsMeetFailed("Scout") + ": the computer is asleep"; !slices.Contains(app.toasts, want) || app.shown != "chat-b1" || ctl.meet != nil {
+		t.Fatalf("toasts = %q, shown = %q, meeting = %v", app.toasts, app.shown, ctl.meet)
 	}
 }
 
@@ -577,7 +613,7 @@ func TestChangeTheMode(t *testing.T) {
 		t.Fatalf("the dialog offers no mode: %+v", app.agent)
 	}
 	*app.agent.RuntimeMode = agentproto.RuntimeModeReadOnly
-	click(t, tt, ui.RoleButton, tx.BotsSave())
+	frames(tt)
 	calls := app.takeCalls()
 	if len(calls) != 1 {
 		t.Fatalf("calls = %q", calls)
@@ -609,7 +645,7 @@ func TestChangeTheAgent(t *testing.T) {
 	}
 	saved := func() agentproto.ExecutionProfile {
 		t.Helper()
-		click(t, tt, ui.RoleButton, tx.BotsSave())
+		frames(tt)
 		calls := app.takeCalls()
 		if len(calls) != 1 || !strings.HasPrefix(calls[0], "upsert ") {
 			t.Fatalf("calls = %q", calls)
@@ -630,19 +666,35 @@ func TestChangeTheAgent(t *testing.T) {
 	if p := saved(); p.ProviderInstanceID != "codex:work" || p.Model != "" || p.Effort != "high" || p.ServiceTier != "default" {
 		t.Fatalf("profile = %+v", p)
 	}
-	if ctl.agent.open {
-		t.Fatal("the dialog stays open")
+	if !ctl.agent.open || tt.HasText(tx.BotsSave()) {
+		t.Fatal("the dialog stays open, and there is nothing to save")
+	}
+	frames(tt)
+	if calls := app.takeCalls(); len(calls) != 0 {
+		t.Fatalf("it was saved again: %q", calls)
 	}
 
-	// A failure stays in the dialog.
-	open()
-	*app.agent.Engine, *app.agent.Model = agentproto.EngineGrok, ""
+	// While the list of models is open nothing is kept.
+	ctl.agent.picker.Open = true
+	*app.agent.Effort = "low"
+	frames(tt)
+	if calls := app.takeCalls(); len(calls) != 0 {
+		t.Fatalf("kept while choosing: %q", calls)
+	}
+	ctl.agent.picker.Open = false
+	if p := saved(); p.Effort != "low" {
+		t.Fatalf("profile = %+v", p)
+	}
+
+	// A failure says so, and shows what the Bot still runs on.
 	app.fail["upsert"] = errors.New("this agent is not available")
-	click(t, tt, ui.RoleButton, tx.BotsSave())
-	if !tt.HasText("this agent is not available") {
-		t.Fatalf("texts=%v", tt.Texts())
+	*app.agent.Engine, *app.agent.Model = agentproto.EngineGrok, ""
+	frames(tt)
+	if !tt.HasText("this agent is not available") || *app.agent.Engine != agentproto.EngineCodex {
+		t.Fatalf("engine=%s texts=%v", *app.agent.Engine, tt.Texts())
 	}
 	delete(app.fail, "upsert")
+	*app.agent.Engine, *app.agent.Model = agentproto.EngineGrok, ""
 	if p := saved(); p.Driver != agentproto.DriverACP || p.ProviderInstanceID != "acp:grok" {
 		t.Fatalf("profile = %+v", p)
 	}

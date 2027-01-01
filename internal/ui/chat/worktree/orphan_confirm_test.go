@@ -117,8 +117,8 @@ func TestArchiveFamilyConfirmModal(t *testing.T) {
 			},
 			sessions: []agentproto.Session{
 				{ID: "parent", ProjectID: "proj-1", Title: "Parent", Status: "idle", WorktreePath: "/local/wt/p", Branch: "feat/p"},
-				{ID: "child-run", ProjectID: "proj-1", Title: "Running Child", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
-				{ID: "@peer-a/child-wt", ProjectID: "@peer-a/proj-r", Title: "Remote WT Child", Status: "idle", WorktreePath: "/remote/wt/c", Branch: "feat/c", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
+				{ID: "child-run", ProjectID: "proj-1", Title: "Running Child", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent", ReportsBack: true}},
+				{ID: "@peer-a/child-wt", ProjectID: "@peer-a/proj-r", Title: "Remote WT Child", Status: "idle", WorktreePath: "/remote/wt/c", Branch: "feat/c", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent", ReportsBack: true}},
 			},
 		},
 	}
@@ -147,7 +147,7 @@ func TestArchiveFamilyConfirmModal(t *testing.T) {
 	}
 	host.archivedIDs = nil
 
-	// Parent with 2 grouped children (1 running) and 2 orphan worktrees prompts with Keep vs Delete Worktrees.
+	// Parent with 2 chats that work for it (1 running) and 2 orphan worktrees prompts with Keep vs Delete Worktrees.
 	ctrl.RequestArchiveWithCheck("parent")
 	tt.Frame()
 	if !host.orphan.Open || host.orphan.ChildCount != 2 || host.orphan.RunningCount != 1 || len(host.orphan.OrphanWorktrees) != 2 {
@@ -196,7 +196,7 @@ func TestArchiveFamilyConfirmModal(t *testing.T) {
 	host.archivedIDs = nil
 	host.sessions = []agentproto.Session{
 		{ID: "p-no-wt", ProjectID: "proj-1", Status: "idle"},
-		{ID: "c-no-wt", ProjectID: "proj-1", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "p-no-wt"}},
+		{ID: "c-no-wt", ProjectID: "proj-1", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "p-no-wt", ReportsBack: true}},
 	}
 	ctrl.RequestArchiveWithCheck("p-no-wt")
 	tt.Frame()

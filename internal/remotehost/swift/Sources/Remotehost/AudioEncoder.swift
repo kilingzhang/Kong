@@ -178,7 +178,9 @@ final class AudioEncoder: @unchecked Sendable {
                 chunk.copyBytes(to: dst, count: packetBytes)
                 pcmRing.removeFirst(packetBytes)
                 if pcmRing.isEmpty {
-                    pcmRing.removeAll(keepingCapacity: true)
+                    // Never removeAll(keepingCapacity:) here: on macOS 26 it traps on
+                    // Data that removeFirst has just emptied, and takes the server along.
+                    pcmRing = Data()
                 }
 
                 let packetPTS = ringBasePTSMicros + (emittedPacketsSinceBase * Int64(Self.framesPerPacket) * 1_000_000) / Int64(Self.sampleRate)

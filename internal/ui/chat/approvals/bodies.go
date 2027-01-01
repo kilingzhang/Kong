@@ -206,7 +206,7 @@ func (ctrl *Controller) renderPendingRequestCard(
 			Wrap().AlignItems(ui.Center)
 		hdr.Children(func() {
 			ui.Row(c.Key("req-card-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
-				kit.RenderPixelPendingBeacon(c, 14, t.Dark, p)
+				kit.RenderPixelPendingBeacon(c, 14, kit.WaitingColor(t.Dark))
 				ui.Text(c, hdrTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text.Alpha(0.90)).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})

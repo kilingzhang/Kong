@@ -27,7 +27,7 @@ type makeState struct {
 	// change names the task for its home, so that trying again makes it once.
 	change string
 	title  titleField
-	text   ui.Ref
+	text   kit.MarkdownField
 }
 
 // titleField is the box of the title. focus takes the keys to it, and missing
@@ -211,7 +211,7 @@ func (d *pen) write(then func(e *entry)) {
 // dialog is a window over the page: a panel in the middle on a computer, a
 // sheet from the bottom on a phone.
 func (d *pen) dialog(c *ui.Context, key string, open *bool, width float32, shut func(), body func(sheet bool, maxH float32)) {
-	ui.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
 		scrim := kit.AdaptiveDialogScrimAlpha(d.th.Dark)
 		backdrop.Background(ui.Hex("#000000").Alpha(scrim))
 		sheet, maxH := d.ctl.host.ConfigureAdaptiveDialog(c, backdrop, panel, width)
@@ -384,7 +384,7 @@ func (d *pen) makeFields(c *ui.Context, titleSize, textSize float32) {
 	title.OnTextKey(func(k ui.TextKey) bool {
 		// A title is one line; Return goes on to the description.
 		if k.Key == ui.KeyEnter && k.Mods == 0 {
-			st.text.Focus(c)
+			st.text.Focus()
 			return true
 		}
 		return false
@@ -396,8 +396,12 @@ func (d *pen) makeFields(c *ui.Context, titleSize, textSize float32) {
 		st.title.focus = false
 		st.title.ref.Focus(c)
 	}
-	ui.TextAreaBase(c.Key("description"), &st.Description).Bind(&st.text).FillWidth().Lines(4, 400).FontSize(textSize).LineHeight(1.6).
-		TextColor(p.Text).Placeholder(d.tx.IssueTextHint()).PlaceholderColor(d.tones.Tertiary).Label(d.tx.IssueText()).Disabled(st.busy)
+	ui.Column(c.Key("description")).FillWidth().Children(func() {
+		st.text.Render(c, &st.Description, kit.MarkdownFieldOpts{
+			Theme: kit.MarkdownThemeOf(d.ctl.host, c, kit.MarkdownNotes, textSize),
+			Label: d.tx.IssueText(), Hint: d.tx.IssueTextHint(), HintColor: d.tones.Tertiary, Disabled: st.busy, MinLines: 4,
+		})
+	})
 }
 
 // chip is a small button that shows a property and opens what it can be.
@@ -440,11 +444,11 @@ func (d *pen) makeChips(c *ui.Context, h, font float32) {
 	}})
 	stages := ctl.stagesOf(st.Project)
 	stage := d.chip(c, "stage", h, tx.IssueStage(), func() {
-		svg, word := ringNew, tx.IssueStage()
+		word := tx.IssueStage()
 		if st.Stage != "" {
-			svg, word = stageRing(st.Stage, stages), stageLabel(tx, st.Stage)
+			word = stageLabel(tx, st.Stage)
 		}
-		ui.Image(c, svg).Size(13, 13).TextColor(p.Text.Alpha(.5))
+		stageMarkOf(st.Stage, stages).draw(c, markSide, p.Text.Alpha(.5))
 		tag(word, st.Stage != "")
 	})
 	stage.OnClick(func() { ctl.openMenu("new:stage") })

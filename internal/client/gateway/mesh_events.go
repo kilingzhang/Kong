@@ -35,9 +35,6 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 				break
 			}
 			g.RecordServerAgentIndex(sid, snap)
-			if len(snap.Profiles) > 0 {
-				g.host.SetRemoteProfiles(sid, snap.Profiles)
-			}
 			g.host.PruneStaleBlockSessions()
 			g.host.SyncAgentAttachments()
 		} else {
@@ -182,8 +179,7 @@ func (g *Manager) handleMeshIndexDeltaEvent(sid string, raw json.RawMessage) boo
 		return false
 	}
 	qDelta := qualifyAgentIndexDelta(sid, delta)
-	var applied, stale, profilesReplaced bool
-	var appliedProfiles []agentproto.ExecutionProfile
+	var applied, stale bool
 	var appliedSnap agentproto.IndexSnapshot
 	var appliedInst string
 	g.rt.Mu.Lock()
@@ -199,19 +195,12 @@ func (g *Manager) handleMeshIndexDeltaEvent(sid string, raw json.RawMessage) boo
 		applied = true
 		appliedSnap = next
 		appliedInst = strings.TrimSpace(st.Summary.InstanceID)
-		profilesReplaced = qDelta.ProfilesReplaced
-		if profilesReplaced {
-			appliedProfiles = next.Profiles
-		}
 	}
 	g.rt.Mu.Unlock()
 	switch {
 	case stale:
 		return false
 	case applied:
-		if profilesReplaced {
-			g.host.SetRemoteProfiles(sid, appliedProfiles)
-		}
 		if appliedSnap.Revision > 0 {
 			g.ScheduleClientCacheSaveNodeIndex(sid, appliedInst, appliedSnap)
 		}
@@ -284,6 +273,36 @@ func (g *Manager) MarkArchivedSessionsStale(serverID string, loaded bool) {
 	g.rt.ArchivedLoaded[sid] = loaded
 	g.rt.ArchivedLoading[sid] = false
 	g.rt.Mu.Unlock()
+}
+
+// ArchivedOf asks a computer for the chats in its archive that belong to an
+// owner, named as this client names it: those archived last first and limit at
+// most, and how many there are.
+func (g *Manager) ArchivedOf(ctx context.Context, serverID string, owner agentproto.SessionOwner, limit int) ([]agentproto.Session, int, error) {
+	sid := pathfmt.NormalizeServerID(serverID)
+	in := kongproto.AgentArchivedListInput{OwnerKind: owner.Kind, OwnerID: owner.ID, Limit: limit}
+	if owner.Kind == agentproto.OwnerSession {
+		var home string
+		if home, in.OwnerID = pathfmt.SplitServerEntityID(owner.ID); home != sid {
+			if in.OwnerDevice = g.DeviceForServer(home); in.OwnerDevice == "" {
+				return nil, 0, nil // nothing there can name a computer we cannot
+			}
+		}
+	}
+	var out struct {
+		Sessions []agentproto.Session `json:"archived_sessions"`
+		Total    int                  `json:"total"`
+	}
+	if err := g.CallServerNode(ctx, sid, "agent.index.archived.list", in, &out); err != nil {
+		return nil, 0, err
+	}
+	if out.Total < len(out.Sessions) {
+		return nil, 0, nil // an older Kong there sends its whole archive
+	}
+	for i, s := range out.Sessions {
+		out.Sessions[i] = qualifyAgentSessionStruct(sid, s)
+	}
+	return g.withChatsInProjects(agentproto.IndexSnapshot{ArchivedSessions: out.Sessions}).ArchivedSessions, out.Total, nil
 }
 
 func (g *Manager) EnsureArchivedSessionsLoadedAsync(serverID string) {

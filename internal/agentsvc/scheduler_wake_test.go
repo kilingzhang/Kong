@@ -28,7 +28,7 @@ func TestWakingASessionBringsBackItsReleasedWorktree(t *testing.T) {
 	checkoutTestGit(t, root, "worktree", "remove", copyPath)
 
 	// What the turn itself does is not this test's concern.
-	_ = service.WakeSession(context.Background(), session.ID, "Go on with the room", nil, nil)
+	_ = service.WakeSession(context.Background(), session.ID, "Go on with the room")
 
 	if _, err := os.Stat(filepath.Join(copyPath, ".git")); err != nil {
 		t.Fatalf("the worktree is back before the turn: %v", err)

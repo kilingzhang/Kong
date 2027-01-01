@@ -36,7 +36,7 @@ func (v *view) memberWork(c *ui.Context, m agentproto.RoomMember) {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, m.Name).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 							if m.ID == e.Lead {
-								leadTag(c, p, tx, v.inChat())
+								kit.RenderWhoTag(c, p, leadWords(tx, v.inChat()))
 							}
 						})
 						sub := []string{agentLabel(m)}

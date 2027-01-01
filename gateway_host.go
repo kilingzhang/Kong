@@ -521,12 +521,6 @@ func (h *gatewayHost) ApplyServerMeshProfileLive(mp kongproto.MeshProfile) {
 func (h *gatewayHost) HandleRemoteDeviceSettingsEvent(sid string, ev kongrpc.SequencedEvent) bool {
 	return h.a.settingsCtrl().HandleRemoteDeviceSettingsEvent(sid, ev)
 }
-func (h *gatewayHost) SetRemoteProfiles(sid string, profiles []agentproto.ExecutionProfile) {
-	if st := h.a.settingsCtrl().RemoteDevices[sid]; st != nil {
-		st.Profiles = profiles
-		st.ProfilesLoaded = true
-	}
-}
 func (h *gatewayHost) GetKongCLIState(serverID string) (gateway.KongCLIState, bool) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {

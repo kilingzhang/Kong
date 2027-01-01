@@ -135,7 +135,7 @@ func TestAFullComputerStillRunsCommandsFromOthers(t *testing.T) {
 	})
 	ran := 0
 	for range 5 {
-		out, apiErr := srv.runRemoteExecHere(context.Background(), remoteExecCaller{}, resolved)
+		out, apiErr := srv.runRemoteExecHere(context.Background(), remoteExecCaller{}, resolved, nil)
 		if apiErr != nil || !strings.Contains(out.Stdout, "still here") {
 			t.Fatalf("run %d: %+v %v", ran, out, apiErr)
 		}

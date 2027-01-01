@@ -115,6 +115,9 @@ type BotEventDetail struct {
 	SayingID string `json:"saying_id,omitempty"`
 	// Why is the reason it gave for saying this now.
 	Why string `json:"why,omitempty"`
+	// For is what the user cares about that the bot's own work was for, when
+	// this is what came of it.
+	For string `json:"for,omitempty"`
 	// The routine whose run the report ends, if any.
 	RoutineID   string `json:"routine_id,omitempty"`
 	RoutineName string `json:"routine_name,omitempty"`
@@ -462,13 +465,15 @@ const (
 	BotUsageTalk     = "talk"       // turns of its chat that the user started
 	BotUsageWork     = "work"       // helpers the user's messages led to
 	BotUsageRoutine  = "routine"    // helpers of a routine; Owner names the routine
+	BotUsageOwnWork  = "own_work"   // steps of a piece of its own work; Owner names the piece
+	BotUsageUpkeep   = "upkeep"     // other helpers it began itself: looking after sessions, notes, and routines
 	BotUsageOnItsOwn = "on_its_own" // check-ins, news, and promises
 	BotUsageClerk    = "clerk"      // single questions beside the conversation
 	BotUsageReview   = "review"     // the engine's own review of commands
 )
 
 // BotUsageKinds lists the owners in the order they are shown.
-var BotUsageKinds = []string{BotUsageTalk, BotUsageWork, BotUsageRoutine, BotUsageOnItsOwn, BotUsageClerk, BotUsageReview}
+var BotUsageKinds = []string{BotUsageTalk, BotUsageWork, BotUsageRoutine, BotUsageOwnWork, BotUsageUpkeep, BotUsageOnItsOwn, BotUsageClerk, BotUsageReview}
 
 // BotUsageInput asks for the last Days days of usage (1 to 90; 0 means 7).
 type BotUsageInput struct {
@@ -480,7 +485,8 @@ type BotUsageRow struct {
 	Day   string `json:"day"` // "YYYY-MM-DD" in the bots' time zone
 	BotID string `json:"bot_id"`
 	Kind  string `json:"kind"`
-	// Owner is the routine of a BotUsageRoutine row, with its name while it exists.
+	// Owner is the routine of a BotUsageRoutine row, or the piece of work of a
+	// BotUsageOwnWork row, with its name while it exists.
 	Owner     string `json:"owner,omitempty"`
 	OwnerName string `json:"owner_name,omitempty"`
 	Calls     int64  `json:"calls"` // model calls
@@ -689,6 +695,8 @@ type BotHelper struct {
 	// RoutineID and RunID are the routine and the run it works for.
 	RoutineID string `json:"routine_id,omitempty"`
 	RunID     string `json:"run_id,omitempty"`
+	// WorkID is the piece of the bot's own work it takes a step of (OwnWork).
+	WorkID string `json:"work_id,omitempty"`
 	// ForUser says the user asked for the work, so it may ask them for what
 	// it needs as a turn of their own may. Work nobody asked for reports what
 	// is missing instead: nobody sits there to answer a card.

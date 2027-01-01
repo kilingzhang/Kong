@@ -283,3 +283,46 @@ func TestLiveActivityMultiHostCompletedOmitsStaleDateAndRefreshesActive(t *testi
 		t.Fatalf("expected multi-host completed update with StaleDate=0, got %+v", comp)
 	}
 }
+
+// The lock screen shows the user's own chats: a helper's work and questions
+// stand under the chat it works for, and the link opens what asks.
+func TestLiveActivityShowsHelpersUnderTheirChat(t *testing.T) {
+	p := &liveActivityPusher{server: &Server{}}
+	rec := &liveActivityDeviceRecord{Locale: "en", ServerID: "srv"}
+	helper := func(id, of string) agentproto.Session {
+		return agentproto.Session{ID: id, Title: id, Status: "running", UpdatedAt: 90_000, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: of, ReportsBack: true}}
+	}
+	asks := helper("asks", "lead")
+	asks.PendingCount, asks.PendingApprovalCount = 1, 1
+	failed := helper("failed", "lead")
+	failed.Status, failed.HasUnread = "error", true
+	alone := agentproto.Session{ID: "alone", Title: "Alone", Status: "idle", PendingCount: 1, ScheduledTaskID: "nightly", UpdatedAt: 80_000}
+	snap := agentproto.IndexSnapshot{Sessions: []agentproto.Session{
+		{ID: "lead", Title: "Refunds", Status: "idle"}, helper("one", "lead"), helper("two", "lead"), asks, failed, alone,
+	}}
+
+	state, active := p.computeContentState(snap, rec, time.Unix(100, 0))
+	if !active || state.ActiveCount != 1 || state.AttentionCount != 2 || len(state.Rows) != 2 {
+		t.Fatalf("active %d, attention %d, rows %+v; want one chat at work, two that need the user", state.ActiveCount, state.AttentionCount, state.Rows)
+	}
+	if r := state.Rows[0]; r.SessionID != "lead" || r.Title != "Refunds" || r.Phase != "waiting_for_approval" || r.DeepLink != sessionDeepLink("srv", "asks") {
+		t.Errorf("the question of a helper = %+v", r)
+	}
+	if r := state.Rows[1]; r.SessionID != "alone" || r.DeepLink != sessionDeepLink("srv", "alone") {
+		t.Errorf("a run of a schedule that asks = %+v", r)
+	}
+
+	// Nobody but the user is asked, so the chat itself opens.
+	snap.Sessions = snap.Sessions[:3]
+	state, _ = p.computeContentState(snap, rec, time.Unix(100, 0))
+	if len(state.Rows) != 1 || state.Rows[0].Phase != "running" || state.Rows[0].DeepLink != sessionDeepLink("srv", "lead") {
+		t.Errorf("helpers at work = %+v", state.Rows)
+	}
+
+	// The chat they work for is on another computer: it lends its name, and the
+	// link leads to the helper here.
+	cands, _, _ := p.collectLiveActivityCandidates(agentproto.IndexSnapshot{Sessions: snap.Sessions[1:]}, snap.Sessions[:1])
+	if len(cands) != 1 || cands[0].sess.Title != "Refunds" || cands[0].sess.ID != "one" || cands[0].opens != "one" {
+		t.Errorf("helpers of a chat elsewhere = %+v", cands)
+	}
+}

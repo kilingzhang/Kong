@@ -19,6 +19,7 @@ type agentSidebarSessionRowSpec struct {
 	searchHighlighted bool
 	searchSubtitle    string
 	searchSemantic    bool
+	owner             string // what a helper works for, which search shows
 	recentPosition    int
 	previews          *sidebarPreviewRequests
 	rowRole           sidebarRowRole
@@ -81,7 +82,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		}
 	}
 	pendingCount, pendingApprovals := s.SessionPendingCounts(sess)
-	priority := sidebarPriority(sess, pendingCount)
+	priority := s.rowPriority(sess)
 	statusLabel, statusTip := "", ""
 	statusTone := statusColors.Completed
 	switch priority {
@@ -117,7 +118,10 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	singleProjFiltered := hasProj && len(s.search.ProjectFilterIDs) == 1 && s.search.ProjectFilterIDs[proj.ID]
 	stalledBackground := sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0
 	stalledTurn := kit.SessionHasActiveTurnStall(sess)
-	activelyRunning := !stalledBackground && !stalledTurn && sess.HasActiveWork()
+	activelyRunning := !stalledBackground && !stalledTurn && s.RowWorks(sess)
+	if since := s.helpers(sess.ID).SinceMs; since > 0 && !sess.HasActiveWork() {
+		sess.TurnStartedAt = &since // only those that work for it do
+	}
 	waitingBackground := stalledBackground
 	turnRunning := activelyRunning || waitingBackground || stalledTurn
 	s.scheduleSidebarRowTimer(c, previews, sess, activelyRunning, waitingBackground)
@@ -149,6 +153,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		reopenSize:       min(sessRowH, kit.WorkspaceControlSize(c, 20)),
 		pendingCount:     pendingCount,
 		pendingApprovals: pendingApprovals,
+		works:            sidebarRowHelpers{asks: s.AsksInRow(sess), help: s.RowHelp(tx, sess), owner: spec.owner},
 		recentPosition:   recentPosition,
 		searchSubtitle:   spec.searchSubtitle,
 		searchSemantic:   spec.searchSemantic,

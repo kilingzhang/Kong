@@ -49,6 +49,8 @@ type botManager struct {
 	convs             map[string]*botConv       // the open conversation of each chat
 	talks             map[string]*botTalk       // by chat
 	tracker           botrt.Tracker             // where the user is
+	interests         interestsShare            // how the list of what the user cares about is shared
+	own               botOwnWork                // what the bots carry on of their own accord
 	lateTraces        map[string][]string       // by session: what waits for its next tool answer
 	turnSubjects      map[string][]string       // by chat: what its running turn read about
 	tracesSent        map[string]time.Time      // by kind and subject: when an act last went to the primary bot's computer
@@ -99,6 +101,13 @@ type botsMetaDoc struct {
 	CheckIns map[string]*botCheckInState `json:"check_ins,omitempty"`
 	// Memory is where each bot's memory stands, by bot ID.
 	Memory map[string]*botMemoryState `json:"memory,omitempty"`
+	// Interests is where the reading of what the user wrote stands.
+	Interests interestsState `json:"interests,omitzero"`
+	// OwnLooks is where each bot stands with looking for work of its own, by
+	// bot ID.
+	OwnLooks map[string]*botOwnLook `json:"own_looks,omitempty"`
+	// LockWorks are the engines whose agent got through a step in the lock.
+	LockWorks map[string]bool `json:"lock_works,omitempty"`
 	// Life is where each bot's inner life stands, by bot ID.
 	Life map[string]*botLifeState `json:"life,omitempty"`
 	// Pats are when the user patted each bot, by bot ID.
@@ -197,6 +206,7 @@ func (s *Service) initBots() {
 	s.findCutBotTurns()
 	s.findCutHelpers()
 	s.loadBotRoutines()
+	s.loadOwnWork()
 	s.recoverBots()
 	s.moveOldBots(old, metaJSON)
 	s.leaveReviewedMode(metaJSON)
@@ -737,6 +747,10 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	maps.DeleteFunc(m.meta.Hives, func(_ string, h botHive) bool { return h.BotID == b.ID })
 	err := s.saveBotsLocked()
 	m.mu.Unlock()
+	s.dropOwnWorkOf(b.ID)
+	if err := s.dropInterestsOf(b.ID); err != nil {
+		s.diagEvent("agent", "bots.interests_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
+	}
 	s.notifyBotsChanged()
 	return err
 }

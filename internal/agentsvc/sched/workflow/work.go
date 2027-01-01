@@ -258,6 +258,8 @@ func (m *Module) newChat(ctx context.Context, st *flow.State, node agentproto.Fl
 		c.Under = agentproto.SessionRef{Device: owner.Device, SessionID: owner.ID}
 	case agentproto.FlowOwnerBot:
 		c.Bot, c.BotHost = owner.ID, owner.Device
+	case agentproto.FlowOwnerSchedule:
+		c.Schedule = owner.ID
 	}
 	sess, err := m.chats.Start(ctx, c)
 	return chat{SessionRef: agentproto.SessionRef{Device: at, SessionID: sess.ID}, agent: engineOf(sess)}, err

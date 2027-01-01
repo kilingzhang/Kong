@@ -49,6 +49,8 @@ type agentCitationCardArgs struct {
 	translatedComment string
 	sidebarPreview    bool
 	suppressComment   bool
+	// pictures are those of the sent message, shown above its text.
+	pictures *messagePictures
 }
 
 type agentEffortSliderArgs struct {
@@ -154,6 +156,8 @@ type agentUserMsgBodyArgs struct {
 	// as in a bot chat.
 	hideSteerBadge bool
 	toBot          bool // it was said to a bot
+	// picturesInText leaves pictures as chips in the text, where a row is low.
+	picturesInText bool
 }
 
 type agentRunningClusterArgs struct {
@@ -164,6 +168,7 @@ type agentRunningClusterArgs struct {
 	local         *agentComposerSmartLocal
 	actionSize    float32
 	hasContent    bool
+	wordless      bool // see composerRow
 	DisableMotion bool
 	fireWithMode  func(string, bool)
 }

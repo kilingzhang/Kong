@@ -26,6 +26,9 @@ type HostConnInfo struct {
 	LinkPath   string
 	Connected  bool
 	Connecting bool
+	// LastSeenMs is when a computer that is out of reach was last there.
+	LastSeenMs int64
+	Wake       gateway.WakeState
 }
 
 // CloudHostEntry represents one iCloud Mesh peer entry used to enrich direct-dial credentials.
@@ -90,6 +93,9 @@ type HostTransportPort interface {
 	StateDir() string
 	RemoteHostsSnapshot() []kongproto.HostRecord
 	HostConnSnapshot(hostID string) (HostConnInfo, bool)
+	// WakeHost wakes a computer that is out of reach, when another of the
+	// user's computers can.
+	WakeHost(hostID string)
 	ClientLabelLookup() func(context.Context) string
 	IngressHostSnapshot() IngressHostSnapshot
 	HostEnrichmentSnapshot() HostEnrichmentSnapshot
@@ -132,8 +138,52 @@ type ShellWindowPort interface {
 	QueueToast(kind, title, body string)
 	RecordDiagnostic(category, event string, fields map[string]any)
 	BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg AdaptiveDialogConfig) (sheet bool, bodyMaxH float32, dismissed bool)
-	ActiveSessionReplyNotice(tx locales.Messages) (label string, sessionID string, active bool)
+	// ChatBehind reports whether a chat lies behind the computer's screen, and
+	// whether something new waits in it.
+	ChatBehind() (open, news bool)
 	SendSnapshotToActiveSession(pngBytes []byte, windowTitle string) bool
+	// PickPhotos and PickFiles ask for things on this device and hand on what
+	// the user chose.
+	PickPhotos(receive func(paths []string))
+	PickFiles(receive func(paths []string))
+	// SetStatusBarHidden hides the phone's own line of clock and battery, whose
+	// place the screen of a computer uses.
+	SetStatusBarHidden(hidden bool)
+}
+
+// DictationProblem says why speech did not become text.
+type DictationProblem string
+
+const (
+	DictationNoMicrophone DictationProblem = "microphone"
+	DictationNoSpeech     DictationProblem = "speech"
+	DictationFailed       DictationProblem = "failed"
+)
+
+// DictationUpdate is what has been heard so far.
+type DictationUpdate struct {
+	Words string
+	// Level is how loud it is, from 0 to 1.
+	Level float64
+	// Done is set once Words is complete.
+	Done    bool
+	Problem DictationProblem
+}
+
+// Dictation is one time of listening.
+type Dictation interface {
+	// Finish ends listening. The last update follows with the complete words.
+	Finish()
+	Cancel()
+}
+
+// DictationPort turns what the user says into text on this device.
+type DictationPort interface {
+	DictationAvailable() bool
+	// StartDictation listens until the user is done. on may run on any
+	// goroutine.
+	StartDictation(on func(DictationUpdate)) Dictation
+	OpenDictationSettings(problem DictationProblem)
 }
 
 // ScreenAppPort runs computers' screens as apps of their own.
@@ -173,12 +223,20 @@ type PrefsAndLocalePort interface {
 	QuickInputs() []QuickInput
 	AddQuickInput(label, text string)
 	RemoveQuickInput(id string)
+	// RemoteKeys is the row of keys the user made for an app. SetRemoteKeys
+	// keeps one; nil gives the app Kong's own keys again.
+	RemoteKeys(app string) ([]kongproto.RemoteKey, bool)
+	SetRemoteKeys(app string, keys []kongproto.RemoteKey)
 	IsToolbarItemHidden(id string) bool
 	ToggleToolbarItemHidden(id string)
 	CloseWindowAction() string
 	KeepBackgroundFullFPS() bool
 	SetKeepBackgroundFullFPS(enabled bool)
 	AutoPiPOnMinimize() bool
+	// AutoCover covers a computer's own screen while a phone controls it and
+	// nobody else uses it.
+	AutoCover() bool
+	SetAutoCover(enabled bool)
 }
 
 // AppLifecyclePort reports whether the app has committed to quitting, so a
@@ -192,6 +250,7 @@ type Host interface {
 	HostTransportPort
 	ShellWindowPort
 	ScreenAppPort
+	DictationPort
 	EmbeddedPanelPort
 	PrefsAndLocalePort
 	AppLifecyclePort

@@ -20,6 +20,7 @@ type leafPaneRenderSpec struct {
 	isTopRight      bool
 	isTopRow        bool
 	isSingleInLayer bool
+	glide           *paneGlide
 }
 
 func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *kit.UIBlock) {
@@ -47,9 +48,12 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 	}
 	blk.LastFocusWithin = focusWithin
 	focused := win.FocusedBlockID == blk.ID
-	isActivePane := isSingleInLayer || focused
+	// A phone shows one pane at a time, and none of them waits in the background:
+	// one that slides away keeps its look.
+	isActivePane := isSingleInLayer || focused || w.UsesPhoneSessionRoot()
 
-	bg, fadeContent := w.PaneSurfaceStyle(t, p, isSingleInLayer, isActivePane || w.talkIsPartOf(win))
+	dim := kit.PaneDim(c, blk.ID, !isSingleInLayer && !isActivePane && !w.talkIsPartOf(win))
+	bg, fadeContent := w.PaneSurface(t, p, dim), dim > 0
 	if isTiled {
 		// Tiled panes are square and borderless; the window's own rounded
 		// clip shapes the outer corners. A transparent surface leaves the
@@ -94,7 +98,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 					if !isCreationPane {
 						isCreationPane = sess.IsCreation()
 					}
-					if !isCreationPane && sess.IsHiddenChild() {
+					if !isCreationPane && w.IsCompanionBlock(blk) {
 						isSideChatPane = true
 						companionSess = sess
 					}
@@ -135,8 +139,6 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 		switch blk.Kind {
 		case kit.BlockKindTerminal:
 			w.host.TerminalRenderBlock(c, t, p, m, blk, fadeContent)
-		case kit.BlockKindOrchestrator:
-			w.host.RenderOrchestratorPaneBlock(c, t, p, blk)
 		case kit.BlockKindWireInspector:
 			w.host.WireRenderBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		case kit.BlockKindGitChanges:
@@ -165,5 +167,5 @@ func (w *Controller) EstimatedCanvasWidth(c *ui.Context) float32 {
 	if winW <= 0 {
 		return 900
 	}
-	return max(320, winW-w.SideWidth(winW))
+	return min(winW, max(320, winW-w.SideWidth(winW)))
 }

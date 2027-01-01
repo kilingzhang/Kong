@@ -64,6 +64,7 @@ var kongAPIWiring = map[string]bool{
 	"liveactivity.register": true, "liveactivity.unregister": true,
 	"terminal.ticket": true, "portfwd.ticket": true, "remotehost.ticket": true,
 	"workspace.loopback_ticket": true, "device.hub_ticket": true,
+	"remotehost.agent.act":     true, // remote_control, which asks the user first
 	"remotehost.capture.start": true, "remotehost.capture.stop": true,
 	"browserhost.open": true, "browserhost.command": true, "browserhost.state": true,
 	"workspace.attach": true, "workspace.checkout": true, "workspace.files": true, "workspace.worktree.create": true,
@@ -74,7 +75,7 @@ var kongAPIWiring = map[string]bool{
 	"agent.bots.presence": true, "agent.bots.drafts.answer": true,
 	// What the user did and how they took a message is theirs to say, and a
 	// digest is handed over by Kong itself.
-	"agent.user.trace": true, "agent.bots.sayings.react": true, "agent.session.digest.put": true,
+	"agent.user.trace": true, "agent.user.words": true, "agent.user.interests": true, "agent.bots.sayings.react": true, "agent.session.digest.put": true,
 	"agent.bots.device.answer": true, "agent.bots.computer.access": true,
 	"agent.bots.mail.save": true, "agent.bots.secrets.save": true, "agent.bots.secrets.remove": true, "agent.bots.screens.frame": true,
 	"agent.bots.screens.input": true, "agent.bots.screens.take": true,

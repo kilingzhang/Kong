@@ -32,18 +32,18 @@ func TestProfileWorkSessions(t *testing.T) {
 
 	// Populate running, waiting, finished, moved and Bot-only sessions.
 	app.work = []WorkSession{
-		{ID: "w-run", Title: "Sync Apple Health", ProjectName: "Kong", Running: true, CanMoveToSessions: true},
-		{ID: "w-wait", Title: "Summarize inbox", ProjectName: "Mail", Waiting: true, CanMoveToSessions: true},
-		{ID: "w-done-1", Title: "Fix crash log", ProjectName: "Kong", CanMoveToSessions: true},
-		{ID: "w-done-2", Title: "Audit hooks", ProjectName: "Kong", CanMoveToSessions: true, ShowInSessions: true},
-		{ID: "w-done-3", Title: "Trim docs", ProjectName: "Kong", CanMoveToSessions: true},
+		{ID: "w-run", Title: "Sync Apple Health", ProjectName: "Kong", Running: true, MayShowInList: true},
+		{ID: "w-wait", Title: "Summarize inbox", ProjectName: "Mail", Waiting: true, MayShowInList: true},
+		{ID: "w-done-1", Title: "Fix crash log", ProjectName: "Kong", MayShowInList: true},
+		{ID: "w-done-2", Title: "Audit hooks", ProjectName: "Kong", MayShowInList: true, ShowInSessions: true},
+		{ID: "w-done-3", Title: "Trim docs", ProjectName: "Kong", MayShowInList: true},
 		{ID: "w-local", Title: "Only in Bots"},
 	}
 	frames(tt)
 	// What waits for the user comes first, then what runs, then the rest.
 	inOrder(t, tt, tx.BotsWorkStatusWaiting(), "Summarize inbox", tx.BotsWorkStatusRunning(), "Sync Apple Health",
 		tx.BotsSessionsOver(), "Fix crash log", "Audit hooks", "Trim docs", "Only in Bots")
-	if !tt.HasText(tx.BotsWorkInSessions()) || !tt.HasText(tx.BotWorkBannerInBotWorkspace()) {
+	if !tt.HasText(tx.HelperInList()) || !tt.HasText(tx.BotWorkBannerInBotWorkspace()) {
 		t.Fatalf("expected moved tag and Bot-only note, texts=%v", tt.Texts())
 	}
 
@@ -83,7 +83,7 @@ func TestProfileWorkSessions(t *testing.T) {
 	if gotID != "w-run" || gotW < 100 || gotH < 100 {
 		t.Fatalf("transcript rendered id=%q at %v x %v", gotID, gotW, gotH)
 	}
-	if !named(tt, tx.BotsWorkStop()) || !named(tt, tx.BotsWorkMoveToSessions()) {
+	if !named(tt, tx.BotsWorkStop()) || !named(tt, tx.HelperShowInList()) {
 		t.Fatalf("expected detail actions Stop and Move to Sessions, texts=%v", tt.Texts())
 	}
 
@@ -115,15 +115,15 @@ func TestProfileWorkSessions(t *testing.T) {
 	if !slices.Equal(app.workStops, []string{"w-run"}) {
 		t.Fatalf("workStops = %v, want [w-run]", app.workStops)
 	}
-	click(t, tt, ui.RoleButton, tx.BotsWorkMoveToSessions())
+	click(t, tt, ui.RoleButton, tx.HelperShowInList())
 	if !slices.Equal(app.workMoves, []string{"w-run true"}) {
 		t.Fatalf("workMoves = %v, want [w-run true]", app.workMoves)
 	}
 	frames(tt)
-	if !named(tt, tx.BotsWorkMoveToBot()) || !tt.HasText(tx.BotsWorkInSessions()) {
+	if !named(tt, tx.HelperTakeOutOfList()) || !tt.HasText(tx.HelperInList()) {
 		t.Fatalf("expected moved detail to offer Move back to Bot and tag, texts=%v", tt.Texts())
 	}
-	click(t, tt, ui.RoleButton, tx.BotsWorkMoveToBot())
+	click(t, tt, ui.RoleButton, tx.HelperTakeOutOfList())
 	if !slices.Equal(app.workMoves, []string{"w-run true", "w-run false"}) {
 		t.Fatalf("workMoves = %v, want [w-run true, w-run false]", app.workMoves)
 	}
@@ -160,13 +160,13 @@ func TestProfileWorkSessions(t *testing.T) {
 	if !slices.Equal(app.workOpens, []string{"w-run", "w-done-1"}) {
 		t.Fatalf("menu open workOpens=%v", app.workOpens)
 	}
-	run(t, build(), tx.BotsWorkMoveToSessions())
+	run(t, build(), tx.HelperShowInList())
 	if !slices.Equal(app.workMoves, []string{"w-run true", "w-run false", "w-done-1 true"}) {
 		t.Fatalf("menu move workMoves=%v", app.workMoves)
 	}
 	frames(tt)
 	build = app.menus["bot-work-menu-w-done-1"]
-	run(t, build(), tx.BotsWorkMoveToBot())
+	run(t, build(), tx.HelperTakeOutOfList())
 	if app.workMoves[len(app.workMoves)-1] != "w-done-1 false" {
 		t.Fatalf("menu move back workMoves=%v", app.workMoves)
 	}
@@ -230,7 +230,7 @@ func inOrder(t *testing.T, tt *ui.Tester, want ...string) {
 // ends on the same lines.
 func TestWorkSessionsLineUp(t *testing.T) {
 	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) { v.Primary = true }))
-	app.work = []WorkSession{{ID: "w-run", Title: "Sync Apple Health", ProjectName: "Kong", Running: true, CanMoveToSessions: true}}
+	app.work = []WorkSession{{ID: "w-run", Title: "Sync Apple Health", ProjectName: "Kong", Running: true, MayShowInList: true}}
 	app.shown = "chat-b1"
 	for _, phone := range []bool{false, true} {
 		ctl := New(app)
@@ -394,8 +394,8 @@ func TestPhoneProfileSessions(t *testing.T) {
 	ctl := New(app)
 	app.shown = "chat-b1"
 	app.work = []WorkSession{
-		{ID: "w-run", Title: "Sync Apple Health", ProjectName: "Kong", Running: true, CanMoveToSessions: true},
-		{ID: "w-moved", Title: "Audit hooks", ProjectName: "Kong", CanMoveToSessions: true, ShowInSessions: true},
+		{ID: "w-run", Title: "Sync Apple Health", ProjectName: "Kong", Running: true, MayShowInList: true},
+		{ID: "w-moved", Title: "Audit hooks", ProjectName: "Kong", MayShowInList: true, ShowInSessions: true},
 		{ID: "w-local", Title: "Only in Bots"},
 	}
 	app.workTranscript = func(c *ui.Context, id string, w, h float32) bool {
@@ -428,7 +428,7 @@ func TestPhoneProfileSessions(t *testing.T) {
 
 func TestWorkActionsOfflineToast(t *testing.T) {
 	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) { v.Primary = true }))
-	app.work = []WorkSession{{ID: "w-run", Title: "Sync Apple Health", ProjectName: "Kong", Running: true, CanMoveToSessions: true}}
+	app.work = []WorkSession{{ID: "w-run", Title: "Sync Apple Health", ProjectName: "Kong", Running: true, MayShowInList: true}}
 	ctl := New(app)
 	app.shown = "chat-b1"
 	ctl.SetProfileOpen(true)
@@ -439,14 +439,14 @@ func TestWorkActionsOfflineToast(t *testing.T) {
 	frames(tt)
 
 	click(t, tt, ui.RoleButton, tx.BotsWorkStop())
-	run(t, app.menus["bot-work-more-w-run"](), tx.BotsWorkMoveToSessions())
+	run(t, app.menus["bot-work-more-w-run"](), tx.HelperShowInList())
 	// Its detail still opens, and its buttons say the same.
 	click(t, tt, ui.RoleButton, "Sync Apple Health")
 	if app.workPreview != "w-run" || !tt.HasText(tx.BotsWorkGone()) {
 		t.Fatalf("offline detail should open and explain missing transcript, preview=%q texts=%v", app.workPreview, tt.Texts())
 	}
 	click(t, tt, ui.RoleButton, tx.BotsWorkStop())
-	click(t, tt, ui.RoleButton, tx.BotsWorkMoveToSessions())
+	click(t, tt, ui.RoleButton, tx.HelperShowInList())
 	if len(app.workStops) != 0 || len(app.workMoves) != 0 {
 		t.Fatalf("offline actions should not reach the host, stops=%v moves=%v", app.workStops, app.workMoves)
 	}

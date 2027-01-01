@@ -19,7 +19,7 @@ type dialogSpec struct {
 func (ctrl *Controller) dialog(c *ui.Context, spec dialogSpec) {
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	ui.DialogBase(c.Key(spec.key), spec.open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key(spec.key), spec.open, func(backdrop, panel ui.Element) {
 		scrim := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		shadow, border := float32(.24), float32(.12)
 		if t.Dark {
@@ -53,13 +53,6 @@ func dialogTitle(c *ui.Context, p kit.Palette, title, desc string) {
 		if desc != "" {
 			ui.Text(c, desc).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted)
 		}
-	})
-}
-
-func formField(c *ui.Context, p kit.Palette, label string, content func()) {
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-		content()
 	})
 }
 

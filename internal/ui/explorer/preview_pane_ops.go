@@ -116,9 +116,12 @@ func (fp *filePreviewPane) previewModeActive() bool {
 // showRendered goes to the rendered view, which shows an edit that is not saved
 // yet as well.
 func (fp *filePreviewPane) showRendered() {
-	if fp.isDirty() {
-		fp.showUnsaved()
-	} else if fp.edit.editing && !fp.edit.saving {
+	switch dirty := fp.isDirty(); {
+	case dirty || fp.edit.editing && !fp.previewModeActive() && fp.canWriteFormatted():
+		if fp.mdView.formatted = fp.canWriteFormatted(); dirty {
+			fp.showUnsaved()
+		}
+	case fp.edit.editing && !fp.edit.saving:
 		fp.endEdit()
 	}
 	fp.setPreviewMode(true)

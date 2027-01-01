@@ -91,12 +91,11 @@ type rdCursorClipboardState struct {
 
 type rdPopoverMenusState struct {
 	// Popover, overlay & sheet states (mutually exclusive menus).
-	infoMenuOpen          bool
-	targetMenuOpen        bool
-	clipMenuOpen          bool
-	cmdMenuOpen           bool
-	mobileSheetOpen       bool
-	mobileToolbarExpanded bool
+	infoMenuOpen    bool
+	targetMenuOpen  bool
+	clipMenuOpen    bool
+	cmdMenuOpen     bool
+	mobileSheetOpen bool
 }
 
 type rdUnlockModalState struct {
@@ -107,8 +106,10 @@ type rdUnlockModalState struct {
 	unlockBusy      bool
 	unlockErr       string
 	autoUnlocking   bool
-	showDebugHUD    bool
-	fnKeysOpen      bool
+	// stayLocked is set after somebody locked the computer on purpose, here or
+	// there. It then waits for the user to unlock it.
+	stayLocked   bool
+	showDebugHUD bool
 }
 
 const (
@@ -301,7 +302,7 @@ type rdAppStageState struct {
 	appOpGen             uint64            // monotonic counter serializing open/focus/return operations
 	appVirtualEnsuring   bool              // true while auto-creating App Mode virtual display
 	appStageW            float32           // exact unobstructed mobile video canvas width (excluding safe area)
-	appStageH            float32           // exact unobstructed mobile video canvas height (excluding safe area & Home Bar)
+	appStageH            float32           // exact unobstructed mobile video canvas height (between the strip and the bar)
 	appQuittingPIDs      map[int]time.Time // tracks in-flight Quit requests for loading + Force Quit fallback
 	appClosingWinIDs     map[uint32]time.Time
 	appReplacePID        int
@@ -312,10 +313,7 @@ type rdAppStageState struct {
 	appDefaultZoomSet    bool
 	appRunningScroll     ui.ScrollState
 	appAllScroll         ui.ScrollState
-	pressAppScroll       bool // true when non-native fallback touch in App Mode is scrolling
-	homeBarSwipeActive   bool
-	homeBarSwipeStartX   float32
-	homeBarSwipeStartY   float32
+	pressAppScroll       bool            // true when non-native fallback touch in App Mode is scrolling
 	desktopBroughtWinIDs map[uint32]bool // Snug Desk.brought: windows centered onto current display in Desktop Mode
 }
 

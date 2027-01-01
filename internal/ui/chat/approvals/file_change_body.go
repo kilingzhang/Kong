@@ -75,11 +75,12 @@ func (ctrl *Controller) renderFileChangeList(c *ui.Context, rc reqRenderCtx, pre
 	monoMedium := ctrl.host.ScaledCardMonoFont(kit.FontLabel)
 	var diffPrev fileChangeDiffPreview
 	hasDiffPreview := false
-	sc := ui.Scroll(c.Key("fc-scroll-"+req.ID)).FillWidth().MaxHeight(132).
+	const bleed = 7 // the buttons at the ends reach past the text, and the list cuts what is outside it
+	sc := ui.Scroll(c.Key("fc-scroll-"+req.ID)).AlignSelf(ui.Stretch).Margin(0, -bleed).MaxHeight(132).
 		TrackScroll(st.scrollForChanges(req.ID)).ScrollbarAxes(false, true).
 		ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
 	sc.Children(func() {
-		ui.Column(c.Key("req-fc-list")).FillWidth().MinWidth(0).Children(func() {
+		ui.Column(c.Key("req-fc-list")).FillWidth().Padding(0, bleed).MinWidth(0).Children(func() {
 			for i, ch := range req.Changes {
 				idx := i
 				rawPath := kit.FirstNonEmptyString(ch.Path, ch.MovePath)

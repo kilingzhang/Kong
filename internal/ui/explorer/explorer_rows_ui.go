@@ -146,7 +146,7 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 		}
 
 		if r.DirDirty {
-			ui.Box(row.Context).Size(6, 6).Radius(3).Shrink(0).Background(p.Warning)
+			kit.RenderStatusDot(row.Context, 6, p.Warning)
 		} else if r.GitStatus != "" {
 			ui.Text(row.Context, r.GitStatus).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
 				FontWeight(kit.WeightStrong).TextColor(explorerGitStatusColor(p, r.GitStatus)).SingleLine().Shrink(0)
@@ -372,7 +372,7 @@ func (ex *Controller) renderExplorerSearchResults(c *ui.Context, rc *explorerRen
 				}
 			})
 			if dirDirty {
-				ui.Box(row.Context).Size(6, 6).Radius(3).Shrink(0).Background(p.Warning)
+				kit.RenderStatusDot(row.Context, 6, p.Warning)
 			} else if gitSt != "" {
 				ui.Text(row.Context, gitSt).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
 					FontWeight(kit.WeightStrong).TextColor(explorerGitStatusColor(p, gitSt)).SingleLine().Shrink(0)

@@ -57,7 +57,7 @@ func TestGoalPauseAndWakePreservesResumeOnWake(t *testing.T) {
 		t.Fatalf("expected paused goal with ResumeOnWake=true, got %+v", afterPause.Schedulers.Goal)
 	}
 
-	_, _ = svc.wakeSessionDetailed(t.Context(), sess.ID, "child done", nil, nil)
+	_, _ = svc.wakeSessionDetailed(t.Context(), sess.ID, "child done")
 	afterWake, _, ok := svc.store.FindSession(sess.ID)
 	if !ok || afterWake.Schedulers.Goal == nil || afterWake.Schedulers.Goal.Status != "active" || afterWake.Schedulers.Goal.ResumeOnWake {
 		t.Fatalf("expected reactivated goal with ResumeOnWake=false, got %+v", afterWake.Schedulers.Goal)

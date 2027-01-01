@@ -910,7 +910,6 @@ func TestAgentModelPickerRailIconsAligned(t *testing.T) {
 	all := tt.AccessAll()
 	railLabels := []string{
 		a.msg().AgentModelFavorites(),
-		a.msg().ComposerPickerOrchestration(),
 		"Codex",
 		"Claude Code",
 		"Antigravity",

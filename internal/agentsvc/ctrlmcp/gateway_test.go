@@ -30,6 +30,7 @@ func toolNames(tools []agentproto.ToolDescriptor) []string {
 func rootSessionTools() []string {
 	return []string{
 		ToolRemoteExec,
+		ToolRemoteControl,
 		ToolRoomOpen,
 		ToolTask,
 		ToolFlow,
@@ -106,54 +107,6 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 		t.Fatalf("paused goal expected only baseline session tools %v, got %v", rootSessionTools(), got)
 	}
 
-	// 3. Orchestrator solo: plan / plan_review -> plan_exit; execute -> plan_enter.
-	for _, phase := range []string{"plan", "plan_review"} {
-		orcPlan := &agentproto.Session{
-			ID: "sess-orc-" + phase,
-			Schedulers: agentproto.SessionSchedulers{
-				Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: phase},
-			},
-		}
-		if got := toolNames(gw.VisibleTools(orcPlan)); !slices.Equal(got, withRootSessionTools(ToolPlanExit)) {
-			t.Fatalf("orchestrator %s expected %v, got %v", phase, withRootSessionTools(ToolPlanExit), got)
-		}
-	}
-	orcExec := &agentproto.Session{
-		ID: "sess-orc-exec",
-		Schedulers: agentproto.SessionSchedulers{
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
-		},
-	}
-	if got := toolNames(gw.VisibleTools(orcExec)); !slices.Equal(got, withRootSessionTools(ToolPlanEnter)) {
-		t.Fatalf("orchestrator execute expected %v, got %v", withRootSessionTools(ToolPlanEnter), got)
-	}
-
-	// 4. Goal + Orchestrator:
-	//    plan / plan_review -> goal_complete + plan_exit (+ baseline session tools)
-	//    execute -> ONLY plan_enter (+ baseline session tools; goal_complete hidden so Executor cannot bypass Planner!)
-	for _, phase := range []string{"plan", "plan_review"} {
-		goalOrcPlan := &agentproto.Session{
-			ID: "sess-go-" + phase,
-			Schedulers: agentproto.SessionSchedulers{
-				Goal:         &agentproto.GoalState{Status: "active"},
-				Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: phase},
-			},
-		}
-		want := withRootSessionTools(ToolGoalComplete, ToolPlanExit)
-		if got := toolNames(gw.VisibleTools(goalOrcPlan)); !slices.Equal(got, want) {
-			t.Fatalf("goal+orc %s expected %v, got %v", phase, want, got)
-		}
-	}
-	goalOrcExec := &agentproto.Session{
-		ID: "sess-go-exec",
-		Schedulers: agentproto.SessionSchedulers{
-			Goal:         &agentproto.GoalState{Status: "active"},
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
-		},
-	}
-	if got := toolNames(gw.VisibleTools(goalOrcExec)); !slices.Equal(got, withRootSessionTools(ToolPlanEnter)) {
-		t.Fatalf("goal+orc execute MUST hide goal_complete and expose %v, got %v", withRootSessionTools(ToolPlanEnter), got)
-	}
 }
 
 func TestDualClockBearerTokenHashAndExpiry(t *testing.T) {
@@ -249,13 +202,12 @@ func TestDualClockBearerTokenHashAndExpiry(t *testing.T) {
 	}
 }
 
-func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
+func TestHTTPMCPProtocolAndSSENotifications(t *testing.T) {
 	var sessMu sync.RWMutex
 	liveSess := &agentproto.Session{
 		ID: "sess-http",
 		Schedulers: agentproto.SessionSchedulers{
-			Goal:         &agentproto.GoalState{Status: "active", Objective: "ship"},
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
+			Goal: &agentproto.GoalState{Status: "active", Objective: "ship"},
 		},
 	}
 
@@ -280,14 +232,6 @@ func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
 	}
 	defer func() { _ = gw.Close() }()
 
-	if err := gw.SetToolHandler(ToolPlanEnter, func(_ context.Context, caller CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return json.Marshal(map[string]string{
-			"caller": caller.SessionID,
-			"ok":     "true",
-		})
-	}); err != nil {
-		t.Fatalf("SetToolHandler: %v", err)
-	}
 	if err := gw.SetToolHandler(ToolGoalComplete, func(_ context.Context, caller CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
 		return json.Marshal(map[string]string{"completed_by": caller.SessionID})
 	}); err != nil {
@@ -336,83 +280,58 @@ func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
 		}
 	}()
 
-	// 3. tools/list in plan phase: goal_complete + plan_exit.
+	// 3. tools/list while the goal is active: goal_complete.
 	status, body = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-	if status != http.StatusOK || !strings.Contains(body, `"goal_complete"`) || !strings.Contains(body, `"plan_exit"`) {
-		t.Fatalf("tools/list in plan phase unexpected: status=%d body=%s", status, body)
+	if status != http.StatusOK || !strings.Contains(body, `"goal_complete"`) {
+		t.Fatalf("tools/list with an active goal unexpected: status=%d body=%s", status, body)
 	}
 
-	// 4. Flip phase live to execute + engage soft gate ["plan_enter"].
-	sessMu.Lock()
-	liveSess.Schedulers.Orchestrator.Phase = "execute"
-	sessMu.Unlock()
-	gw.GateToolsUntil(liveSess.ID, []string{ToolPlanEnter})
-
-	select {
-	case msg := <-sseLines:
-		if !strings.Contains(msg, `"notifications/tools/list_changed"`) {
-			t.Fatalf("unexpected SSE payload: %s", msg)
+	// 4. Pause the goal and tell the clients.
+	setGoal := func(status string) {
+		sessMu.Lock()
+		next := agentproto.CloneSession(*liveSess)
+		next.Schedulers.Goal.Status = status
+		liveSess = &next
+		sessMu.Unlock()
+		gw.NotifyToolsChanged(next.ID)
+		select {
+		case msg := <-sseLines:
+			if !strings.Contains(msg, `"notifications/tools/list_changed"`) {
+				t.Fatalf("unexpected SSE payload: %s", msg)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for SSE notifications/tools/list_changed")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for SSE notifications/tools/list_changed")
 	}
+	setGoal("paused")
 	if callbackCount.Load() < 1 {
 		t.Fatalf("expected OnToolsChanged callback fired, got %d", callbackCount.Load())
 	}
 
-	// 5. Verify IsToolGated: blocks bash, allows plan_enter, NEVER blocks AskUserQuestion.
-	if gated, _ := gw.IsToolGated(liveSess.ID, "bash"); !gated {
-		t.Fatal("expected bash to be soft-gated")
-	}
-	if gated, _ := gw.IsToolGated(liveSess.ID, ToolPlanEnter); gated {
-		t.Fatal("expected plan_enter to be permitted by soft gate")
-	}
-	if gated, _ := gw.IsToolGated(liveSess.ID, "AskUserQuestion"); gated {
-		t.Fatal("AskUserQuestion must NEVER be soft-gated")
-	}
-
-	// 6. tools/list now exposes ONLY plan_enter.
+	// 5. tools/list no longer offers goal_complete.
 	status, body = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
-	if status != http.StatusOK || !strings.Contains(body, `"plan_enter"`) || strings.Contains(body, `"goal_complete"`) {
-		t.Fatalf("tools/list in execute+soft-gate unexpected: status=%d body=%s", status, body)
+	if status != http.StatusOK || strings.Contains(body, `"goal_complete"`) {
+		t.Fatalf("tools/list with a paused goal unexpected: status=%d body=%s", status, body)
 	}
 
-	// 7. Calling goal_complete in execute phase returns capability_denied over HTTP AND CallTool.
+	// 6. Calling the hidden goal_complete returns capability_denied over HTTP AND CallTool.
 	status, body = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"goal_complete","arguments":{"summary":"x","evidence":"y"}}}`)
 	if status != http.StatusOK || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, `"capability_denied"`) {
-		t.Fatalf("expected capability_denied on Executor calling goal_complete, got status=%d body=%s", status, body)
+		t.Fatalf("expected capability_denied on a paused goal, got status=%d body=%s", status, body)
 	}
-	if _, err := gw.CallTool(context.Background(), liveSess.ID, ToolGoalComplete, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("expected CallTool capability_denied for Executor calling goal_complete, got %v", err)
-	}
-
-	// 8. Calling another gated tool (e.g. bash) returns synchronous soft-gate refusal.
-	if _, err := gw.CallTool(context.Background(), liveSess.ID, "bash", json.RawMessage(`{}`)); !IsToolGatedError(err) {
-		t.Fatalf("expected CallTool tool_gated refusal for gated tool, got %v", err)
+	if _, err := gw.CallTool(context.Background(), "sess-http", ToolGoalComplete, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !IsCapabilityDenied(err) {
+		t.Fatalf("expected CallTool capability_denied on a paused goal, got %v", err)
 	}
 
-	// 9. Calling allowed plan_enter succeeds via HTTP /mcp.
-	status, body = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"plan_enter","arguments":{"reason":"2 test failures"}}}`)
+	// 7. Active again, the same call succeeds over HTTP.
+	setGoal("active")
+	status, body = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"goal_complete","arguments":{"summary":"x","evidence":"y"}}}`)
 	if status != http.StatusOK || !strings.Contains(body, `"isError":false`) || !strings.Contains(body, `sess-http`) {
-		t.Fatalf("expected plan_enter to succeed, got status=%d body=%s", status, body)
+		t.Fatalf("expected goal_complete to succeed, got status=%d body=%s", status, body)
 	}
 
-	// 10. ClearToolGate lifts gate and sends another tools/list_changed notification.
-	gw.ClearToolGate(liveSess.ID)
-	if gated, _ := gw.IsToolGated(liveSess.ID, "bash"); gated {
-		t.Fatal("expected gate cleared after ClearToolGate")
-	}
-	select {
-	case msg := <-sseLines:
-		if !strings.Contains(msg, `"notifications/tools/list_changed"`) {
-			t.Fatalf("unexpected SSE payload on ClearToolGate: %s", msg)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for SSE notification after ClearToolGate")
-	}
-
-	// 11. RevokeSession closes SSE stream cleanly and rejects subsequent HTTP requests with 401.
-	gw.RevokeSession(liveSess.ID)
+	// 8. RevokeSession closes SSE stream cleanly and rejects subsequent HTTP requests with 401.
+	gw.RevokeSession("sess-http")
 	select {
 	case <-sseDone:
 	case <-time.After(2 * time.Second):
@@ -484,19 +403,18 @@ func TestTargetCheckAuthorizationAndForgedIdentityRejection(t *testing.T) {
 }
 
 func TestGatewayConcurrentRaceSafety(t *testing.T) {
-	var phaseMu sync.RWMutex
-	phase := "plan"
+	var statusMu sync.RWMutex
+	status := "active"
 
 	gw, err := NewGateway(Options{
 		SessionLookup: func(sessionID string) (*agentproto.Session, bool) {
-			phaseMu.RLock()
-			cur := phase
-			phaseMu.RUnlock()
+			statusMu.RLock()
+			cur := status
+			statusMu.RUnlock()
 			return &agentproto.Session{
 				ID: sessionID,
 				Schedulers: agentproto.SessionSchedulers{
-					Goal:         &agentproto.GoalState{Status: "active"},
-					Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: cur},
+					Goal: &agentproto.GoalState{Status: cur},
 				},
 			}, true
 		},
@@ -506,16 +424,6 @@ func TestGatewayConcurrentRaceSafety(t *testing.T) {
 	}
 	defer func() { _ = gw.Close() }()
 
-	if err := gw.SetToolHandler(ToolPlanExit, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
-		return json.RawMessage(`{"ok":true}`), nil
-	}); err != nil {
-		t.Fatalf("SetToolHandler: %v", err)
-	}
-	if err := gw.SetToolHandler(ToolPlanEnter, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
-		return json.RawMessage(`{"ok":true}`), nil
-	}); err != nil {
-		t.Fatalf("SetToolHandler: %v", err)
-	}
 	if err := gw.SetToolHandler(ToolGoalComplete, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"ok":true}`), nil
 	}); err != nil {
@@ -525,8 +433,7 @@ func TestGatewayConcurrentRaceSafety(t *testing.T) {
 	baseSess := &agentproto.Session{
 		ID: "sess-race",
 		Schedulers: agentproto.SessionSchedulers{
-			Goal:         &agentproto.GoalState{Status: "active"},
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
+			Goal: &agentproto.GoalState{Status: "active"},
 		},
 	}
 	ep, tok, err := gw.AttachSession(baseSess)
@@ -540,17 +447,13 @@ func TestGatewayConcurrentRaceSafety(t *testing.T) {
 		go func(id int) {
 			defer wg.Done()
 			for j := 0; j < 20; j++ {
+				next := "active"
 				if j%2 == 0 {
-					phaseMu.Lock()
-					phase = "execute"
-					phaseMu.Unlock()
-					gw.GateToolsUntil(baseSess.ID, []string{ToolPlanEnter})
-				} else {
-					phaseMu.Lock()
-					phase = "plan"
-					phaseMu.Unlock()
-					gw.ClearToolGate(baseSess.ID)
+					next = "paused"
 				}
+				statusMu.Lock()
+				status = next
+				statusMu.Unlock()
 				_, _ = gw.CallTool(context.Background(), baseSess.ID, ToolGoalComplete, json.RawMessage(`{"summary":"s","evidence":"e"}`))
 				_, _ = postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 				gw.NotifyToolsChanged(baseSess.ID)

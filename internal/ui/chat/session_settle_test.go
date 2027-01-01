@@ -263,7 +263,7 @@ func TestAgentSetSessionSettledCascadesAndUnbindsChildPane(t *testing.T) {
 
 	localSessions := []agentproto.Session{
 		{ID: "parent", ProjectID: "proj-1", Title: "Parent", Status: "idle", PinnedAt: &pinnedAt, PinOrderKey: "a"},
-		{ID: "child-run", ProjectID: "proj-1", Title: "Running Child", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
+		{ID: "child-run", ProjectID: "proj-1", Title: "Running Child", Status: "running", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 		{ID: "child-manual", ProjectID: "proj-1", Title: "Manual Child", Status: "idle", HasUnread: true},
 		{ID: "child-detached", ProjectID: "proj-1", Title: "Detached", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 	}
@@ -367,7 +367,7 @@ func TestAgentSetSessionSettledChildOnlyAndRollbackAndLegacyFallback(t *testing.
 		})
 		seedSettleIndex(ctrl, []agentproto.Session{
 			{ID: "parent", ProjectID: "proj-1", Status: "idle"},
-			{ID: "child", ProjectID: "proj-1", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
+			{ID: "child", ProjectID: "proj-1", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 			{ID: "grandchild", ProjectID: "proj-1", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "child"}},
 		}, nil)
 
@@ -394,7 +394,7 @@ func TestAgentSetSessionSettledChildOnlyAndRollbackAndLegacyFallback(t *testing.
 		pinnedAt := int64(1000)
 		seedSettleIndex(ctrl, []agentproto.Session{
 			{ID: "parent", ProjectID: "proj-1", Status: "idle", PinnedAt: &pinnedAt, PinOrderKey: "a"},
-			{ID: "child", ProjectID: "proj-1", Status: "idle", HasUnread: true, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
+			{ID: "child", ProjectID: "proj-1", Status: "idle", HasUnread: true, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 		}, nil)
 
 		ctrl.AgentSetSessionSettled("parent", true)
@@ -427,7 +427,7 @@ func TestAgentSetSessionSettledChildOnlyAndRollbackAndLegacyFallback(t *testing.
 		})
 		seedSettleIndex(ctrl, nil, []agentproto.Session{
 			{ID: "@remote-1/parent", ProjectID: "@remote-1/proj-r", Status: "idle"},
-			{ID: "@remote-1/child-1", ProjectID: "@remote-1/proj-r", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "@remote-1/parent"}},
+			{ID: "@remote-1/child-1", ProjectID: "@remote-1/proj-r", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "@remote-1/parent"}},
 			{ID: "@remote-1/child-2", ProjectID: "@remote-1/proj-r", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "@remote-1/parent"}},
 		})
 
@@ -568,10 +568,10 @@ func TestAgentSetSessionSettledUndoToastRestoresBatchAndPins(t *testing.T) {
 	p2 := pinnedAt + 10
 	seedSettleIndex(ctrl, []agentproto.Session{
 		{ID: "parent", ProjectID: "proj-1", Status: "idle", PinnedAt: &p1, PinOrderKey: "a"},
-		{ID: "child-pinned", ProjectID: "proj-1", Status: "idle", PinnedAt: &p2, PinOrderKey: "b", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
-		{ID: "child-unpinned", ProjectID: "proj-1", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
+		{ID: "child-pinned", ProjectID: "proj-1", Status: "idle", PinnedAt: &p2, PinOrderKey: "b", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
+		{ID: "child-unpinned", ProjectID: "proj-1", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 	}, []agentproto.Session{
-		{ID: "@remote-1/remote-child", ProjectID: "@remote-1/proj-r", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
+		{ID: "@remote-1/remote-child", ProjectID: "@remote-1/proj-r", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 	})
 
 	ctrl.AgentSetSessionSettled("parent", true)
@@ -643,7 +643,7 @@ func TestAgentFamilyArchiveUnarchiveAndClearUnread(t *testing.T) {
 		})
 		seedSettleIndex(ctrl, []agentproto.Session{
 			{ID: "parent", ProjectID: "proj-1", Status: "idle"},
-			{ID: "child", ProjectID: "proj-1", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
+			{ID: "child", ProjectID: "proj-1", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 		}, []agentproto.Session{
 			{ID: "@remote-1/r1", ProjectID: "@remote-1/proj-r", Status: "idle"},
 			{ID: "@remote-1/r2", ProjectID: "@remote-1/proj-r", Status: "idle"},
@@ -748,7 +748,7 @@ func TestAgentFamilyArchiveUnarchiveAndClearUnread(t *testing.T) {
 		}
 		seedSettleIndex(ctrl, []agentproto.Session{
 			{ID: "parent", ProjectID: "proj-1", Status: "idle", HasUnread: false},
-			{ID: "child-1", ProjectID: "proj-1", Status: "idle", HasUnread: true, AckedUnreadKey: "k1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
+			{ID: "child-1", ProjectID: "proj-1", Status: "idle", HasUnread: true, AckedUnreadKey: "k1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 			{ID: "child-det", ProjectID: "proj-1", Status: "idle", HasUnread: true, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 		}, []agentproto.Session{
 			{ID: "@remote-1/child-r", ProjectID: "@remote-1/proj-r", Status: "idle", HasUnread: true},
@@ -775,7 +775,7 @@ func TestAgentFamilyArchiveUnarchiveAndClearUnread(t *testing.T) {
 		failUnread = true
 		seedSettleIndex(ctrl, []agentproto.Session{
 			{ID: "parent", ProjectID: "proj-1", Status: "idle", HasUnread: false},
-			{ID: "child-1", ProjectID: "proj-1", Status: "idle", HasUnread: true, AckedUnreadKey: "k1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "parent"}},
+			{ID: "child-1", ProjectID: "proj-1", Status: "idle", HasUnread: true, AckedUnreadKey: "k1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, ForkedFromID: "parent"}},
 		}, nil)
 		ctrl.State.SidebarShelves.KeepActiveUnreadSessionID = "child-1"
 		ctrl.AgentSetSessionUnread("parent", false)

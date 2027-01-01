@@ -211,7 +211,7 @@ func (s *Controller) renderMobilePresetThemeCard(c *ui.Context, p kit.Palette, t
 				ui.Row(c).FillWidth().Padding(5, 6).Gap(5).Radius(7).AlignItems(ui.Center).
 					Background(tp.SurfaceRaised).Border(0.75, tp.BorderStrong).
 					Children(func() {
-						ui.Box(c).Size(5, 5).Radius(2.5).Shrink(0).Background(tp.Accent)
+						kit.RenderStatusDot(c, 6, tp.Accent)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 							ui.Box(c).FillWidth().Height(3.5).Radius(1.75).Background(tp.Text.Alpha(0.68))
 							ui.Box(c).WidthPercent(64).Height(3.5).Radius(1.75).Background(tp.Muted.Alpha(0.45))

@@ -239,7 +239,7 @@ func (ctl *Controller) RenderFeedbackOverlay(c *ui.Context, p kit.Palette, inSet
 		}
 	}
 
-	dialog := ui.DialogBase(c.Key("feedback-report-dialog"), &f.Open, func(backdrop, panel ui.Element) {
+	dialog := kit.DialogBase(c.Key("feedback-report-dialog"), &f.Open, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.12)

@@ -412,6 +412,8 @@ PY
         "$SCRIPT_DIR/windows-native-lib.sh" "$goarch" "$mod_pkg" "$dll_name" "$stage_dir/lib/$dll_name"
         chmod 0644 "$stage_dir/lib/$dll_name"
       done
+      CGO_ENABLED=0 GOOS=windows GOARCH="$goarch" GOWORK=off \
+        go build -trimpath -ldflags "-s -w" -o "$stage_dir/lib/Kong Helper.exe" ./cmd/kong-reach
     fi
   fi
 

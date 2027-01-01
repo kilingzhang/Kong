@@ -14,7 +14,30 @@ struct RemoteViewportState: Equatable, Sendable {
     var zoom: CGFloat = 1.0
     var center = CGPoint(x: 0.5, y: 0.5)
     var scaleActual = false
+    /// How far lookAt may go, and a pinch after it.
+    var reach: CGFloat = 4
     var lastReported: ReportedMetrics?
+
+    /// Where a whole computer goes on an upright phone: the whole picture small
+    /// on top, and below it the part at reading size. While the keyboard is up
+    /// the part has all the room. The same rules place both pictures in
+    /// phone_look.go.
+    static func lookPlaces(in bounds: CGRect, remoteSize: CGSize, typingBottom: CGFloat?) -> (whole: CGRect, part: CGRect)? {
+        guard bounds.width > 0, bounds.height > 0, remoteSize.height > 0, remoteSize.width > remoteSize.height else {
+            return nil
+        }
+        if let typingBottom {
+            return (.zero, CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: max(120, typingBottom - bounds.minY)))
+        }
+        let gap: CGFloat = 8
+        let wholeH = bounds.width * remoteSize.height / remoteSize.width
+        let partH = bounds.height - wholeH - gap
+        guard partH >= 160 else { return nil }
+        return (
+            CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: wholeH),
+            CGRect(x: bounds.minX, y: bounds.minY + wholeH + gap, width: bounds.width, height: partH)
+        )
+    }
 
     func fitScale(viewSize: CGSize, remoteSize: CGSize) -> CGFloat {
         guard viewSize.width > 0, viewSize.height > 0, remoteSize.width > 0, remoteSize.height > 0 else {
@@ -30,19 +53,14 @@ struct RemoteViewportState: Equatable, Sendable {
     }
 
     func maximumZoom(viewSize: CGSize, remoteSize: CGSize, screenScale: CGFloat) -> CGFloat {
-        max(4.0, actualSizeZoom(viewSize: viewSize, remoteSize: remoteSize, screenScale: screenScale) * 2.0)
+        max(reach, actualSizeZoom(viewSize: viewSize, remoteSize: remoteSize, screenScale: screenScale) * 2.0)
     }
 
-    /// - Parameter anchorZoomedSlackAtTop: In a portrait view, pins a zoomed
-    ///   frame that still has vertical slack to the top edge. The unused height
-    ///   then becomes one thumb-reachable trackpad band below the video instead
-    ///   of two wasted letterbox bands.
     func imageRect(
         viewBounds: CGRect,
         remoteSize: CGSize,
         screenScale: CGFloat,
-        isBottomUpY: Bool,
-        anchorZoomedSlackAtTop: Bool = false
+        isBottomUpY: Bool
     ) -> CGRect {
         guard viewBounds.width > 0, viewBounds.height > 0, remoteSize.width > 0, remoteSize.height > 0 else {
             return viewBounds
@@ -52,21 +70,16 @@ struct RemoteViewportState: Equatable, Sendable {
         let w = round(remoteSize.width * scale * bs) / bs
         let h = round(remoteSize.height * scale * bs) / bs
         let originX: CGFloat
-        var originY: CGFloat
+        let originY: CGFloat
         if zoom <= 1.001 {
-            originX = round(((viewBounds.width - w) * 0.5) * bs) / bs
-            originY = round(((viewBounds.height - h) * 0.5) * bs) / bs
+            originX = viewBounds.minX + round(((viewBounds.width - w) * 0.5) * bs) / bs
+            originY = viewBounds.minY + round(((viewBounds.height - h) * 0.5) * bs) / bs
         } else {
             let rawX = viewBounds.midX - center.x * w
             let normalizedY = isBottomUpY ? (1.0 - center.y) : center.y
             let rawY = viewBounds.midY - normalizedY * h
             originX = round(rawX * bs) / bs
             originY = round(rawY * bs) / bs
-            if anchorZoomedSlackAtTop, viewBounds.height > viewBounds.width, h < viewBounds.height - 0.5 {
-                originY = isBottomUpY
-                    ? round((viewBounds.height - h) * bs) / bs
-                    : 0
-            }
         }
         return CGRect(x: originX, y: originY, width: w, height: h)
     }
@@ -147,6 +160,25 @@ struct RemoteViewportState: Equatable, Sendable {
             center = CGPoint(x: 0.5 - (px * viewSize.width) / w, y: 0.5 - (py * viewSize.height) / h)
             clampCenter(viewSize: viewSize, remoteSize: remoteSize)
         }
+    }
+
+    /// Brings a point of the picture to the middle of the view.
+    mutating func lookAt(_ point: CGPoint, zoom newZoom: CGFloat, viewSize: CGSize, remoteSize: CGSize) {
+        reach = max(4, newZoom * 1.5)
+        zoom = max(1, newZoom)
+        scaleActual = false
+        center = point
+        // Before the first layout there is nothing to keep the point within.
+        if viewSize.width > 0, viewSize.height > 0 {
+            clampCenter(viewSize: viewSize, remoteSize: remoteSize)
+        }
+    }
+
+    /// Keeps the picture at the same size in a view of another size.
+    mutating func keepScale(from old: CGSize, to new: CGSize, remoteSize: CGSize) {
+        guard zoom > 1.001, old.width > 0, old.height > 0, new.width > 0, new.height > 0 else { return }
+        zoom = max(1, zoom * fitScale(viewSize: old, remoteSize: remoteSize) / fitScale(viewSize: new, remoteSize: remoteSize))
+        reach = max(reach, zoom * 1.5)
     }
 
     mutating func setZoom(_ newZoom: CGFloat, keeping remotePoint: CGPoint, at viewPoint: CGPoint, viewBounds: CGRect, remoteSize: CGSize, screenScale: CGFloat, isBottomUpY: Bool) {

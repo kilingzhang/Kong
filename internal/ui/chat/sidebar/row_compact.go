@@ -64,7 +64,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 					Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 			}
 			if rc.work.botSource != nil {
-				ui.Box(c.Key(keyPrefix+"bot-src-"+sess.ID)).Shrink(0).Tooltip(tx.SidebarFromBot(rc.work.botSource.Name)).Children(func() {
+				ui.Box(c.Key(keyPrefix + "bot-src-" + sess.ID)).Shrink(0).Tooltip(tx.SidebarFromBot(rc.work.botSource.Name)).Children(func() {
 					kit.RenderBotPicture(c, rc.work.botSource.Face, 14)
 				})
 			}
@@ -163,11 +163,10 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 			})
 		}
 		if statusTip != "" {
-			ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5.5, 5.5).Radius(2.75).
-				Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
+			kit.RenderStatusDot(c.Key(keyPrefix+"unread-"+sess.ID), 6, statusTone).Label(statusTip).Tooltip(statusTip)
 		}
-		if rc.work.botSource != nil {
-			ui.Box(c.Key(keyPrefix+"bot-src-"+sess.ID)).Shrink(0).Tooltip(rc.tx.SidebarFromBot(rc.work.botSource.Name)).Children(func() {
+		if rc.work.botSource != nil && rc.works.owner == "" {
+			ui.Box(c.Key(keyPrefix + "bot-src-" + sess.ID)).Shrink(0).Tooltip(rc.tx.SidebarFromBot(rc.work.botSource.Name)).Children(func() {
 				kit.RenderBotPicture(c, rc.work.botSource.Face, 14)
 			})
 		}
@@ -179,6 +178,11 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 				Shrink(1).MinWidth(0)
 			if sess.TitlePending {
 				lbl.Opacity(0.55)
+			}
+			if rc.works.owner != "" {
+				in := rc.tx.HelperInOwner(rc.works.owner)
+				ui.Text(c, in).FontSize(metaFontSize).TextColor(rc.sideTones.Meta).SingleLine().Ellipsis("…").
+					Margin(0, 0, 0, 6).Shrink(3).MinWidth(0).Tooltip(in)
 			}
 		})
 		if showAction {
@@ -208,6 +212,9 @@ func (s *Controller) renderCompactRowEnd(c *ui.Context, rc *sidebarRowRenderCtx,
 		if !activelyRunning {
 			s.renderSidebarRowStatusBadge(c, rc, metaFontSize)
 		}
+		if help := s.rowHelpShort(sess); help != "" && !rc.room && rc.pendingCount == 0 {
+			ui.Text(c, help).FontSize(metaFontSize).FontFeatures("tnum").TextColor(sideTones.Meta).SingleLine().Shrink(0)
+		}
 		if rc.work.hasFork {
 			forkTone := sideTones.Section
 			if rc.flags.active || rc.frame.rowHovered {
@@ -232,6 +239,9 @@ func compactRowTooltip(rc *sidebarRowRenderCtx) string {
 		return subtitle
 	}
 	base := rc.projText
+	if rc.works.help != "" {
+		base += " · " + rc.works.help
+	}
 	if rc.work.botSource != nil && rc.work.botSource.Name != "" {
 		base += " · " + rc.tx.SidebarFromBot(rc.work.botSource.Name)
 	}

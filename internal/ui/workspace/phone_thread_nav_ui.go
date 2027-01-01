@@ -157,7 +157,7 @@ func (w *Controller) phoneThreadDetailsBlock(blk *kit.UIBlock) bool {
 			if sess.IsCreation() && w.host.CreationModeEnabled() {
 				return false
 			}
-			if sess.IsHiddenChild() {
+			if w.IsCompanionBlock(blk) {
 				return false
 			}
 		}
@@ -190,6 +190,10 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 	if win.FocusedBlockID != "" {
 		meta.menuBlk = wl.Blocks[win.FocusedBlockID]
 	}
+	if meta.menuBlk != nil && meta.menuBlk.Kind == kit.BlockKindRightPanel && meta.chatBlk != nil {
+		// The workspace slides over the chat, whose bar this is.
+		meta.menuBlk = meta.chatBlk
+	}
 	if meta.menuBlk == nil {
 		meta.menuBlk = meta.chatBlk
 	}
@@ -218,28 +222,8 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 	}
 
 	var gitSum kongrpc.FSGitSummaryOutput
-	type navBranchCacheKey struct{ blockID string }
-	type navBranchCache struct {
-		root   string
-		branch string
-	}
-	bCacheKey := navBranchCacheKey{}
-	if meta.chatBlk != nil {
-		bCacheKey.blockID = meta.chatBlk.ID
-	}
-	bCache := ui.Local(c.Root(), bCacheKey, func() navBranchCache { return navBranchCache{} })
 	if rootPath != "" {
-		if w.PhoneShell.NavAnimating {
-			if bCache.root == rootPath {
-				gitSum.Branch = bCache.branch
-			}
-		} else {
-			gitSum, _, _ = w.host.GitSummary(sid, rootPath, "HEAD", false)
-			if strings.TrimSpace(gitSum.Branch) != "" {
-				bCache.root = rootPath
-				bCache.branch = strings.TrimSpace(gitSum.Branch)
-			}
-		}
+		gitSum = w.gitSummary(sid, rootPath)
 	}
 	branch := strings.TrimSpace(gitSum.Branch)
 	if hasSess {
@@ -378,8 +362,7 @@ func (w *Controller) renderPhoneThreadNavBackButton(c *ui.Context, p kit.Palette
 		})
 		if pending {
 			ring := kit.PhonePageCanvas(c.Theme().Dark, p)
-			ui.Box(c.Key("phone-thread-nav-back-dot")).Absolute().Top(4).Right(4).
-				Size(9, 9).Radius(4.5).Background(p.Accent).Border(1.5, ring).IgnoreInput(true)
+			kit.RenderBadgeDot(c.Key("phone-thread-nav-back-dot"), 8, 1.5, kit.WaitingColor(c.Theme().Dark), ring).Absolute().Top(3).Right(3)
 		}
 	})
 	kit.BindTouchClick(c, backBtn, func() {

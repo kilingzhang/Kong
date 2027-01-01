@@ -44,6 +44,8 @@ type Meta struct {
 	UpdatedAt      int64
 	Archived       bool
 	Settled        bool
+	// Helper says that something else than the user opened the chat.
+	Helper bool
 }
 
 // Hit is one literal match. Evidence is used only to decide whether semantic

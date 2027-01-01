@@ -242,7 +242,7 @@ func (ctrl *Controller) RenderOrphanDeleteModal(
 	}
 	ds := ctrl.host.DraftState()
 	disableMotion := ctrl.host.MotionDisabled(c)
-	ui.DialogBase(c.Key("orphan-wt-del-modal"), &st.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("orphan-wt-del-modal"), &st.Open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 		sheet := ctrl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 420)
 		panel.Column().Gap(12).Background(surf.PopoverBg).
@@ -329,7 +329,7 @@ func (ctrl *Controller) renderArchiveFamilyConfirmModal(
 	if len(targetIDs) == 0 && st.SessionID != "" {
 		targetIDs = []string{st.SessionID}
 	}
-	ui.DialogBase(c.Key("orphan-wt-del-modal"), &st.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("orphan-wt-del-modal"), &st.Open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 		sheet := ctrl.host.ConfigureAdaptiveDialog(c, backdrop, panel, 440)
 		panel.Column().Gap(12).Background(surf.PopoverBg).

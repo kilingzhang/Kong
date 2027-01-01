@@ -264,7 +264,7 @@ func (d *Driver) startFreshThread(ctx context.Context, p codexThreadEnsureParams
 		}
 	}
 
-	sandbox, _, approval := protocolSandboxConfig(p.runtimeMode)
+	sandbox, approval := d.threadPolicies(sess.ID, p.runtimeMode)
 	devInstr := strings.TrimSpace(p.devInstr)
 	var developerInstructions *string
 	if devInstr != "" {
@@ -401,7 +401,7 @@ func (d *Driver) resumeOrReloadThread(ctx context.Context, curThreadID string, p
 		d.unmarkThreadLoaded(curThreadID)
 	}
 
-	sandbox, _, approval := protocolSandboxConfig(p.runtimeMode)
+	sandbox, approval := d.threadPolicies(sess.ID, p.runtimeMode)
 	var resumeDevInstr *string
 	if effectiveDevInstr != "" {
 		resumeDevInstr = protocol.Ptr(effectiveDevInstr)

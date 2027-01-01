@@ -89,7 +89,7 @@ func (h *botsUIHost) LoadAgents(serverID string) {
 	h.a.scheduledTasks().EnsureModelCatalogsAsync(normalizeServerID(serverID))
 }
 func (h *botsUIHost) RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts) {
-	h.a.settingsCtrl().RenderModelRuntimeFields(c, p, h.a.tx(c), o)
+	h.a.settingsCtrl().RenderAgentChoice(c, p, h.a.tx(c), o)
 }
 func (h *botsUIHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 func (h *botsUIHost) UILanguage() string     { return h.a.currentLocale() }
@@ -131,39 +131,11 @@ func (h *botsUIHost) BotWorkSessions(serverID, botID string) []botsui.WorkSessio
 	if botID == "" {
 		return nil
 	}
-	wantServer := normalizeServerID(serverID)
-	cc := h.a.chatCtrl()
-	tx := h.a.msg()
 	var out []botsui.WorkSession
-	for _, sess := range cc.State.Index.Sessions {
-		if !sess.IsBotWork() || sess.BotID != botID || sess.ArchivedAt != nil || sess.IsHiddenChild() {
-			continue
+	for _, sess := range h.a.chatCtrl().State.Index.Sessions {
+		if sess.IsBotWork() && sess.BotID == botID && sess.ArchivedAt == nil && !sess.IsHiddenChild() && h.isOn(serverID, sess) {
+			out = append(out, h.workSession(sess))
 		}
-		if normalizeServerID(kit.AgentSessionServerID(sess)) != wantServer {
-			continue
-		}
-		projName := ""
-		if proj, ok := cc.AgentFindProject(sess.ProjectID); ok && !proj.IsBotWorkspace() {
-			projName = strings.TrimSpace(kit.ProjectDisplayName(tx, proj))
-		}
-		running := sess.Status == "running" || sess.HasActiveWork()
-		waiting := !running && (sess.PendingCount > 0 || sess.AwaitingInput)
-		failed := !running && sess.Status == "error"
-		at := max(sess.UpdatedAt, sess.CreatedAt)
-		if running {
-			at = sess.CreatedAt
-		}
-		out = append(out, botsui.WorkSession{
-			ID:                sess.ID,
-			Title:             strings.TrimSpace(chat.AgentSessionTitleText(sess.Title)),
-			ProjectName:       projName,
-			Running:           running,
-			Waiting:           waiting,
-			Failed:            failed,
-			ShowInSessions:    sess.ShowInSessions,
-			CanMoveToSessions: cc.AgentCanShowBotWorkInSessions(sess),
-			UpdatedAt:         at,
-		})
 	}
 	slices.SortFunc(out, func(a, b botsui.WorkSession) int {
 		if c := cmp.Compare(b.UpdatedAt, a.UpdatedAt); c != 0 {
@@ -172,6 +144,46 @@ func (h *botsUIHost) BotWorkSessions(serverID, botID string) []botsui.WorkSessio
 		return strings.Compare(a.ID, b.ID)
 	})
 	return out
+}
+
+func (h *botsUIHost) isOn(serverID string, sess agentproto.Session) bool {
+	return normalizeServerID(kit.AgentSessionServerID(sess)) == normalizeServerID(serverID)
+}
+
+func (h *botsUIHost) workSession(sess agentproto.Session) botsui.WorkSession {
+	cc := h.a.chatCtrl()
+	projName := ""
+	if proj, ok := cc.AgentFindProject(sess.ProjectID); ok && !proj.IsBotWorkspace() {
+		projName = strings.TrimSpace(kit.ProjectDisplayName(h.a.msg(), proj))
+	}
+	running := sess.Status == "running" || sess.HasActiveWork()
+	at := max(sess.UpdatedAt, sess.CreatedAt)
+	if running {
+		at = sess.CreatedAt
+	}
+	return botsui.WorkSession{
+		ID:             sess.ID,
+		Title:          strings.TrimSpace(chat.AgentSessionTitleText(sess.Title)),
+		ProjectName:    projName,
+		Running:        running,
+		Waiting:        !running && (sess.PendingCount > 0 || sess.AwaitingInput),
+		Failed:         !running && sess.Status == "error",
+		ShowInSessions: sess.ShowInSessions,
+		MayShowInList:  cc.AgentMayShowInList(sess),
+		Archived:       sess.ArchivedAt != nil,
+		UpdatedAt:      at,
+	}
+}
+
+func (h *botsUIHost) ArchivedBotWork(serverID, botID string, limit int) ([]botsui.WorkSession, int) {
+	chats := h.a.chatCtrl().AgentOwnedChats(agentproto.SessionOwner{Kind: agentproto.OwnerBot, ID: botID}, limit)
+	var out []botsui.WorkSession
+	for _, sess := range chats.Archived {
+		if h.isOn(serverID, sess) {
+			out = append(out, h.workSession(sess))
+		}
+	}
+	return out, chats.ArchivedTotal
 }
 
 func (h *botsUIHost) workflowArgs(c *ui.Context, p kit.Palette) workflowsui.Args {
@@ -205,17 +217,18 @@ func (h *botsUIHost) OpenFlowRun(flowID string) {
 }
 
 func (h *botsUIHost) OpenWorkSession(sessionID string) {
-	h.a.chatCtrl().BindActivePaneToSession(sessionID)
+	h.a.chatCtrl().AgentOpenSessionFromSearch(sessionID)
 }
 
-func (h *botsUIHost) OpenSessionAnywhere(rawID string) {
+func (h *botsUIHost) OpenSessionAnywhere(rawID string) bool {
 	cc := h.a.chatCtrl()
 	for _, sess := range cc.State.Index.Sessions {
 		if _, raw := splitServerEntityID(sess.ID); raw == rawID || sess.ID == rawID {
 			cc.BindActivePaneToSession(sess.ID)
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (h *botsUIHost) StopWorkSession(sessionID string) {

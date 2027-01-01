@@ -402,6 +402,7 @@ func (s *Service) applyTrackedItemMeta(sessionID, turnID, clientID string, ti *a
 	if sessionID == "" || ti == nil {
 		return
 	}
+	showRemoteControlPicture(ti)
 	if ti.Kind == "user" {
 		if normalizeWorktreeHandoffTurnItem(ti) || normalizeSystemEventTurnItem(ti) {
 			return

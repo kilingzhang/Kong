@@ -20,7 +20,6 @@
 //	--target worktree  agentsvc/worktree lease lifecycle and reclamation
 //	--target termsvc   termsvc terminal session lifecycle and closed history
 //	--target gitpanel  gitpanel controller pane refresh, stale-callback guards, invalidation
-//	--target orchestrator orchestrator planner/executor phase machine and soft gates
 //	--target goal      goal scheduler lifecycle, budgets, and turn accounting
 //	--target outbox    outbox offline queue ordering, retries, and persistence
 package main
@@ -94,8 +93,6 @@ func main() {
 		handle = newTermsvcServer().handle
 	case "gitpanel":
 		handle = newGitpanelServer().handle
-	case "orchestrator":
-		handle = newOrcServer().handle
 	case "goal":
 		handle = newGoalServer().handle
 	case "outbox":

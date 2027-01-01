@@ -19,8 +19,25 @@ type rdAppRefreshTickDecision struct {
 // checks the placed window.
 const rdAppRefreshEvery = 1500 * time.Millisecond
 
+// rdComputerRefreshTicks is how many of these pass between two looks at the
+// apps while the phone shows the whole computer: they only keep the bar and
+// its red dot up to date there.
+const rdComputerRefreshTicks = 4
+
+// appsMatter reports whether the screen shows something that follows the
+// computer's apps: App Mode, or the phone's bar.
+func (r *Controller) appsMatter(st *remoteDesktopState) bool {
+	return r.remoteDesktopIsAppMode(st) || r.phoneBarShows(st)
+}
+
+// phoneBarShows reports whether the phone's own screen for a computer is up.
+func (r *Controller) phoneBarShows(st *remoteDesktopState) bool {
+	return !r.host.IsDesktopPlatform() && !st.isAppleShare() && phoneHasBar(st) &&
+		!st.appLib.miniMonitor.active && !st.residency.parkedInBackground && st.residency.parkMode == rdParkNone
+}
+
 func (r *Controller) remoteDesktopEnsureAppLibraryRefreshLoopSession(st *remoteDesktopState) {
-	if st == nil || st.client == nil || st.appLib.appRefresh != nil || !st.open || !r.remoteDesktopIsAppMode(st) {
+	if st == nil || st.client == nil || st.appLib.appRefresh != nil || !st.open || !r.appsMatter(st) {
 		return
 	}
 	gen := st.gen
@@ -35,7 +52,7 @@ func (r *Controller) remoteDesktopEnsureAppLibraryRefreshLoopSession(st *remoteD
 			done := make(chan rdAppRefreshTickDecision, 1)
 			r.host.PostHubUIUpdate(func() {
 				cur := r.sessionByGen(gen)
-				if cur == nil || !cur.open || cur.gen != gen || cur.client == nil || !r.remoteDesktopIsAppMode(cur) {
+				if cur == nil || !cur.open || cur.gen != gen || cur.client == nil || !r.appsMatter(cur) {
 					done <- rdAppRefreshTickDecision{}
 					return
 				}
@@ -55,6 +72,16 @@ func (r *Controller) remoteDesktopEnsureAppLibraryRefreshLoopSession(st *remoteD
 				}
 				if mutated && r.isActiveSession(cur) {
 					r.invalidateRemoteDesktopWindow()
+				}
+				if r.isActiveSession(cur) && r.phoneBarShows(cur) {
+					r.keepCovered(cur)
+				}
+				if !r.remoteDesktopIsAppMode(cur) {
+					if tickCount%rdComputerRefreshTicks == 0 && !cur.busy && !cur.appLib.appsLoading {
+						r.remoteDesktopRefreshAppLibrarySession(cur)
+					}
+					done <- rdAppRefreshTickDecision{live: true}
+					return
 				}
 				if !cur.busy && cur.appStage.appReplacePID > 0 && now.Before(cur.appStage.appReplaceUntil) {
 					done <- rdAppRefreshTickDecision{live: true, action: "verify_placed", client: cur.client}

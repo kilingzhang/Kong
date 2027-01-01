@@ -51,7 +51,7 @@ func (ctl *Controller) renderWorkDetailBar(c *ui.Context, p kit.Palette, tx loca
 			ctl.closeWorkDetail(st)
 			ctl.host.OpenWorkSession(sid)
 		})
-		if w.CanMoveToSessions {
+		if w.MayShowInList {
 			label, icon := workMove(tx, w)
 			ctl.quietButton(c, p, "bot-work-move", label, icon).OnClick(func() {
 				ctl.host.TouchHapticSelection(c)

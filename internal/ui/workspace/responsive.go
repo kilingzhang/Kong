@@ -199,7 +199,7 @@ func (w *Controller) UseTouchUI(c *ui.Context) bool {
 
 func (w *Controller) TouchControlSize(c *ui.Context, standard float32) float32 {
 	if w.UseTouchUI(c) {
-		return max(standard, kit.MinTouchTarget)
+		return kit.TouchTarget(c, standard)
 	}
 	return standard
 }
@@ -273,10 +273,8 @@ func (w *Controller) PopToPrimaryPane() bool {
 		}
 		if w.UsesPhoneSessionRoot() && prevID != "" && prevID != primaryID {
 			if prevBlk := wl.Blocks[prevID]; prevBlk != nil && prevBlk.Kind == kit.BlockKindRightPanel {
-				rp := w.RightPanels[prevID]
-				if rp == nil || len(rp.Surfaces) == 0 {
-					w.CloseEmptyRightPanel(prevID)
-				}
+				// An empty one closes once it has slid away.
+				w.PhoneShell.leftPanel = prevID
 			}
 		}
 		if w.host.Viewport().SlideOverInspector {
@@ -454,7 +452,7 @@ func (w *Controller) CompactSidebarTogglePane() string {
 			if blk == nil {
 				return ""
 			}
-			if sess, ok := w.host.FindSession(blk.SessionID); ok && sess.IsHiddenChild() {
+			if w.IsCompanionBlock(blk) {
 				return ""
 			}
 			return blk.ID

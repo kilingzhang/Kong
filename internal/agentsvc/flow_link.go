@@ -171,18 +171,13 @@ func (s *Service) StartFlowChat(ctx context.Context, in agentproto.FlowChatStart
 	if err != nil {
 		return agentproto.Session{}, err
 	}
-	branch := strings.TrimSpace(in.Branch)
-	if home == "" && (branch == "" || in.Worktree == "") {
-		return sess, nil
-	}
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		if in.Worktree != "" {
-			st.Branch = cmp.Or(branch, st.Branch)
+			st.Branch = cmp.Or(strings.TrimSpace(in.Branch), st.Branch)
 		}
-		if home != "" {
-			// Its first turn has to know whom to ask.
-			st.Schedulers.Flow = &agentproto.FlowSeat{Home: home, Flow: in.Flow, Node: in.Node}
-		}
+		// Its first turn has to know whom to ask, and the list of chats whose
+		// it is.
+		st.Schedulers.Flow = &agentproto.FlowSeat{Home: home, Flow: in.Flow, Node: in.Node, Schedule: in.Schedule}
 	})
 	if err != nil {
 		return agentproto.Session{}, err

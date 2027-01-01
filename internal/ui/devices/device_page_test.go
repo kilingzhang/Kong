@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 )
@@ -183,6 +184,28 @@ func TestDevicesPageListsEveryDeviceAndOpensItsPage(t *testing.T) {
 		t.Fatalf("an offline device's Agents opened %v", h.openedSettingsHosts)
 	}
 	saveDeviceRender(t, tt, "desktop-device-page-offline")
+	if slices.Contains(tt.Texts(), tx.DevicesWake()) {
+		t.Fatal("offers to wake a device that nobody can wake")
+	}
+
+	// Another device in its network can wake it.
+	h.wakeable = map[string]bool{"build": true}
+	tt.Frame()
+	saveDeviceRender(t, tt, "desktop-device-page-wake")
+	if err := tt.Click(tx.DevicesWake()); err != nil || !slices.Equal(h.woken, []string{"build"}) {
+		t.Fatalf("Wake woke %v (%v), want build", h.woken, err)
+	}
+	h.wakeable, h.wakeState = nil, gateway.WakeTrying
+	tt.Frame()
+	if !tt.HasText(tx.DevicesStatusWaking()) || tt.HasText(tx.DevicesOfflineSentence()) {
+		t.Fatalf("its page does not say that it is being woken; texts=%v", tt.Texts())
+	}
+	h.wakeable, h.wakeState = map[string]bool{"build": true}, gateway.WakeFailed
+	tt.Frame()
+	if !tt.HasText(tx.DevicesWakeFailedSentence()) || !tt.HasText(tx.DevicesWake()) {
+		t.Fatalf("its page does not say that it stayed asleep; texts=%v", tt.Texts())
+	}
+	h.wakeable, h.wakeState = nil, gateway.WakeIdle
 
 	// This device's own page offers its Sharing and no Remove; with its
 	// server stopped it says so and offers Start.

@@ -205,7 +205,7 @@ func (a *Controller) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortF
 }
 
 // modelPickerRefreshEngine reports the canonical engine a model picker scope can
-// refresh. Favorites and orchestration scopes have no provider model catalog.
+// refresh. Favorites have no provider model catalog.
 func modelPickerRefreshEngine(scope string) (string, bool) {
 	eng, ok := agentproto.ParseEngine(scope)
 	if !ok {
@@ -289,35 +289,33 @@ func renderModelPickerIconSlot(c *ui.Context, draw func()) {
 }
 
 func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx, railW, panelMaxH float32) {
-	p, tones, surf, tx, props, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.props, fc.st
+	p, tones, surf, tx, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.st
 	keyID := fc.KeyID
 	ui.Column(c.Key("model-picker-rail-"+keyID)).Width(railW).Shrink(0).
 		Padding(7, 6).Gap(4).
 		Background(p.SurfaceSubtle.Alpha(0.45)).
 		BorderWidth(0, 1, 0, 0).BorderColor(surf.PopoverBorder).Children(func() {
-		if props.activeOrchestrationID == "" {
-			backLbl := tx.ComposerPickerBackEffort()
-			if effortShort := kit.AgentEffortLabel(tx, fc.ShownEffort); effortShort != "" {
-				backLbl = tx.ComposerPickerBackEffortFmt(effortShort)
-			}
-			backBtn := ui.ButtonBase(c.Key("model-back-effort-"+keyID)).
-				FillWidth().Height(26).Padding(0, 6).Radius(6).Gap(3).
-				AlignItems(ui.Center).Justify(ui.Start).Label(backLbl)
-			if backBtn.Pressed() {
-				backBtn.Background(p.Pressed)
-			} else if backBtn.Hovered() {
-				backBtn.Background(surf.RowHover)
-			}
-			backBtn.Children(func() {
-				kit.RenderDisclosureChevron(c, 11, 0.85, 180, tones.Tertiary)
-				ui.Text(c, backLbl).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			})
-			backBtn.OnClick(func() {
-				*st.ListOpen = false
-				*st.Query = ""
-			})
-			ui.Box(c).Height(1).FillWidth().Margin(1, 2).Background(surf.PopoverBorder)
+		backLbl := tx.ComposerPickerBackEffort()
+		if effortShort := kit.AgentEffortLabel(tx, fc.ShownEffort); effortShort != "" {
+			backLbl = tx.ComposerPickerBackEffortFmt(effortShort)
 		}
+		backBtn := ui.ButtonBase(c.Key("model-back-effort-"+keyID)).
+			FillWidth().Height(26).Padding(0, 6).Radius(6).Gap(3).
+			AlignItems(ui.Center).Justify(ui.Start).Label(backLbl)
+		if backBtn.Pressed() {
+			backBtn.Background(p.Pressed)
+		} else if backBtn.Hovered() {
+			backBtn.Background(surf.RowHover)
+		}
+		backBtn.Children(func() {
+			kit.RenderDisclosureChevron(c, 11, 0.85, 180, tones.Tertiary)
+			ui.Text(c, backLbl).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		})
+		backBtn.OnClick(func() {
+			*st.ListOpen = false
+			*st.Query = ""
+		})
+		ui.Box(c).Height(1).FillWidth().Margin(1, 2).Background(surf.PopoverBorder)
 
 		favActive := fc.Scope == ComposerScopeFavorites && fc.q == ""
 		favBtn := ui.ButtonBase(c.Key("model-tab-fav-"+keyID)).
@@ -357,54 +355,16 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 			fc.setScope(ComposerScopeFavorites, true)
 		})
 
-		if fc.hasOrchestrations {
-			orchActiveTab := fc.Scope == ComposerScopeOrchestration && fc.q == ""
-			orchBound := props.activeOrchestrationID != ""
-			orchBtn := ui.ButtonBase(c.Key("model-tab-orch-"+keyID)).
-				FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).
-				AlignItems(ui.Center).Justify(ui.Start).
-				Label(tx.ComposerPickerOrchestration()).AccessSelected(orchActiveTab)
-			orchIconCol, orchTxtCol := tones.Secondary, tones.Secondary
-			if orchActiveTab {
-				orchBtn.Background(surf.SegmentActiveBg)
-				orchIconCol, orchTxtCol = p.Accent, p.Text
-			} else if orchBtn.Pressed() {
-				orchBtn.Background(p.Pressed)
-			} else if orchBtn.Hovered() {
-				orchBtn.Background(surf.RowHover)
-			}
-			orchBtn.Children(func() {
-				renderModelPickerIconSlot(c, func() {
-					kit.AgentPlanRunIcon.StandardView(c, orchIconCol)
-				})
-				lbl := ui.Text(c, tx.ComposerPickerOrchestration()).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(orchTxtCol)
-				if orchActiveTab {
-					lbl.FontWeight(kit.WeightStrong)
-				}
-				ui.Box(c).Grow(1)
-				if orchBound {
-					ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
-				}
-			})
-			orchBtn.OnClick(func() {
-				*st.Query = ""
-				fc.setScope(ComposerScopeOrchestration, true)
-			})
-		}
-
 		ui.Row(c).FillWidth().Padding(5, 8, 1, 8).Children(func() {
 			ui.Text(c, tx.ComposerPickerAgentsSection()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 		})
 		railMaxH := max(float32(84), panelMaxH-106)
-		if fc.hasOrchestrations {
-			railMaxH = max(float32(72), panelMaxH-138)
-		}
 		ui.Scroll(c.Key("model-picker-agent-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(railMaxH).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				for _, ag := range fc.agents {
 					agSpec := ag
 					agSelected := fc.Scope == agSpec.ID && fc.q == ""
-					agBound := props.activeOrchestrationID == "" && agSpec.ID == fc.effEngine
+					agBound := agSpec.ID == fc.effEngine
 					locked := !fc.CanSwitchEngine && agSpec.ID != fc.effEngine
 					agBtn := ui.ButtonBase(c.Key("composer-agent-rail-"+keyID+"-"+agSpec.ID)).
 						FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).
@@ -431,7 +391,7 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 						}
 						ui.Box(c).Grow(1)
 						if agBound {
-							ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
+							kit.RenderStatusDot(c, 6, p.Accent)
 						}
 					})
 					agBtn.OnClick(func() {
@@ -445,19 +405,17 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 }
 
 func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffortFrameCtx, anchor, panel ui.Element) {
-	surf, tx, props, st := fc.Surf, fc.Tx, fc.props, fc.st
+	surf, tx, st := fc.Surf, fc.Tx, fc.st
 	winW, winH := c.Size()
 	type modelSplitWidthCacheKey struct{ keyID string }
 	type modelSplitWidthCache struct {
-		agentsLen    int
-		firstAgent   string
-		rowsLen      int
-		firstRow     string
-		lastRow      string
-		hasOrc       bool
-		hasConfigOrc bool
-		railW        float32
-		rawPanelW    float32
+		agentsLen  int
+		firstAgent string
+		rowsLen    int
+		firstRow   string
+		lastRow    string
+		railW      float32
+		rawPanelW  float32
 	}
 	wCache := ui.Local(c.Root(), modelSplitWidthCacheKey{keyID: fc.KeyID}, func() modelSplitWidthCache {
 		return modelSplitWidthCache{}
@@ -470,15 +428,12 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 		firstRow = fc.visibleRows[0].Label
 		lastRow = fc.visibleRows[len(fc.visibleRows)-1].Label
 	}
-	hasCfgOrc := props.onConfigureOrchestration != nil
 	if wCache.rawPanelW <= 0 ||
 		wCache.agentsLen != len(fc.agents) ||
 		wCache.firstAgent != firstAg ||
 		wCache.rowsLen != len(fc.visibleRows) ||
 		wCache.firstRow != firstRow ||
-		wCache.lastRow != lastRow ||
-		wCache.hasOrc != fc.hasOrchestrations ||
-		wCache.hasConfigOrc != hasCfgOrc {
+		wCache.lastRow != lastRow {
 		railW := float32(138)
 		measureRailLabel := func(lbl string) {
 			if lbl == "" {
@@ -490,9 +445,6 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 			}
 		}
 		measureRailLabel(tx.AgentModelFavorites())
-		if fc.hasOrchestrations {
-			measureRailLabel(tx.ComposerPickerOrchestration())
-		}
 		for _, ag := range fc.agents {
 			measureRailLabel(ag.Label)
 		}
@@ -503,16 +455,7 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 		rawPanelW := max(float32(512), railW+374)
 		for _, row := range fc.visibleRows {
 			lblW, _ := c.MeasureText(0, ui.Span{Text: row.Label, Size: kit.FontBody, Weight: kit.WeightStrong})
-			textW := lblW
-			if row.Subtitle != "" {
-				if subW, _ := c.MeasureText(0, ui.Span{Text: row.Subtitle, Size: kit.FontCaption}); subW > textW {
-					textW = subW
-				}
-			}
-			rowNeed := railW + 122 + textW
-			if row.IsOrchestration && hasCfgOrc {
-				rowNeed += 28
-			}
+			rowNeed := railW + 122 + lblW
 			if row.ShowAgent && row.AgentLabel != "" {
 				agW, _ := c.MeasureText(0, ui.Span{Text: row.AgentLabel, Size: kit.FontCaption})
 				rowNeed += agW + 6
@@ -529,15 +472,13 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 			}
 		}
 		*wCache = modelSplitWidthCache{
-			agentsLen:    len(fc.agents),
-			firstAgent:   firstAg,
-			rowsLen:      len(fc.visibleRows),
-			firstRow:     firstRow,
-			lastRow:      lastRow,
-			hasOrc:       fc.hasOrchestrations,
-			hasConfigOrc: hasCfgOrc,
-			railW:        railW,
-			rawPanelW:    rawPanelW,
+			agentsLen:  len(fc.agents),
+			firstAgent: firstAg,
+			rowsLen:    len(fc.visibleRows),
+			firstRow:   firstRow,
+			lastRow:    lastRow,
+			railW:      railW,
+			rawPanelW:  rawPanelW,
 		}
 	}
 	railW := wCache.railW
@@ -650,7 +591,7 @@ func (a *Controller) RenderModelEffortPopoverCore(
 			a.renderModelEffortMobileSheet(c, fc, anchor, panel)
 			return
 		}
-		if !*st.ListOpen && props.activeOrchestrationID == "" {
+		if !*st.ListOpen {
 			a.renderModelEffortSection(c, fc, anchor, panel, true)
 			return
 		}

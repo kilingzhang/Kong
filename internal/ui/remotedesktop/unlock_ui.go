@@ -435,16 +435,25 @@ func (r *Controller) unlockFailureText(detail string) string {
 		key = "remoteHostUnlockRejected"
 	case kongproto.RemoteHostUnlockStillLocked:
 		key = "remoteHostUnlockStillLocked"
-	case kongproto.RemoteHostUnlockScreenSharingOff:
-		key = "remoteHostUnlockScreenSharingOff"
 	}
 	return locales.Catalog.Format(r.host.EffectiveLocale(nil), key, map[string]any{"reason": detail})
 }
 
-func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Client) {
+// unlockByItself opens a locked computer with the password it keeps, when the
+// picture begins or is back. A covered computer locks after its viewer left.
+func (r *Controller) unlockByItself(st *remoteDesktopState) {
+	if !st.status.ScreenLocked || !st.status.AutoUnlockEnabled || !st.status.AutoUnlockPasswordSet ||
+		st.unlockUI.stayLocked || st.unlockUI.autoUnlocking {
+		return
+	}
+	st.unlockUI.autoUnlocking = true
+	go r.remoteDesktopAutoUnlockAsync(st.gen, st.client, r.coversOnUnlock(st))
+}
+
+func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Client, cover bool) {
 	ctx := context.Background()
 	var res kongproto.RemoteHostUnlockResult
-	err := client.Call(ctx, "remotehost.unlock", map[string]any{}, &res)
+	err := client.Call(ctx, "remotehost.unlock", kongproto.RemoteHostUnlockRequest{Cover: cover}, &res)
 	if err == nil && res.Unlocked {
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.unlockUI.autoUnlocking = false
@@ -489,7 +498,10 @@ func (r *Controller) refreshStatusAfterUnlock(gen uint64, client *kongrpc.Client
 	if unlocked {
 		status.ScreenLocked = false
 	}
-	r.remoteDesktopApply(gen, func(st *remoteDesktopState) { st.status = status })
+	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		st.status = status
+		r.askPrivacy(st, "remotehost.privacy.status", map[string]any{}, nil) // it may have covered its screen
+	})
 }
 
 func (r *Controller) remoteDesktopSubmitUnlockModal() {
@@ -502,6 +514,7 @@ func (r *Controller) remoteDesktopSubmitUnlockModal() {
 	mode := st.unlockUI.unlockModalMode
 	pw := st.unlockUI.unlockPassDraft
 	save := st.unlockUI.unlockModalSave
+	cover := r.coversOnUnlock(st)
 	st.unlockUI.unlockBusy = true
 	st.unlockUI.unlockErr = ""
 	r.host.InvalidateAllWindows()
@@ -532,6 +545,7 @@ func (r *Controller) remoteDesktopSubmitUnlockModal() {
 		err := client.Call(ctx, "remotehost.unlock", kongproto.RemoteHostUnlockRequest{
 			Password: pw,
 			Save:     save,
+			Cover:    cover,
 		}, &res)
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.unlockUI.unlockBusy = false
@@ -544,6 +558,7 @@ func (r *Controller) remoteDesktopSubmitUnlockModal() {
 				return
 			}
 			st.status.ScreenLocked = false
+			st.unlockUI.stayLocked = false
 			st.unlockUI.unlockModalOpen = false
 			st.unlockUI.unlockPassDraft = ""
 			st.unlockUI.unlockErr = ""
@@ -602,22 +617,40 @@ func (r *Controller) remoteDesktopLockScreen() {
 		}
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.status.ScreenLocked = true
+			st.unlockUI.stayLocked = true
+			r.askPrivacy(st, "remotehost.privacy.status", map[string]any{}, nil) // the lock takes the cover's place
 		})
 	}()
 }
 
-func (r *Controller) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx locales.Messages, topOffset float32) {
+// saysLocked reports whether the viewer reads that the computer is locked.
+func (st *remoteDesktopState) saysLocked() bool {
+	return (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) &&
+		(st.status.ScreenLocked || st.unlockUI.autoUnlocking)
+}
+
+// rdLockBannerRoom is the room the lock's words take at the lower edge of the
+// list of apps, which would otherwise lie over them.
+const rdLockBannerRoom = float32(62)
+
+// renderRDLockScreenBanner says that the computer is locked and offers to unlock
+// it: over the picture inset from its upper edge, over the list of apps in the
+// room kept at its lower edge.
+func (r *Controller) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, inset float32) {
 	st := r.remoteDesktopState()
-	if st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady {
-		return
-	}
-	if !st.status.ScreenLocked && !st.unlockUI.autoUnlocking {
+	if !st.saysLocked() {
 		return
 	}
 	rhText := func(key string) string {
 		return locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHost"+key, nil)
 	}
-	ui.Row(c.Key("rd-lock-banner-row")).Absolute().PassThrough().Top(topOffset).Left(12).Right(12).Justify(ui.Center).Children(func() {
+	row := ui.Row(c.Key("rd-lock-banner-row")).Absolute().PassThrough().Left(12).Right(12).Justify(ui.Center)
+	if r.remoteDesktopShouldShowAppLibrary(st) {
+		row.Bottom(inset)
+	} else {
+		row.Top(inset)
+	}
+	row.Children(func() {
 		ui.Row(c.Key("rd-lock-banner")).Height(38).Padding(0, 12, 0, 14).Gap(10).Radius(19).AlignItems(ui.Center).
 			Background(ui.RGBA(20, 23, 32, 0.90)).Border(0.5, ui.RGBA(255, 255, 255, 0.18)).
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
@@ -660,7 +693,7 @@ func (r *Controller) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChro
 		r.host.InvalidateAllWindows()
 	}
 
-	ui.DialogBase(c.Key("rd-unlock-modal"), &st.unlockUI.unlockModalOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("rd-unlock-modal"), &st.unlockUI.unlockModalOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.42)
 		shadowAlpha := float32(.36)
 		borderAlpha := float32(.16)

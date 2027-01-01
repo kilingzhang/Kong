@@ -1,12 +1,12 @@
 package room
 
 import (
-	"math"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 )
 
@@ -48,7 +48,7 @@ func (v *view) tasksRing(c *ui.Context) {
 			return
 		}
 		btn.Tooltip(tx.RoomTasksProgressFmt(strconv.Itoa(done), strconv.Itoa(total)))
-		ring(c, float32(done)/float32(total), p.Success, p.Text.Alpha(.14))
+		kit.RenderRingPart(c, done, total, 16, p.Success).AccessHidden(true)
 		ui.Text(c, strconv.Itoa(done)+"/"+strconv.Itoa(total)).FontSize(kit.FontBody).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 	})
 	btn.OnClick(func() { st.shown.tasks = !st.shown.tasks })
@@ -62,34 +62,6 @@ func (v *view) tasksRing(c *ui.Context) {
 				v.membersSection(c, "ring")
 			})
 		})
-	})
-}
-
-// ring is a round progress mark, filled from the top to frac of the way.
-func ring(c *ui.Context, frac float32, tone, track ui.Color) {
-	const width = float32(2.6)
-	ui.Box(c).Size(17, 17).Shrink(0).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
-		x, y, radius := r.X+r.W/2, r.Y+r.H/2, r.W/2-width/2
-		pt.StrokePath(new(ui.Path).Circle(x, y, radius), width, track)
-		if frac <= 0 {
-			return
-		}
-		if frac >= 1 {
-			pt.StrokePath(new(ui.Path).Circle(x, y, radius), width, tone)
-			return
-		}
-		const steps = 40
-		arc := new(ui.Path).Cap(ui.RoundCap)
-		for i := range steps + 1 {
-			sin, cos := math.Sincos(float64(frac) * 2 * math.Pi * float64(i) / steps)
-			at := [2]float32{x + radius*float32(sin), y - radius*float32(cos)}
-			if i == 0 {
-				arc.MoveTo(at[0], at[1])
-			} else {
-				arc.LineTo(at[0], at[1])
-			}
-		}
-		pt.StrokePath(arc, width, tone)
 	})
 }
 
@@ -270,17 +242,17 @@ func taskMark(c *ui.Context) ui.Element {
 }
 
 func (v *view) taskIcon(c *ui.Context, t agentproto.RoomTask) {
-	p := v.p
+	p, dark := v.p, c.Theme().Dark
 	taskMark(c).Margin(0, taskText-14, 0, -2).Children(func() {
 		switch t.State {
 		case agentproto.RoomTaskDone:
-			kit.StatusDoneIcon.View(c, 14, p.Success)
+			kit.RenderRingMark(c, pixelart.RingDone, 14, p.Success)
 		case agentproto.RoomTaskDoing:
-			kit.StatusWorkingIcon.View(c, 14, p.Accent)
+			kit.RenderPixelOrbitSpinner(c, 12, dark, kit.SidebarStatusSpritePalette(kit.SidebarSessionStatusColors(dark).Running), v.still(c))
 		case agentproto.RoomTaskAsking:
-			kit.StatusBlockedIcon.View(c, 14, p.Warning)
+			kit.RenderPixelPendingBeacon(c, 14, kit.WaitingColor(dark))
 		default:
-			ui.Box(c).Size(11, 11).Radius(6).Border(1.3, p.Tertiary)
+			kit.RenderRingMark(c, pixelart.RingNew, 14, p.Text.Alpha(.55))
 		}
 	})
 }
@@ -359,9 +331,9 @@ func (v *view) checkChips(c *ui.Context, checks []agentproto.RoomCheck) {
 	p := v.p
 	ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
 		for i, ch := range checks {
-			tone, icon := p.Success, kit.StatusDoneIcon
+			tone, mark := p.Success, pixelart.RingDone
 			if !ch.Passed {
-				tone, icon = p.Danger, kit.StatusErrorIcon
+				tone, mark = p.Danger, pixelart.RingDropped
 			}
 			chip := ui.Row(c.Key(i)).Height(22).Padding(0, 8, 0, 6).Radius(6).Gap(5).AlignItems(ui.Center).MinWidth(0).MaxWidthPercent(100).
 				Background(tone.Alpha(.10))
@@ -369,7 +341,7 @@ func (v *view) checkChips(c *ui.Context, checks []agentproto.RoomCheck) {
 				chip.Tooltip(agentproto.TruncateRunes(out, 600))
 			}
 			chip.Children(func() {
-				icon.View(c, 12, tone).Shrink(0)
+				kit.RenderRingMark(c, mark, 14, tone)
 				ui.Text(c, ch.Command).FontSize(kit.FontLabel).TextColor(tone).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
 		}

@@ -107,16 +107,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	AgentPlanRunIcon = IconRef{
-		Symbol: "arrow.trianglehead.2.clockwise",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M12.5 5.4A5 5 0 0 0 3.7 5.2M3.5 10.6a5 5 0 0 0 8.8.2"/>` +
-				`<path d="M10.4 5.5h2.3V3.2M5.6 10.5H3.3v2.3"/>` +
-				`</svg>`,
-		)),
-	}
 	AgentStopIcon = IconRef{
 		Symbol: "stop.fill",
 		SVG: ui.MustParseSVG([]byte(
@@ -250,6 +240,26 @@ var (
 		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round">` +
 				`<path d="M2.5 4.2h11M4.5 8h7M6.5 11.8h3"/>` +
+				`</svg>`,
+		)),
+	}
+	AgentListPlusIcon = IconRef{
+		Symbol: "text.badge.plus",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round">` +
+				`<path d="M2.5 4.2h11M2.5 8h6M2.5 11.8h6"/>` +
+				`<path d="M12.2 7.6v4.6M9.9 9.9h4.6"/>` +
+				`</svg>`,
+		)),
+	}
+	AgentListMinusIcon = IconRef{
+		Symbol: "text.badge.minus",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round">` +
+				`<path d="M2.5 4.2h11M2.5 8h6M2.5 11.8h6"/>` +
+				`<path d="M9.9 9.9h4.6"/>` +
 				`</svg>`,
 		)),
 	}

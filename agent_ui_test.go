@@ -50,7 +50,7 @@ func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 
 	tt := newTester(t, a)
 	a.executeShortcut("pane.split.right")
-	tt.Frame()
+	panesSettle(tt)
 
 	leftPane, rightPane := splitPaneBounds(t, tt, "Content Pane")
 

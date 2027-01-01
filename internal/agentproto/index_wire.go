@@ -13,12 +13,11 @@ const (
 	// Wire projection bounds keep IndexSnapshot compact across bootstrap,
 	// index list, and realtime index broadcasts while preserving every field
 	// consumed by desktop/mobile list, sidebar, badge, and card UIs.
-	wireSubagentPromptMaxRunes         = 160
-	wireSubagentResultMaxRunes         = 160
-	wireSettledSubagentResultMaxRunes  = 120
-	wireOrchestratorActivePlanMaxBytes = 4096
-	wireClaudeCronPromptMaxBytes       = 4096
-	wireLastErrorMaxBytes              = 512
+	wireSubagentPromptMaxRunes        = 160
+	wireSubagentResultMaxRunes        = 160
+	wireSettledSubagentResultMaxRunes = 120
+	wireClaudeCronPromptMaxBytes      = 4096
+	wireLastErrorMaxBytes             = 512
 
 	// subagentPromptStoreMaxBytes caps persisted ProviderSubagent.Prompt in
 	// agent_store.json so long spawned prompts never bloat the on-disk index
@@ -47,18 +46,16 @@ func previewWireRunes(raw string, maxRunes int) string {
 // cur.Revision falls within [BaseRevision, max(BaseRevision, BaseMaxRevision)]
 // and fall back to agent.index.list on a revision gap.
 type IndexDelta struct {
-	BaseRevision              uint64             `json:"base_revision"`
-	BaseMaxRevision           uint64             `json:"base_max_revision,omitempty"`
-	Revision                  uint64             `json:"revision"`
-	Projects                  []Project          `json:"projects,omitempty"`
-	ProjectRefs               []Project          `json:"project_refs,omitempty"`
-	ProjectsReplaced          bool               `json:"projects_replaced,omitempty"` // both lists
-	Profiles                  []ExecutionProfile `json:"profiles,omitempty"`
-	ProfilesReplaced          bool               `json:"profiles_replaced,omitempty"`
-	UpsertedSessions          []Session          `json:"upserted_sessions,omitempty"`
-	RemovedSessionIDs         []string           `json:"removed_session_ids,omitempty"`
-	UpsertedArchivedSessions  []Session          `json:"upserted_archived_sessions,omitempty"`
-	RemovedArchivedSessionIDs []string           `json:"removed_archived_session_ids,omitempty"`
+	BaseRevision              uint64    `json:"base_revision"`
+	BaseMaxRevision           uint64    `json:"base_max_revision,omitempty"`
+	Revision                  uint64    `json:"revision"`
+	Projects                  []Project `json:"projects,omitempty"`
+	ProjectRefs               []Project `json:"project_refs,omitempty"`
+	ProjectsReplaced          bool      `json:"projects_replaced,omitempty"` // both lists
+	UpsertedSessions          []Session `json:"upserted_sessions,omitempty"`
+	RemovedSessionIDs         []string  `json:"removed_session_ids,omitempty"`
+	UpsertedArchivedSessions  []Session `json:"upserted_archived_sessions,omitempty"`
+	RemovedArchivedSessionIDs []string  `json:"removed_archived_session_ids,omitempty"`
 }
 
 // IndexReply answers agent.index.list: the whole index, or, for a client that
@@ -87,7 +84,7 @@ func TruncateWireUTF8Bytes(s string, maxBytes int) string {
 // StripInternalSessionFields returns a copy of sess with server-internal
 // handoff/dedup SideChat payloads removed while preserving all full-detail
 // fields needed when hydrating or inspecting a single session (such as full
-// Orchestrator.ActivePlan and ProviderSubagent text).
+// ProviderSubagent text).
 func StripInternalSessionFields(sess Session) Session {
 	out := sess
 	out.EarlierThreads, out.RetiredThreads = nil, nil // only the session's own server reads them
@@ -148,9 +145,6 @@ func ProjectSessionForWire(sess Session) Session {
 	if len(out.UserSelection.DefaultSkills) == 0 {
 		out.UserSelection.DefaultSkills = nil
 	}
-	if len(out.UserSelection.FailoverChain) == 0 {
-		out.UserSelection.FailoverChain = nil
-	}
 	if sess.PendingSelection != nil {
 		cp := sess.PendingSelection.Clone()
 		out.PendingSelection = &cp
@@ -197,9 +191,6 @@ func ProjectSessionForWire(sess Session) Session {
 	}
 
 	out.Schedulers = sess.Schedulers.Clone()
-	if out.Schedulers.Orchestrator != nil && len(out.Schedulers.Orchestrator.ActivePlan) > wireOrchestratorActivePlanMaxBytes {
-		out.Schedulers.Orchestrator.ActivePlan = TruncateWireUTF8Bytes(out.Schedulers.Orchestrator.ActivePlan, wireOrchestratorActivePlanMaxBytes)
-	}
 	if out.Schedulers.ClaudeCron != nil {
 		for i := range out.Schedulers.ClaudeCron.Jobs {
 			if len(out.Schedulers.ClaudeCron.Jobs[i].Prompt) > wireClaudeCronPromptMaxBytes {
@@ -236,19 +227,6 @@ func ProjectIndexForWire(snap IndexSnapshot) IndexSnapshot {
 		out.ArchivedSessions = make([]Session, len(snap.ArchivedSessions))
 		for i, s := range snap.ArchivedSessions {
 			out.ArchivedSessions[i] = ProjectSessionForWire(s)
-		}
-	}
-	if len(snap.Profiles) > 0 {
-		out.Profiles = make([]ExecutionProfile, len(snap.Profiles))
-		for i, p := range snap.Profiles {
-			cp := p.Clone()
-			if len(cp.DefaultSkills) == 0 {
-				cp.DefaultSkills = nil
-			}
-			if len(cp.FailoverChain) == 0 {
-				cp.FailoverChain = nil
-			}
-			out.Profiles[i] = cp
 		}
 	}
 	return out
@@ -289,7 +267,6 @@ func projectsForWire(projects []Project) []Project {
 // or sessions rather than merely advancing revision metadata.
 func IndexDeltaHasChanges(d IndexDelta) bool {
 	return d.ProjectsReplaced ||
-		d.ProfilesReplaced ||
 		len(d.UpsertedSessions) > 0 ||
 		len(d.RemovedSessionIDs) > 0 ||
 		len(d.UpsertedArchivedSessions) > 0 ||
@@ -309,11 +286,6 @@ func ComputeIndexDelta(prev, next IndexSnapshot) (IndexDelta, bool) {
 		delta.Projects = next.Projects
 		delta.ProjectRefs = next.ProjectRefs
 		delta.ProjectsReplaced = true
-		changed = true
-	}
-	if !reflect.DeepEqual(prev.Profiles, next.Profiles) {
-		delta.Profiles = next.Profiles
-		delta.ProfilesReplaced = true
 		changed = true
 	}
 
@@ -380,7 +352,6 @@ func ApplyIndexDelta(cur IndexSnapshot, delta IndexDelta) (IndexSnapshot, bool) 
 	out := IndexSnapshot{
 		Projects:         cur.Projects,
 		ProjectRefs:      cur.ProjectRefs,
-		Profiles:         cur.Profiles,
 		Sessions:         cur.Sessions,
 		ArchivedSessions: cur.ArchivedSessions,
 		Revision:         delta.Revision,
@@ -388,9 +359,6 @@ func ApplyIndexDelta(cur IndexSnapshot, delta IndexDelta) (IndexSnapshot, bool) 
 	if delta.ProjectsReplaced {
 		out.Projects = slices.Clone(delta.Projects)
 		out.ProjectRefs = slices.Clone(delta.ProjectRefs)
-	}
-	if delta.ProfilesReplaced {
-		out.Profiles = slices.Clone(delta.Profiles)
 	}
 	if len(delta.UpsertedSessions) > 0 || len(delta.RemovedSessionIDs) > 0 {
 		out.Sessions = applySessionSliceDelta(cur.Sessions, delta.UpsertedSessions, delta.RemovedSessionIDs)

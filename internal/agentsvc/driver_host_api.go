@@ -299,12 +299,6 @@ func (s *Service) CallGatewayTool(ctx context.Context, sessionID, callID, tool s
 	if _, isCtrl := BuiltInControlToolBaseName(name); !isCtrl && name != agentproto.CtrlMCPToolTask {
 		return false, "", false, nil
 	}
-	if gated, reason := gw.IsToolGated(sessionID, name); gated {
-		if reason == "" {
-			reason = "tool not currently allowed in this phase"
-		}
-		return true, "", false, errors.New(reason)
-	}
 	resJSON, callErr := gw.CallTool(ctx, sessionID, name, rawArgs)
 	if callErr != nil {
 		return true, callErr.Error(), false, nil

@@ -129,6 +129,12 @@ type SecurityState struct {
 	// SecureInput is true while macOS secure event input is enabled, which
 	// happens while a password field is focused.
 	SecureInput bool
+	// PasswordFor is the program that takes a password typed now, by its path.
+	// It is empty when none does, or when that is not known.
+	PasswordFor string
+	// PasswordOpen is true while the program that took a password last still
+	// shows a window. It lets go of the keyboard while it checks one.
+	PasswordOpen bool
 }
 
 type ClipboardSnapshot struct {
@@ -143,6 +149,22 @@ type CursorState struct {
 	X       float64
 	Y       float64
 	Visible bool
+}
+
+// TextField is the text field with the focus. X and Y are the place of its next
+// letter as a part of the display, known only with HasSpot.
+type TextField struct {
+	Editable bool
+	HasSpot  bool
+	X        float64
+	Y        float64
+}
+
+// FileDrop tells what became of files dropped on a place of the screen. App is
+// the app there, empty for the bare desktop, and Taken says that it took them.
+type FileDrop struct {
+	App   string
+	Taken bool
 }
 
 type DisplayMode struct {

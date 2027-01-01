@@ -221,19 +221,19 @@ func (ex *Controller) renderImagePreviewControlsBar(c *ui.Context, p kit.Palette
 		ui.Box(c).Grow(1)
 
 		bgBtn := ui.ButtonBase(c.Key("fp-img-bg-"+fp.blockID)).Height(22).Padding(0, 8).Radius(6).
-			Center().Border(0.5, p.Border).Label(tx.FilePreviewImageBackdrop())
+			Center().Shrink(1).MinWidth(0).Border(0.5, p.Border).Label(tx.FilePreviewImageBackdrop()).Tooltip(tx.FilePreviewImageBackdrop())
 		if bgBtn.Hovered() {
 			bgBtn.Background(p.Hover)
 		}
 		bgBtn.Children(func() {
-			ui.Text(c, tx.FilePreviewImageBackdrop()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
+			ui.Text(c, tx.FilePreviewImageBackdrop()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 		bgBtn.OnClick(func() {
 			fp.mediaView.imgBackdrop = (fp.mediaView.imgBackdrop + 1) % 4
 		})
 
 		if fp.mediaView.imgSrc != nil {
-			openFull := ui.ButtonBase(c.Key("fp-img-lb-"+fp.blockID)).Size(24, 24).Radius(6).Center().Label(tx.FilePreviewPaneTitle())
+			openFull := ui.ButtonBase(c.Key("fp-img-lb-"+fp.blockID)).Size(24, 24).Radius(6).Center().Shrink(0).Label(tx.FilePreviewPaneTitle())
 			if openFull.Hovered() {
 				openFull.Background(p.Hover)
 			}

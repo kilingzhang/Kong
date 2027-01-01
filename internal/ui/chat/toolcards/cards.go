@@ -324,6 +324,9 @@ func (ctrl *Controller) prepareToolCardStep(
 	}
 	_ = traceMdOpts
 	prepArgs.cardMdOpts = cardMdOpts
+	if prepArgs.image != nil {
+		return ctrl.prepareImageViewCard(c, prepArgs)
+	}
 	switch item.Kind {
 	case "command":
 		cmdKind, primaryAct := ClassifyCommandCard(item)

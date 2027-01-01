@@ -7,6 +7,8 @@ final class KeyInputProxy: UIView, UITextInput {
     var onDeleteBackward: (() -> Void)?
     var onHardwareKey: ((Int, Bool, [String]) -> Void)?
     var onKeyboardVisibilityChanged: ((Bool) -> Void)?
+    /// How far a finger held on the space bar moved, and whether it is still down.
+    var onSlide: ((CGFloat, CGFloat, Bool) -> Void)?
 
     private var textBuffer = ""
     private var markedRangeStorage: NSRange?
@@ -67,6 +69,11 @@ final class KeyInputProxy: UIView, UITextInput {
     required init?(coder: NSCoder) { fatalError() }
 
     override var canBecomeFirstResponder: Bool { true }
+
+    /// UIKit takes the keyboard from the first responder up the chain that has
+    /// one to offer. The engine's surface around this view offers an empty one
+    /// while none of its own fields is edited, so the chain goes past it.
+    override var next: UIResponder? { window }
 
     @discardableResult
     override func becomeFirstResponder() -> Bool {
@@ -293,6 +300,34 @@ final class KeyInputProxy: UIView, UITextInput {
         if markedRangeStorage == nil && textBuffer.count > 64 {
             resetBuffer()
         }
+    }
+
+    // MARK: - The space bar as a trackpad
+
+    private var slideAt: CGPoint?
+
+    /// iOS keeps the places it reports inside the bounds, so they are wide while
+    /// a finger slides.
+    override var bounds: CGRect {
+        get { slideAt == nil ? super.bounds : CGRect(x: -5000, y: -5000, width: 10000, height: 10000) }
+        set { super.bounds = newValue }
+    }
+
+    func beginFloatingCursor(at point: CGPoint) {
+        resetBuffer()
+        slideAt = point
+    }
+
+    func updateFloatingCursor(at point: CGPoint) {
+        guard let from = slideAt else { return }
+        slideAt = point
+        onSlide?(point.x - from.x, point.y - from.y, true)
+    }
+
+    func endFloatingCursor() {
+        guard slideAt != nil else { return }
+        slideAt = nil
+        onSlide?(0, 0, false)
     }
 
     // MARK: - iPadOS Hardware Keyboard

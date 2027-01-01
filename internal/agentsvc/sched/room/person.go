@@ -169,11 +169,15 @@ func (m *Module) PersonInvite(ctx context.Context, roomID string, with []With) (
 	if len(with) == 0 {
 		return nil, errors.New("room: name at least one member")
 	}
-	caller := Opener{Session: agentproto.Session{ProjectID: room.ProjectID}}
+	caller := Opener{Session: agentproto.Session{ProjectID: room.ProjectID}, Home: agentproto.SessionRef{SessionID: room.Home}}
 	for _, mem := range room.Members {
+		if mem.SessionID == room.Home {
+			caller.Home.Device = mem.Computer
+		}
 		if mem.ID == room.Opener {
 			if sess, ok := m.chatOnProjectHere(mem.SessionID); ok {
-				caller = sess
+				home := caller.Home
+				caller, caller.Home = sess, home
 			}
 		}
 	}

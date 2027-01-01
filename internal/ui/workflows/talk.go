@@ -149,7 +149,7 @@ func (d *pen) makeSketch(c *ui.Context) {
 	ctl, tx := d.ctl, d.tx
 	_, _, busy := ctl.host.Talked()
 	ui.Column(c.Key("make")).Fill().Center().Gap(6).Padding(0, 24).Children(func() {
-		kit.WorkflowIcon.DrawView(c, 26, d.tones.Tertiary, sfsymbols.Medium, true)
+		kit.RenderEmptyMark(c, d.p)
 		if busy {
 			ui.Row(c.Key("busy")).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
 				kit.RenderPixelStateDot(c, 7, d.st.Running, d.st.Running.Mix(white, .3), true, d.still)

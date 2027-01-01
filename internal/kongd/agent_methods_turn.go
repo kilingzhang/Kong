@@ -39,6 +39,8 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
+		s.agent.NoteUserWrote(in.SessionID, in.Prompt)
+		s.agent.HearUser(ctx, in.SessionID, in.Prompt)
 		return marshalResp(res)
 
 	case "agent.turn.enqueue":
@@ -55,6 +57,8 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
+		s.agent.NoteUserWrote(in.SessionID, in.Prompt)
+		s.agent.HearUser(ctx, in.SessionID, in.Prompt)
 		return marshalResp(res)
 
 	case "agent.turn.queue.move":
@@ -173,6 +177,7 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}
+		wrote := in.Prompt
 		if s.translator != nil {
 			outPrompt, _, tErr := s.translator.BeforeTurnSend(ctx, in.SessionID, in.Engine, in.Prompt, in.SkipTranslation)
 			if tErr != nil {
@@ -184,6 +189,8 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
+		s.agent.NoteUserWrote(in.SessionID, in.Prompt)
+		s.agent.HearUser(ctx, in.SessionID, wrote)
 		return marshalResp(map[string]any{
 			"session": sess,
 			"turn_id": turnID,
@@ -612,6 +619,7 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 			ContextWindow      string `json:"context_window"`
 			AlwaysThinking     *bool  `json:"always_thinking"`
 			Ultracode          *bool  `json:"ultracode"`
+			NextTurn           bool   `json:"next_turn"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
@@ -626,6 +634,7 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 			ContextWindow:      in.ContextWindow,
 			AlwaysThinking:     in.AlwaysThinking,
 			Ultracode:          in.Ultracode,
+			NextTurn:           in.NextTurn,
 		})
 		if err != nil {
 			return nil, mapAgentError(err)
@@ -653,7 +662,7 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 	}
 }
 
-func (s *Server) dispatchAgentThreadsProfileMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) dispatchAgentReviewMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "agent.review.start":
 		var in agentproto.ReviewStartOptions
@@ -672,32 +681,6 @@ func (s *Server) dispatchAgentThreadsProfileMethod(ctx context.Context, method s
 			"turn_id": turnID,
 		})
 
-	case "agent.profile.list":
-		return marshalResp(map[string]any{
-			"profiles": s.agent.Profiles(),
-		})
-
-	case "agent.profile.upsert":
-		var wrapped struct {
-			Profile *agentproto.ExecutionProfile `json:"profile"`
-		}
-		var in agentproto.ExecutionProfile
-		if err := json.Unmarshal(payload, &wrapped); err == nil && wrapped.Profile != nil {
-			in = *wrapped.Profile
-		} else if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
-		}
-		if strings.TrimSpace(in.ID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
-		}
-		prof, snap, err := s.agent.UpsertProfile(in)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(map[string]any{
-			"profile": prof,
-			"index":   snap,
-		})
 	default:
 		return nil, errAgentMethodUnhandled
 	}

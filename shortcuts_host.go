@@ -374,18 +374,15 @@ func (h *shortcutsHost) CloseOtherPanes() bool {
 	}
 	keepParentID := ""
 	if blk := wl.Blocks[win.FocusedBlockID]; blk != nil {
-		childSessID := ""
+		rootID := ""
 		if blk.Kind == blockKindAgentChat {
-			if sess, ok := a.chatCtrl().AgentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
-				childSessID = sess.ID
-			}
+			rootID, _, _, _ = a.wsCtrl().BlockOwnerSlot(blk)
 		} else if blk.Kind == blockKindRightPanel {
 			if scBlk := a.wsCtrl().ActiveRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
-				childSessID = scBlk.SessionID
+				rootID = a.companion().RootCompanionParentID(scBlk.SessionID)
 			}
 		}
-		if childSessID != "" {
-			rootID := a.companion().RootCompanionParentID(childSessID)
+		if rootID != "" {
 			if parent := a.chatCtrl().ChatBlockForSessionInWindow(win, rootID); parent != nil {
 				keepParentID = parent.ID
 			}

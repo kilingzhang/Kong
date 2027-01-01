@@ -151,6 +151,10 @@ func (s *Service) CheckoutFor(ctx context.Context, in agentproto.CheckoutInput) 
 		out.Branch, out.Changed, err = w.Changed(ctx, in.Path)
 		return out, err
 
+	case agentproto.CheckoutMerged:
+		unmerged, err := w.Unmerged(ctx, in.Path)
+		return agentproto.CheckoutOutput{Merged: err == nil && !unmerged}, err
+
 	case agentproto.CheckoutRename:
 		loan, ok := s.store.Loan(w.sessionID)
 		if !ok || loan.WorktreePath == "" || normalizeWorktreePathKey(loan.WorktreePath) != normalizeWorktreePathKey(in.Path) {

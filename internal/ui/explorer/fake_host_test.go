@@ -313,6 +313,8 @@ func (f *fakeHost) OpenFileInRightPanel(_ string, projectRoot string, target kit
 }
 func (f *fakeHost) ShowOpenFileTab(string, string, kit.FilePreviewTarget) bool { return false }
 func (f *fakeHost) OpenWebRoute(string) (kit.WebRoute, bool)                   { return nil, false }
+func (f *fakeHost) HeldKeys() ui.Modifiers                                     { return 0 }
+func (f *fakeHost) WebLinkWorksOutside(string, string) bool                    { return true }
 func (f *fakeHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	f.openedInternalURL = append(f.openedInternalURL, [3]string{anchorBlockID, serverID, rawURL})
 	return true

@@ -23,7 +23,7 @@ Read in the code on 2026-12-25:
 | **Let Kong pick** does not look at the agent | `selectTaskDevice` checks hardware, labels, memory, disk, folder access, and running turns; not whether the agent is installed, signed in, or at its limit |
 | Nothing limits how many turns run on one computer | `EnqueueTurn` looks only at its own chat and that chat's resource pause |
 | Going on after a usage limit works for two agents | `eligibleForUsageLimitRecovery` accepts Claude and Codex only |
-| Work starts from many places, each with its own waiting | Scheduled tasks, routines, asks, Goal, Orchestrator, hives, usage limit recovery |
+| Work starts from many places, each with its own waiting | Scheduled tasks, routines, asks, Goal, hives, usage limit recovery |
 
 ## 2. Principles
 
@@ -121,7 +121,7 @@ The user sees one list of what runs and what waits, on all computers, and can st
 - Lists and switches by agent name in the settings, chat, title, history, and limit code.
 - The separate usage limit recovery worker, and the private waiting of scheduled tasks and routines. Their schedules stay.
 
-**Not part of this**: merging Goal, Orchestrator, hives, and Bots into one feature; they differ in who decides what comes next. Also not: team types, ranks, or a model that routes work.
+**Not part of this**: merging Goal, hives, and Bots into one feature; they differ in who decides what comes next. Also not: team types, ranks, or a model that routes work.
 
 ## 9. To be decided by the user
 

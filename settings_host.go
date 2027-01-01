@@ -607,29 +607,6 @@ func (h *settingsHost) EnsureScheduledTaskModelCatalogsAsync(serverID string) {
 	h.a.scheduledTasks().EnsureModelCatalogsAsync(serverID)
 }
 
-// Execution Profiles
-
-func (h *settingsHost) ExecutionProfilesRaw(serverID string) ([]agentproto.ExecutionProfile, bool) {
-	sid := normalizeServerID(serverID)
-	localEmpty := len(h.a.chatCtrl().State.Profiles) == 0 && len(h.a.chatCtrl().State.Index.Profiles) == 0
-	if sid == localServerID {
-		return h.a.chatCtrl().AgentProfiles(), localEmpty
-	}
-	if r := h.a.settingsCtrl().RemoteDeviceSettings(sid); r != nil && len(r.Profiles) > 0 {
-		return r.Profiles, localEmpty
-	}
-	if conn, ok := h.a.gwMgr().RemoteConnSnapshot(sid); ok && len(conn.AgentIndex.Profiles) > 0 {
-		return conn.AgentIndex.Profiles, localEmpty
-	}
-	return nil, localEmpty
-}
-func (h *settingsHost) ListProfilesAsync(serverID string, onDone func([]agentproto.ExecutionProfile, error)) {
-	h.a.chatCtrl().AgentListProfiles(serverID, onDone)
-}
-func (h *settingsHost) UpsertProfileAsync(serverID string, prof agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error)) {
-	h.a.chatCtrl().AgentUpsertProfile(serverID, prof, onDone)
-}
-
 // Scheduled Tasks
 
 func (h *settingsHost) ScheduledTasksSnapshot(serverID string) settingsui.ScheduledTasksServerSnapshot {
@@ -654,8 +631,8 @@ func (h *settingsHost) ScheduledTasksAway() []string {
 	return out
 }
 func (h *settingsHost) ScheduledTasksPageShows() bool { return h.a.schedulesPageShows() }
-func (h *settingsHost) DestinationSessionsForProject(projectID string) []agentproto.Session {
-	return h.a.scheduledTasks().DestinationSessionsForProject(projectID)
+func (h *settingsHost) DestinationSessionsForProject(projectID, current string) []agentproto.Session {
+	return h.a.scheduledTasks().DestinationSessionsForProject(projectID, current)
 }
 func (h *settingsHost) ScheduledTaskEntityID(serverID, device, rawID string) string {
 	return h.a.scheduledTasks().EntityOf(serverID, device, rawID)
@@ -721,6 +698,9 @@ func (h *settingsHost) RenderScheduleFlowTag(c *ui.Context, t *ui.Theme, p kit.P
 func (h *settingsHost) ScheduleFlowRun(c *ui.Context, t *ui.Theme, p kit.Palette, id string) (settingsui.ScheduleFlowRun, bool) {
 	r, ok := h.a.workflowsUI().ScheduleRun(c, workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)}, id)
 	return settingsui.ScheduleFlowRun(r), ok
+}
+func (h *settingsHost) ScheduledTaskRuns(taskID string, limit int) ([]agentproto.Session, int) {
+	return h.a.chatCtrl().AgentScheduleRuns(taskID, limit)
 }
 func (h *settingsHost) OpenFlowRun(id string) {
 	h.LeaveSettings()

@@ -48,7 +48,6 @@ type mockTurnRecord struct {
 	MCPToken    string
 	AppendCtx   []string
 	Handoff     *agentproto.HandoffBundle
-	Allowed     []string
 }
 
 type scriptedTurnFn func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string)
@@ -264,7 +263,6 @@ func (s *scriptedMockSession) StartTurn(ctx context.Context, req agentsvc.Provid
 		MCPToken:    mcpToken,
 		AppendCtx:   slices.Clone(req.AppendContext),
 		Handoff:     req.Handoff,
-		Allowed:     slices.Clone(req.AllowedTools),
 	}
 	s.driver.mu.Lock()
 	s.driver.turns = append(s.driver.turns, rec)
@@ -519,9 +517,6 @@ func (s *spyHookChain) ResetSessionWatermarks(sessionID string) {
 	s.resetCount.Add(1)
 	s.inner.ResetSessionWatermarks(sessionID)
 }
-func (s *spyHookChain) ClearSessionFailover(sessionID string) {
-	s.inner.ClearSessionFailover(sessionID)
-}
 func (s *spyHookChain) RunOnTurnStartFailed(ctx context.Context, sess *agentproto.Session, outcome agentsvc.TurnOutcome) error {
 	return s.inner.RunOnTurnStartFailed(ctx, sess, outcome)
 }
@@ -669,34 +664,6 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	spy := &spyHookChain{inner: srv.agent.HookChain()}
 	srv.agent.SetHookChain(spy)
 
-	// Verify agent.profile.{list,upsert} RPCs round-trip full ExecutionProfile fields.
-	var listResp struct {
-		Profiles []agentproto.ExecutionProfile `json:"profiles"`
-	}
-	if apiErr := callRPCJSON(t, srv, "agent.profile.list", map[string]any{}, &listResp); apiErr != nil {
-		t.Fatalf("agent.profile.list: %v", apiErr)
-	}
-	if len(listResp.Profiles) != len(agentproto.BuiltInProfileSlotIDs) {
-		t.Fatalf("expected the built-in semantic slots alone, got %+v", listResp.Profiles)
-	}
-	customProf := agentproto.ExecutionProfile{
-		ID:                 "custom-auditor",
-		ProviderInstanceID: "claude:audit",
-		Driver:             agentproto.DriverClaude,
-		Model:              "claude-opus-4-6",
-		Effort:             "high",
-		FailoverChain:      []string{"planner", "executor"},
-	}
-	var upsertResp struct {
-		Profile agentproto.ExecutionProfile `json:"profile"`
-	}
-	if apiErr := callRPCJSON(t, srv, "agent.profile.upsert", customProf, &upsertResp); apiErr != nil {
-		t.Fatalf("agent.profile.upsert: %v", apiErr)
-	}
-	if !slices.Equal(upsertResp.Profile.FailoverChain, []string{"planner", "executor"}) {
-		t.Fatalf("upserted profile lost fields: %+v", upsertResp.Profile)
-	}
-
 	// Create default session (RuntimeMode omitted -> must normalize to "full-access").
 	var createResp struct {
 		Session agentproto.Session `json:"session"`
@@ -712,7 +679,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	if sess.RuntimeMode != agentproto.RuntimeModeFullAccess {
 		t.Fatalf("expected default RuntimeMode=%q, got %q", agentproto.RuntimeModeFullAccess, sess.RuntimeMode)
 	}
-	if sess.Schedulers.Goal != nil || sess.Schedulers.Orchestrator != nil || sess.Schedulers.Room != nil {
+	if sess.Schedulers.Goal != nil || sess.Schedulers.Flow != nil || sess.Schedulers.Room != nil {
 		t.Fatalf("expected all schedulers nil on default session, got %+v", sess.Schedulers)
 	}
 
@@ -749,7 +716,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	}
 	visible := toolNames(srv.Scheduling().Gateway.VisibleTools(&sess))
 	for _, name := range visible {
-		if name == "goal_complete" || name == "plan_exit" || name == "plan_enter" {
+		if name == "goal_complete" {
 			t.Fatalf("unexpected scheduler-mode tool %q in default single-model session: %v", name, visible)
 		}
 	}

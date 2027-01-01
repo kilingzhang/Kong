@@ -70,7 +70,7 @@ func (r *Controller) renderSnugUnifiedSearchResults(c *ui.Context, sp rdAppModeP
 									ui.Text(c, sub).FontSize(kit.FontLabel).TextColor(sp.secondary).SingleLine()
 								})
 								if ap.Running {
-									ui.Box(c).Size(6, 6).Radius(3).Background(sp.green).Shrink(0)
+									kit.RenderStatusDot(c, 6, sp.green)
 								}
 							})
 						})
@@ -174,15 +174,14 @@ func (r *Controller) renderSnugPortraitRunningCards(c *ui.Context, sp rdAppModeP
 }
 
 type rdSnugLibraryArgs struct {
-	sp         rdAppModePalette
-	tx         locales.Messages
-	st         *remoteDesktopState
-	viewW      float32
-	padTop     float32
-	padRight   float32
-	padBot     float32
-	padLeft    float32
-	closePanel func()
+	sp       rdAppModePalette
+	tx       locales.Messages
+	st       *remoteDesktopState
+	viewW    float32
+	padTop   float32
+	padRight float32
+	padBot   float32
+	padLeft  float32
 }
 
 func (r *Controller) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup, allApps []kongproto.RemoteHostApp) {
@@ -260,7 +259,7 @@ func (r *Controller) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibr
 							}
 						})
 						if appEntry.Running || isRunningGrp {
-							ui.Box(c).Size(6, 6).Radius(3).Background(sp.green).Shrink(0)
+							kit.RenderStatusDot(c, 6, sp.green)
 						}
 					})
 				})
@@ -377,17 +376,6 @@ func (r *Controller) renderSnugLandscapeSidebar(c *ui.Context, args rdSnugLibrar
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopAppRefresh()).Disabled(st.appLib.appsLoading)
 			refBtn.Children(func() { kit.RefreshIcon.StandardView(c, sp.secondary) })
 			refBtn.OnClick(func() { r.remoteDesktopRefreshAppLibrary() })
-
-			closeBtn := ui.ButtonBase(c.Key("rd-app-mobile-close")).Size(28, 28).Radius(14).Center().
-				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopClose())
-			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, sp.secondary) })
-			closeBtn.OnClick(func() {
-				if args.closePanel != nil {
-					args.closePanel()
-				} else {
-					r.closeRemoteDesktop(true)
-				}
-			})
 		})
 
 		r.renderSnugSearchField(c, sp, tx, st)
@@ -421,20 +409,6 @@ func (r *Controller) renderSnugLandscapeDetailPane(c *ui.Context, args rdSnugLib
 				})
 				rstBtn.OnClick(func() { r.remoteDesktopRestoreAppWindows(true) })
 			}
-
-			deskBtn := ui.ButtonBase(c.Key("rd-app-to-desktop")).Height(30).Padding(0, 12).Radius(15).Center().
-				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopViewModeDesktop())
-			deskBtn.Children(func() {
-				ui.Text(c, tx.RemoteDesktopViewModeDesktop()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(sp.label).SingleLine()
-			})
-			deskBtn.OnClick(func() { r.remoteDesktopSetViewMode(rdViewModeDesktop) })
-
-			moreBtn := ui.ButtonBase(c.Key("rd-app-mobile-more")).Size(30, 30).Radius(15).Center().
-				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopMoreControls())
-			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
-			moreBtn.OnClick(func() {
-				r.openMobileControlSheet(c, st)
-			})
 		})
 
 		r.renderSnugNoticeBanner(c, sp, tx, st)

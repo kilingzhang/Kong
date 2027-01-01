@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -12,6 +14,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
+	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/remotedesktop"
 	"kong/locales"
@@ -43,8 +46,12 @@ func (h *remoteDesktopHost) HostConnSnapshot(hostID string) (remotedesktop.HostC
 		LinkPath:   conn.LinkPath,
 		Connected:  conn.Connected,
 		Connecting: conn.Connecting,
+		LastSeenMs: conn.Presence.LastSeenMs,
+		Wake:       h.a.gwMgr().WakeStateOf(hostID),
 	}, true
 }
+
+func (h *remoteDesktopHost) WakeHost(hostID string) { h.a.gwMgr().WakeDevice(hostID) }
 
 func (h *remoteDesktopHost) ClientLabelLookup() func(context.Context) string {
 	return h.a.gwMgr().RemoteClientLabelLookup()
@@ -476,6 +483,31 @@ func (h *remoteDesktopHost) RemoveQuickInput(id string) {
 	h.a.prefs.RemoteDesktop.RemoveQuickInput(id)
 	h.a.preferencesChanged()
 }
+func (h *remoteDesktopHost) PickPhotos(receive func([]string)) {
+	h.a.pickPhotos(h.a.msg().RemoteDesktopPhoneSend(), receive)
+}
+
+func (h *remoteDesktopHost) PickFiles(receive func([]string)) {
+	h.a.pickFiles(h.a.msg().RemoteDesktopPhoneSend(), receive)
+}
+
+func (h *remoteDesktopHost) RemoteKeys(app string) ([]kongproto.RemoteKey, bool) {
+	keys, ok := h.a.prefs.RemoteKeys[app]
+	return keys, ok
+}
+func (h *remoteDesktopHost) SetRemoteKeys(app string, keys []kongproto.RemoteKey) {
+	rows := maps.Clone(h.a.prefs.RemoteKeys)
+	if keys == nil {
+		delete(rows, app)
+	} else {
+		if rows == nil {
+			rows = make(map[string][]kongproto.RemoteKey)
+		}
+		rows[app] = keys
+	}
+	h.a.prefs.RemoteKeys = rows
+	h.a.preferencesChanged()
+}
 func (h *remoteDesktopHost) IsToolbarItemHidden(id string) bool {
 	return h.a.prefs.RemoteDesktop.IsToolbarItemHidden(id)
 }
@@ -503,4 +535,44 @@ func (h *remoteDesktopHost) SetKeepBackgroundFullFPS(enabled bool) {
 }
 func (h *remoteDesktopHost) AutoPiPOnMinimize() bool {
 	return h.a.prefs.RemoteDesktop.AutoPiPOnMinimize
+}
+func (h *remoteDesktopHost) AutoCover() bool { return !h.a.prefs.RemoteDesktop.NoAutoCover }
+func (h *remoteDesktopHost) SetAutoCover(enabled bool) {
+	if h.AutoCover() == enabled {
+		return
+	}
+	h.a.prefs.RemoteDesktop.NoAutoCover = !enabled
+	h.a.preferencesChanged()
+}
+
+func (h *remoteDesktopHost) SetStatusBarHidden(hidden bool) { mygo.SystemBars.SetHidden(hidden) }
+
+// DictationAvailable reports whether speech becomes text on this device while
+// it is said, which only an iPhone or iPad does.
+func (h *remoteDesktopHost) DictationAvailable() bool {
+	return runtime.GOOS == "ios" && h.a.voice().DictationSupported()
+}
+
+func (h *remoteDesktopHost) StartDictation(on func(remotedesktop.DictationUpdate)) remotedesktop.Dictation {
+	return h.a.voice().Listen(func(u voiceui.LiveUpdate) {
+		out := remotedesktop.DictationUpdate{Words: u.Words, Level: u.Level, Done: u.Done}
+		switch u.Error {
+		case voiceui.ErrNone:
+		case voiceui.ErrMicDenied:
+			out.Problem = remotedesktop.DictationNoMicrophone
+		case voiceui.ErrSpeechDenied:
+			out.Problem = remotedesktop.DictationNoSpeech
+		default:
+			out.Problem = remotedesktop.DictationFailed
+		}
+		on(out)
+	})
+}
+
+func (h *remoteDesktopHost) OpenDictationSettings(problem remotedesktop.DictationProblem) {
+	code := voiceui.ErrMicDenied
+	if problem == remotedesktop.DictationNoSpeech {
+		code = voiceui.ErrSpeechDenied
+	}
+	h.a.voice().OpenVoiceSettings(code)
 }

@@ -235,11 +235,7 @@ func (b *bench) UpdateSession(id string, fn func(*agentproto.Session)) (agentpro
 	return agentproto.CloneSession(*s), nil
 }
 
-func (b *bench) ResolveProfile(string, agentproto.Session) (agentproto.ExecutionProfile, error) {
-	panic("the engine resolves no model")
-}
-
-func (b *bench) WakeSession(_ context.Context, id, prompt string, _ *agentproto.ExecutionProfile, _ *agentproto.HandoffBundle) error {
+func (b *bench) WakeSession(_ context.Context, id, prompt string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.wakeErr != nil {
@@ -270,10 +266,6 @@ func (b *bench) InterruptSession(_ context.Context, id string) error {
 
 func (b *bench) CloseChildSession(context.Context, string, bool) error {
 	panic("the engine closes no session")
-}
-
-func (b *bench) SessionDiffAndCommands(string) (string, []agentproto.CommandSummary, []string) {
-	panic("the engine reads no diff")
 }
 
 func (b *bench) EmitSchedulerEvent(string, agentproto.SchedulerEventMeta) {}

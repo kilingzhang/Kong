@@ -12,20 +12,6 @@ import (
 	"kong/locales"
 )
 
-// ExecutionProfileSlotTitle returns the localized display title for an execution profile slot ID.
-func ExecutionProfileSlotTitle(tx locales.Messages, id string) string {
-	switch strings.ToLower(strings.TrimSpace(id)) {
-	case agentproto.ProfileSlotInherit:
-		return tx.SchedProfilesSlotInherit()
-	case agentproto.ProfileSlotPlanner:
-		return tx.SchedProfilesSlotPlanner()
-	case agentproto.ProfileSlotExecutor:
-		return tx.SchedProfilesSlotExecutor()
-	default:
-		return id
-	}
-}
-
 // ScheduledTaskWeekdayLabel is the shortest name of a day of the week, 0 for
 // Sunday.
 func ScheduledTaskWeekdayLabel(tx locales.Messages, day int) string {

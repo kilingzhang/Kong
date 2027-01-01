@@ -238,3 +238,59 @@ func TestPrivacyGuardRecoverStalePrivacyState(t *testing.T) {
 		t.Fatalf("expected stale recovery file deleted, err=%v", err)
 	}
 }
+
+// lockingHost notes in which order it locked and lost its cover.
+type lockingHost struct{ did []string }
+
+func (h *lockingHost) SetPrivacyMode(_ context.Context, mode kongproto.RemoteHostPrivacyMode) (kongproto.RemoteHostPrivacyState, error) {
+	h.did = append(h.did, string(mode))
+	return kongproto.RemoteHostPrivacyState{Mode: mode}, nil
+}
+
+func (h *lockingHost) SetHostAudioMute(context.Context, bool) error { return nil }
+
+func (h *lockingHost) LockScreen(context.Context) error {
+	h.did = append(h.did, "lock")
+	return nil
+}
+
+// The curtain goes with a server that crashed, so the guard locks the computer.
+// A server that starts finds the same record after a restart of the computer,
+// when its user has just signed in.
+func TestOnlyACrashLocksACoveredScreen(t *testing.T) {
+	record := func(mode kongproto.RemoteHostPrivacyMode, foundLocked bool) string {
+		path := filepath.Join(t.TempDir(), privacyRecoveryFilename)
+		if err := WritePrivacyRecoveryAtomic(path, kongd.PrivacyRecoveryRecord{Mode: mode, HostMuted: !foundLocked, FoundLocked: foundLocked}); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for name, c := range map[string]struct {
+		run  func(h *lockingHost) error
+		want string
+	}{
+		"crash under a cover": {func(h *lockingHost) error {
+			executeGuardRecovery(PrivacyGuardRunConfig{RecordPath: record(kongproto.RemoteHostPrivacyCurtain, false), Backend: h})
+			return nil
+		}, "[lock off]"},
+		"crash after Kong opened it": {func(h *lockingHost) error {
+			executeGuardRecovery(PrivacyGuardRunConfig{RecordPath: record(kongproto.RemoteHostPrivacyOff, true), Backend: h})
+			return nil
+		}, "[lock]"},
+		"crash with only the sound off": {func(h *lockingHost) error {
+			executeGuardRecovery(PrivacyGuardRunConfig{RecordPath: record(kongproto.RemoteHostPrivacyOff, false), Backend: h})
+			return nil
+		}, "[]"},
+		"next start": {func(h *lockingHost) error {
+			return RecoverStalePrivacyState(t.Context(), filepath.Dir(record(kongproto.RemoteHostPrivacyCurtain, false)), h)
+		}, "[off]"},
+	} {
+		var h lockingHost
+		if err := c.run(&h); err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(h.did); got != c.want {
+			t.Errorf("%s: did %s, want %s", name, got, c.want)
+		}
+	}
+}

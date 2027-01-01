@@ -410,7 +410,6 @@ func (m *RemoteHostManager) Status(subj remoteHostSubject) kongproto.RemoteHostS
 	m.mu.Unlock()
 	if subj.isLocal() || subj.isDevice() || st.AutoUnlockEnabled {
 		st.AutoUnlockPasswordSet = m.hasUnlockPassword()
-		st.ScreenSharingEnabled = m.screenSharingEnabledCached()
 		st.PreLoginInstalled = isPreLoginAgentInstalled()
 	}
 	m.postStateChange()

@@ -27,7 +27,7 @@ var (
 	ErrInvalidRootPath = errors.New("project root path must be an existing directory")
 )
 
-// Store persists Schema v2 projects, sessions, and custom profiles atomically in <StateDir>/kong.db.
+// Store persists Schema v2 projects and sessions atomically in <StateDir>/kong.db.
 type Store struct {
 	mu                   sync.RWMutex
 	db                   *kongdb.DB
@@ -36,7 +36,6 @@ type Store struct {
 	revision             uint64
 	projects             []agentproto.Project
 	sessions             []agentproto.Session
-	profiles             []agentproto.ExecutionProfile
 	dismissedWarnings    []string
 	backgroundSessionIDs []string
 	now                  func() time.Time
@@ -128,40 +127,6 @@ func (s *Store) AddDismissedWarning(key string) (bool, error) {
 	return true, nil
 }
 
-// Profiles returns cloned persisted custom/overridden ExecutionProfiles.
-func (s *Store) Profiles() []agentproto.ExecutionProfile {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]agentproto.ExecutionProfile, len(s.profiles))
-	for i := range s.profiles {
-		out[i] = s.profiles[i].Clone()
-	}
-	return out
-}
-
-// SetProfiles persists the supplied ExecutionProfiles slice and bumps the store revision.
-func (s *Store) SetProfiles(profiles []agentproto.ExecutionProfile) (agentproto.IndexSnapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	prev := s.profiles
-	next := make([]agentproto.ExecutionProfile, 0, len(profiles))
-	for _, p := range profiles {
-		if strings.TrimSpace(p.ID) == "" {
-			continue
-		}
-		next = append(next, agentproto.NormalizeExecutionProfile(p))
-	}
-	s.profiles = next
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.profiles = prev
-		s.revision--
-		return agentproto.IndexSnapshot{}, err
-	}
-	return s.snapshotLocked(), nil
-}
-
 func (s *Store) loadLocked() error {
 	if s.db == nil {
 		return nil
@@ -189,16 +154,6 @@ func (s *Store) loadLocked() error {
 			return fmt.Errorf("decode session %s: %w", r.ID, err)
 		}
 		s.sessions = append(s.sessions, agentproto.CloneSession(sess))
-	}
-	s.profiles = make([]agentproto.ExecutionProfile, 0, len(state.Profiles))
-	for _, r := range state.Profiles {
-		var p agentproto.ExecutionProfile
-		if err := json.Unmarshal([]byte(r.DataJSON), &p); err != nil {
-			return fmt.Errorf("decode execution profile %s: %w", r.ID, err)
-		}
-		if strings.TrimSpace(p.ID) != "" {
-			s.profiles = append(s.profiles, agentproto.NormalizeExecutionProfile(p))
-		}
 	}
 	s.dismissedWarnings = normalizeWarningKeys(state.Meta.DismissedWarnings)
 	s.backgroundSessionIDs = state.Meta.BackgroundSessionIDs
@@ -390,24 +345,10 @@ func (s *Store) saveLocked() error {
 		sessRows = append(sessRows, row)
 	}
 
-	profRows := make([]kongdb.ExecutionProfileRow, 0, len(s.profiles))
-	for _, ep := range s.profiles {
-		raw, err := json.Marshal(ep)
-		if err != nil {
-			return fmt.Errorf("encode execution profile %s: %w", ep.ID, err)
-		}
-		profRows = append(profRows, kongdb.ExecutionProfileRow{
-			ID:          ep.ID,
-			DataJSON:    string(raw),
-			UpdatedAtMs: nowMs,
-		})
-	}
-
 	if err := s.db.SaveAgentStore(kongdb.AgentStoreState{
 		Meta:        s.agentStoreMetaLocked(),
 		Projects:    projRows,
 		Sessions:    sessRows,
-		Profiles:    profRows,
 		UpdatedAtMs: nowMs,
 	}); err != nil {
 		return err
@@ -434,7 +375,7 @@ func (s *Store) Close() error {
 	return nil
 }
 
-// Snapshot returns a consistent copy of active projects, their sessions, and custom profiles.
+// Snapshot returns a consistent copy of active projects and their sessions.
 func (s *Store) Snapshot() agentproto.IndexSnapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -495,20 +436,11 @@ func (s *Store) buildSnapshotLocked(includeArchived bool) agentproto.IndexSnapsh
 
 	sessions, archivedSessions := s.snapshotSessionsLocked(activeProjects, includeArchived)
 
-	var profiles []agentproto.ExecutionProfile
-	if len(s.profiles) > 0 {
-		profiles = make([]agentproto.ExecutionProfile, len(s.profiles))
-		for i := range s.profiles {
-			profiles[i] = s.profiles[i].Clone()
-		}
-	}
-
 	return agentproto.IndexSnapshot{
 		Projects:         projects,
 		ProjectRefs:      references,
 		Sessions:         sessions,
 		ArchivedSessions: archivedSessions,
-		Profiles:         profiles,
 		Revision:         s.revision,
 	}
 }

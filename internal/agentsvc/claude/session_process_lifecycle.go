@@ -240,6 +240,12 @@ func (s *Session) setServicePinned(pinned bool) {
 }
 
 func (s *Session) spawnProcessPipes(ctx context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
+	if lock := s.stepLock(); lock != nil {
+		var err error
+		if spec, err = held(lock, s.claudeDir(spec.Env), spec); err != nil {
+			return transport.ProcessPipes{}, err
+		}
+	}
 	pipes, err := s.driver.factory(ctx, spec)
 	if err == nil {
 		pipes.Wait = agentsvc.TrackResourceProcess(s.resourceEvent, agentproto.EngineClaude, s.sessionID, pipes.PID, pipes.Wait)

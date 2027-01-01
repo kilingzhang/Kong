@@ -200,7 +200,7 @@ func (w *Controller) renderPhonePulseApprovalActions(
 ) {
 	// A question has no yes or no: it is answered in its chat.
 	asks := item.Asks
-	ui.Row(c).FillWidth().Padding(2, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Padding(2, 0, 0, 0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		appBg := p.Accent
 		if item.RiskDanger {
 			appBg = p.Danger
@@ -210,7 +210,7 @@ func (w *Controller) renderPhonePulseApprovalActions(
 			appFg = ui.Hex("#ffffff")
 		}
 		if !asks {
-			approveBtn := ui.ButtonBase(c.Key(cardKey + "-approve")).Grow(1).MinHeight(kit.MinTouchTarget).
+			approveBtn := ui.ButtonBase(c.Key(cardKey + "-approve")).Grow(1).MinWidth(96).MinHeight(kit.MinTouchTarget).
 				Radius(10).Center().Label(tx.MobilePulseApprove())
 			approveBtn.Children(func() {
 				fill := appBg
@@ -338,8 +338,7 @@ func (w *Controller) renderPhonePulseScreenCard(
 			tile := ui.Box(c).Size(36, 36).Radius(11).Center().Shrink(0).Background(tileBg)
 			tile.Children(func() {
 				kit.WSRemoteDesktopIcon.DrawView(c, 17, p.Accent, 0, true).AccessHidden(true)
-				ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(9, 9).Radius(4.5).
-					Background(statusCol).Border(1.5, kit.PhoneCardOpaqueSurface(t.Dark, p)).AccessHidden(true)
+				kit.RenderBadgeDot(c, 8, 1.5, statusCol, kit.PhoneCardOpaqueSurface(t.Dark, p)).Absolute().Right(-2).Bottom(-2).AccessHidden(true)
 			})
 			ui.Text(c, label).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")

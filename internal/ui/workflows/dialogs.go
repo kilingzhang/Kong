@@ -17,7 +17,7 @@ func (ctl *Controller) RenderDialogs(c *ui.Context, a Args) {
 // dialog is a window over the page: a panel in the middle on a computer, a
 // sheet from the bottom on a phone.
 func (d *pen) dialog(c *ui.Context, key string, open *bool, width float32, shut func(), body func(maxH float32)) {
-	ui.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
 		scrim := kit.AdaptiveDialogScrimAlpha(d.th.Dark)
 		backdrop.Background(ui.Hex("#000000").Alpha(scrim))
 		sheet, maxH := d.ctl.host.ConfigureAdaptiveDialog(c, backdrop, panel, width)

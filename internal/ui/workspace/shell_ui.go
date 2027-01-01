@@ -33,14 +33,10 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 	width := max(float32(0), sidebarW*progress)
 	columnShown := kit.SideColumnProgress(shell, kit.BoolToFloat(!w.SideColumnHidden()), kit.MotionMode(w.host.Motion()), c.Preferences().ReduceMotion)
 	columnTaken := SideColumnWidth * columnShown
-	columnToggle := w.sideColumnToggleLeft(c, columnShown)
+	columnToggle, markShown := w.sideColumnTogglePlace(c, h, columnShown)
 	// The window's buttons, then Kong's mark while the column does not have it,
 	// then the list's button while that is folded away. What reaches into the
 	// content is left free in its header.
-	markShown := 1 - columnShown
-	if !w.columnHasMark(c, h) {
-		markShown = 1
-	}
 	buttonsEnd, contentLeft := w.windowButtonsWidth(c), columnTaken
 	buttonsEnd += (columnToggle + w.TouchControlSize(c, 28) - buttonsEnd) * markShown
 	listToggle := max(buttonsEnd+4, columnTaken+8)

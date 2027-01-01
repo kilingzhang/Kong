@@ -227,20 +227,23 @@ func (h *workflowsUIHost) ShowSide() {
 
 // OpenChat shows the session of a node beside the canvas, or in the sessions
 // where the page has no room beside it.
-func (h *workflowsUIHost) OpenChat(serverID string, ref agentproto.SessionRef) bool {
+// The archive gives back a chat that it has.
+func (h *workflowsUIHost) OpenChat(serverID string, ref agentproto.SessionRef) {
 	id := h.nodeChat(serverID, ref)
+	h.a.chatCtrl().AgentReachSession(id, func(agentproto.Session) { h.showChat(id) }, func() {
+		h.QueueToast("info", h.a.msg().FlowSessionGone(), "")
+	})
+}
+
+func (h *workflowsUIHost) showChat(id string) {
 	cc, ws := h.a.chatCtrl(), h.a.wsCtrl()
-	if _, ok := cc.AgentFindSessionAny(id); !ok {
-		return false
-	}
 	wl := ws.EnsureLayout()
 	page := wl.PageBlock(wl.SideWindow(kit.WindowKindWorkflows))
 	if page == nil || !wl.InWorkflows() || ws.UsesPhoneSessionRoot() || ws.OpenRightPanelSurface(page.ID, workspace.RPKindChat, id) == "" {
 		h.a.leads(func() { cc.BindActivePaneToSession(id) })
-		return true
+		return
 	}
 	cc.AgentMarkSessionRead(id)
-	return true
 }
 
 // nodeChat is the session that does a node of a run of serverID.
@@ -324,6 +327,9 @@ func (h *workflowsUIHost) LoadAgents(serverID string) {
 }
 func (h *workflowsUIHost) RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts) {
 	h.a.settingsCtrl().RenderModelRuntimeFields(c, p, h.a.tx(c), o)
+}
+func (h *workflowsUIHost) ModelWords(serverID string, a agentproto.FlowAgent) string {
+	return h.a.settingsCtrl().ModelWords(h.a.msg(), normalizeServerID(serverID), a.Agent, a.Model, a.Effort)
 }
 func (h *workflowsUIHost) Agents(serverID string) []string {
 	var out []string

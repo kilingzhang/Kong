@@ -102,6 +102,9 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 			// The user stopped the turn, so they know.
 			tell: outcome.Status != "interrupted",
 		})
+		if outcome.Status == "completed" {
+			s.sayAfterAnswer(b)
+		}
 		return
 	case TurnOriginHello:
 		speak(said)

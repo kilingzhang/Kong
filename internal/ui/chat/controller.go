@@ -22,6 +22,7 @@ type Controller struct {
 	SelectionActions     ChatSelectionActionRegistry
 	historyPins          map[string]struct{}
 	proposalBusy         map[string]string
+	proposalPicks        map[string]*proposalPick             // by proposal ID, once the user looks at who runs it
 	botDrafts            map[string]*botDraftEdit             // by draft ID, while the user edits them
 	botSecrets           map[string]*botSecretEdit            // by request ID, while the user enters them
 	botHandoverGone      map[string]bool                      // by card ID: the page is no longer open
@@ -35,6 +36,7 @@ type Controller struct {
 	workPreviewSession   string
 	workPreviewPanes     map[string]*sessionTranscriptPreviewPane
 	sessionSearch        sessionSearchRuntime
+	ownedArchives        map[agentproto.SessionOwner]*ownedArchive
 	cardMu               sync.Mutex
 	fullscreenCard       *agentCardFullscreen
 	answerUI             answerUIStore

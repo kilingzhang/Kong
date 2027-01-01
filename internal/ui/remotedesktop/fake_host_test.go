@@ -28,6 +28,7 @@ import (
 )
 
 type fakeHost struct {
+	photos, files         []string
 	desktop               bool
 	windowOpen            bool
 	windowShown           int
@@ -38,6 +39,8 @@ type fakeHost struct {
 	maxFPS                int
 	hosts                 []kongproto.HostRecord
 	conns                 map[string]HostConnInfo
+	woken                 []string
+	remoteKeys            map[string][]kongproto.RemoteKey
 	ingress               IngressHostSnapshot
 	enrichment            HostEnrichmentSnapshot
 	blockServers          map[string]string
@@ -61,8 +64,10 @@ type fakeHost struct {
 	keepBackgroundFullFPS bool
 	autoPiPOnMinimize     bool
 	toasts                []string
-	replyNoticeLabel      string
-	replyNoticeSessionID  string
+	chatBehind, chatNews  bool
+	noAutoCover           bool
+	clockHidden           bool
+	dictation             *fakeDictation
 	sentSnapshots         [][]byte
 	sentSnapshotTitles    []string
 	screenApps            bool
@@ -96,6 +101,22 @@ func (h *fakeHost) HostConnSnapshot(id string) (HostConnInfo, bool) {
 	c, ok := h.conns[id]
 	return c, ok
 }
+func (h *fakeHost) PickPhotos(receive func([]string)) { receive(h.photos) }
+func (h *fakeHost) PickFiles(receive func([]string))  { receive(h.files) }
+
+func (h *fakeHost) RemoteKeys(app string) ([]kongproto.RemoteKey, bool) {
+	keys, ok := h.remoteKeys[app]
+	return keys, ok
+}
+func (h *fakeHost) SetRemoteKeys(app string, keys []kongproto.RemoteKey) {
+	if h.remoteKeys == nil {
+		h.remoteKeys = map[string][]kongproto.RemoteKey{}
+	}
+	if h.remoteKeys[app] = keys; keys == nil {
+		delete(h.remoteKeys, app)
+	}
+}
+func (h *fakeHost) WakeHost(id string) { h.woken = append(h.woken, id) }
 func (h *fakeHost) ClientLabelLookup() func(context.Context) string {
 	label := h.clientLabel
 	return func(context.Context) string { return label }
@@ -274,9 +295,26 @@ func (h *fakeHost) AppQuitting() bool               { return h.appQuitting }
 func (h *fakeHost) KeepBackgroundFullFPS() bool     { return h.keepBackgroundFullFPS }
 func (h *fakeHost) SetKeepBackgroundFullFPS(v bool) { h.keepBackgroundFullFPS = v }
 func (h *fakeHost) AutoPiPOnMinimize() bool         { return h.autoPiPOnMinimize }
-func (h *fakeHost) ActiveSessionReplyNotice(locales.Messages) (string, string, bool) {
-	return h.replyNoticeLabel, h.replyNoticeSessionID, h.replyNoticeLabel != ""
+func (h *fakeHost) ChatBehind() (bool, bool)        { return h.chatBehind, h.chatNews }
+func (h *fakeHost) AutoCover() bool                 { return !h.noAutoCover }
+func (h *fakeHost) SetAutoCover(v bool)             { h.noAutoCover = !v }
+func (h *fakeHost) SetStatusBarHidden(hidden bool)  { h.clockHidden = hidden }
+func (h *fakeHost) DictationAvailable() bool        { return true }
+func (h *fakeHost) StartDictation(on func(DictationUpdate)) Dictation {
+	h.dictation = &fakeDictation{on: on}
+	return h.dictation
 }
+func (h *fakeHost) OpenDictationSettings(DictationProblem) {}
+
+// fakeDictation hears what a test says.
+type fakeDictation struct {
+	on                  func(DictationUpdate)
+	finished, cancelled bool
+}
+
+func (d *fakeDictation) Finish() { d.finished = true }
+func (d *fakeDictation) Cancel() { d.cancelled = true }
+
 func (h *fakeHost) SendSnapshotToActiveSession(pngBytes []byte, windowTitle string) bool {
 	if len(pngBytes) == 0 {
 		return false

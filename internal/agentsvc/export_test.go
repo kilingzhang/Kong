@@ -161,9 +161,6 @@ func (s *Service) TestEnqueueSchedulerWakeTurn(sessionID, text string, opts agen
 func (s *Service) TestSessionTurnEpoch(sessionID string) uint64 {
 	return s.sessionTurnEpoch(sessionID)
 }
-func (s *Service) TestRunTurnSettled(sessionID string, epoch uint64, outcome TurnOutcome, prompt string, isAbort bool) {
-	s.runTurnSettled(sessionID, epoch, outcome, prompt, isAbort)
-}
 func (s *Service) TestLoadPersistedSchedulerEvents(sessionID string) []persistedSchedulerEvent {
 	return s.loadPersistedSchedulerEvents(sessionID)
 }

@@ -20,7 +20,7 @@ func (s *Service) NeedsPostTurnSettlement(sess *agentproto.Session, outcome Turn
 	if s == nil || sess == nil {
 		return false
 	}
-	if s.HookChain() != nil && (!allSchedulersNil(sess) || outcome.IsRateLimited || outcome.IsTransientFault) {
+	if s.HookChain() != nil && !allSchedulersNil(sess) {
 		return true
 	}
 	return s.canAutoContinueMissingReply(sess, outcome, willDrainQueue)

@@ -3,6 +3,7 @@
 package kongd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -641,6 +642,10 @@ func (m *RemoteHostManager) indicatorSummaryLocked() (summary kongproto.RemoteHo
 		summary.Controllers = append(summary.Controllers, l.subject.label)
 		needed = true
 	}
+	if m.agent.works(m.now()) {
+		summary.Controllers = append(summary.Controllers, cmp.Or(m.agent.title, "Kong"))
+		needed = true
+	}
 	return summary, needed
 }
 
@@ -669,7 +674,9 @@ func (m *RemoteHostManager) SetIndicatorReady(ready bool, indicator kongproto.Re
 }
 
 // Busy reports active screen subscriptions and control leases. Server stop,
-// restart and updates refuse to interrupt them without an explicit force.
+// restart and updates refuse to interrupt them without an explicit force. A
+// screen that stays covered after its viewers left counts as one: stopping the
+// server would lock a computer that nobody can unlock from afar.
 func (m *RemoteHostManager) Busy() (streams int, leases int) {
 	if m == nil {
 		return 0, 0
@@ -682,7 +689,13 @@ func (m *RemoteHostManager) Busy() (streams int, leases int) {
 		}
 	}
 	leases = len(m.leases)
+	if m.agent.works(m.now()) {
+		leases++
+	}
 	m.mu.Unlock()
+	if streams == 0 && privacyStateFor(m).covered.Load() {
+		streams = 1
+	}
 	m.postStateChange()
 	return streams, leases
 }
@@ -707,6 +720,9 @@ func (m *RemoteHostManager) StopAll(subj remoteHostSubject) error {
 	}
 	if isGlobal {
 		m.tickets.invalidateAll()
+		if m.agent.works(m.now()) {
+			m.agent.until, m.agent.stopped = time.Time{}, m.now()
+		}
 	}
 	m.mu.Unlock()
 	if isGlobal {
@@ -729,6 +745,7 @@ func (m *RemoteHostManager) Close() {
 		m.releaseLeaseLocked(l, "server_stopping")
 	}
 	m.mu.Unlock()
+	m.reconcilePrivacyOnSessionChange()
 	m.syncKeepAwake()
 	ctx, cancel := context.WithTimeout(context.Background(), virtualDisplayRemovalLimit)
 	defer cancel()

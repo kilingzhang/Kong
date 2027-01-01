@@ -6,6 +6,7 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"kong/internal/testpreview"
 
@@ -30,6 +31,12 @@ func splitPaneBounds(t *testing.T, tt *testpreview.Tester, paneLabel string) (ui
 	return left, right
 }
 
+// panesSettle lets a pane that opens or closes come to its place.
+func panesSettle(tt *testpreview.Tester) {
+	tt.Frame()
+	tt.Advance(600 * time.Millisecond)
+}
+
 func TestWindowLayerSplitNodeAndDemoBlocks(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -47,7 +54,7 @@ func TestWindowLayerSplitNodeAndDemoBlocks(t *testing.T) {
 	if !a.executeShortcut("pane.split.right") {
 		t.Fatal("pane.split.right failed")
 	}
-	tt.Frame()
+	panesSettle(tt)
 
 	// Verify SplitNode tree structure (2 tiled leaves).
 	win := a.layout.ActiveWindow()
@@ -106,7 +113,7 @@ func TestSplitDividerDragChangesPercent(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tt := newTester(t, a)
 	a.executeShortcut("pane.split.right")
-	tt.Frame()
+	panesSettle(tt)
 
 	win := a.layout.ActiveWindow()
 	root := win.Layers[0].Layout
@@ -145,7 +152,7 @@ func TestSplitPaneFocusAndInactiveDistinction(t *testing.T) {
 			tt.SetDark(dark)
 			tt.Frame()
 			a.executeShortcut("pane.split.right")
-			tt.Frame()
+			panesSettle(tt)
 
 			win := a.layout.ActiveWindow()
 			var ids []string
@@ -212,7 +219,7 @@ func TestSplitPaneFocusAndInactiveDistinction(t *testing.T) {
 
 			// Click inside the left pane body to focus it; surface colors must swap roles.
 			tt.ClickAt(leftPane.X+20, leftPane.Y+260)
-			tt.Frame()
+			panesSettle(tt)
 			if win.FocusedBlockID != leftID {
 				t.Fatalf("clicking left pane did not switch focus to %q, got %q", leftID, win.FocusedBlockID)
 			}
@@ -283,7 +290,7 @@ func TestGlassSplitDividerAndThemeTinting(t *testing.T) {
 	tt.SetDark(false)
 	tt.Frame()
 	a.executeShortcut("pane.split.right")
-	tt.Frame()
+	panesSettle(tt)
 
 	leftPane, rightPane := splitPaneBounds(t, tt, "Content Pane")
 

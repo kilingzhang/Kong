@@ -217,6 +217,18 @@ func (a *Controller) undoSettledSessions(targetIDs []string, prevSnaps map[strin
 	}
 }
 
+// rowsAmong counts the chats among ids that the list shows. Helpers go with
+// theirs unseen.
+func (a *Controller) rowsAmong(ids []string) int {
+	rows, n := a.AgentSessionRows(), 0
+	for _, id := range ids {
+		if sess, ok := a.AgentFindSession(id); ok && rows.Has(&sess) {
+			n++
+		}
+	}
+	return max(n, 1)
+}
+
 // AgentSetSessionSettled marks sessionID settled (cascading to all active grouped child
 // sessions under it) or reopens only sessionID when settled is false.
 func (a *Controller) AgentSetSessionSettled(sessionID string, settled bool) {
@@ -235,15 +247,16 @@ func (a *Controller) AgentSetSessionSettled(sessionID string, settled bool) {
 			return
 		}
 	}
+	rows := a.rowsAmong(targetIDs)
 	snaps := a.applyLocalSessionSettled(targetIDs, settled)
 	// A slip of the thumb is easier than one of the mouse: on the phone one chat can
 	// be taken back as well.
-	if settled && (len(targetIDs) > 1 || a.Host.UsesPhoneSessionRoot()) {
+	if settled && (rows > 1 || a.Host.UsesPhoneSessionRoot()) {
 		undone := false
 		a.Host.QueueToastSpec(ui.Toast{
 			ID:      settleFamilyUndoToastID,
 			Type:    "success",
-			Title:   a.Host.Msg().AgentSettledFamilyToast(len(targetIDs)),
+			Title:   a.Host.Msg().AgentSettledFamilyToast(rows),
 			Action:  a.Host.Msg().AgentUndoAction(),
 			Timeout: 6 * time.Second,
 			OnAction: func() {
@@ -310,12 +323,13 @@ func (a *Controller) AgentBatchSettleSessions(sessionIDs []string) {
 	if len(targetIDs) == 0 {
 		return
 	}
+	rows := a.rowsAmong(targetIDs)
 	snaps := a.applyLocalSessionSettled(targetIDs, true)
 	undone := false
 	a.Host.QueueToastSpec(ui.Toast{
 		ID:      settleFamilyUndoToastID,
 		Type:    "success",
-		Title:   a.Host.Msg().AgentSettledFamilyToast(len(targetIDs)),
+		Title:   a.Host.Msg().AgentSettledFamilyToast(rows),
 		Action:  a.Host.Msg().AgentUndoAction(),
 		Timeout: 6 * time.Second,
 		OnAction: func() {

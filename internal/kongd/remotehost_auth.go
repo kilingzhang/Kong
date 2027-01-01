@@ -11,6 +11,7 @@ import (
 const (
 	remoteHostSubjectLocalUI    = "local_ui"
 	remoteHostSubjectDevice     = "device"
+	remoteHostSubjectAgent      = "agent" // an agent of this computer whose chat the user allowed
 	remoteHostSubjectUnverified = "unverified"
 )
 
@@ -91,7 +92,7 @@ func (a *remoteHostAuthorizer) Authorize(subj remoteHostSubject, action remoteHo
 	switch subj.kind {
 	case remoteHostSubjectLocalUI:
 		return nil
-	case remoteHostSubjectDevice:
+	case remoteHostSubjectDevice, remoteHostSubjectAgent:
 		if action == remoteHostActionAdmin || action == remoteHostActionStopAll {
 			return kongproto.RemoteHostAPIError(kongproto.ErrCodeLocalActionRequired, "Do this on the Mac running Kong Server.")
 		}

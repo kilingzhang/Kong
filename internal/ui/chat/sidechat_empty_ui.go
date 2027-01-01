@@ -49,10 +49,7 @@ func (a *Controller) renderSideChatEmptyState(
 	showSuggestions := hasParent && sideChatComposerEmpty(pv)
 
 	ui.Column(c.Key("chat-session-empty-"+sess.ID)).FillWidth().Padding(40, 18, 26, 18).Gap(9).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(36, 36).Radius(10).Center().
-			Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
-			kit.AgentSideChatIcon.StandardView(c, tones.Secondary)
-		})
+		kit.RenderEmptyMark(c, p)
 		ui.Text(c, tx.AgentSideChatEmpty()).FontSize(kit.FontReading).TextColor(tones.Secondary).TextAlign(ui.Center)
 		ui.Text(c, tx.AgentSideChatRunsBeside()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
 			TextAlign(ui.Center).MaxWidth(280)

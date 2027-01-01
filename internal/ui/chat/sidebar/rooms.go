@@ -1,9 +1,6 @@
 package sidebar
 
 import (
-	"maps"
-	"slices"
-
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -32,104 +29,28 @@ type RoomRow struct {
 	Waiting     int
 	// Status says in a few words how the room is doing, for the row's
 	// second line.
-	Status         string
-	MemberSessions []string
+	Status string
 }
 
-// addRoomParents makes the chat a room lives in the parent of its other
-// members' sessions, whatever groups those sessions were in before. The
-// sidebar draws such a family as the one row of the room. It returns the
-// members' sessions, which show nowhere else in the sidebar.
-func (s *Controller) addRoomParents(allByID map[string]*agentproto.Session, pool []*agentproto.Session, overrides map[string]string) ([]*agentproto.Session, map[string]string, map[string]bool) {
+// noteRooms notes which chats a room lives in, so that their rows stand for it.
+// An ended group hands its chat back: the row is the chat's own.
+func (s *Controller) noteRooms() {
 	clear(s.rooms)
-	rooms := s.h.SidebarRooms()
-	if len(rooms) == 0 {
-		return pool, overrides, nil
-	}
-	if s.rooms == nil {
-		s.rooms = make(map[string]RoomRow, len(rooms))
-	}
-	inPool := make(map[string]bool, len(pool))
-	for _, sess := range pool {
-		inPool[sess.ID] = true
-	}
-	merged := make(map[string]string, len(overrides)+4*len(rooms))
-	maps.Copy(merged, overrides)
-	members := map[string]bool{}
-	// A member's result is the room's: the person reads it in the room, so
-	// its chat asks nobody to read it. Such members show as copies, since
-	// the index is shared.
-	var quiet map[string]*agentproto.Session
-	for _, r := range rooms {
-		if _, ok := allByID[r.Home]; !ok {
+	for _, r := range s.h.SidebarRooms() {
+		if r.State == agentproto.RoomStateEnded {
 			continue
 		}
-		// An ended group hands its chat back: the row is the chat's own,
-		// with the members' chats folded under it as ordinary children.
-		ended := r.State == agentproto.RoomStateEnded
-		if !ended {
-			s.rooms[r.Home] = r
+		if s.rooms == nil {
+			s.rooms = make(map[string]RoomRow)
 		}
-		delete(merged, rawSessionID(r.Home))
-		for _, sid := range r.MemberSessions {
-			sess, ok := allByID[sid]
-			if !ok || sid == r.Home {
-				continue
-			}
-			members[sid] = true
-			if !inPool[r.Home] {
-				continue
-			}
-			merged[rawSessionID(sid)] = rawSessionID(r.Home)
-			if sess.HasUnread && !ended {
-				cp := *sess
-				cp.HasUnread = false
-				if quiet == nil {
-					quiet = map[string]*agentproto.Session{}
-				}
-				quiet[sid], allByID[sid] = &cp, &cp
-			}
-		}
+		s.rooms[r.Home] = r
 	}
-	kept := pool[:0]
-	for _, sess := range pool {
-		if cp, ok := quiet[sess.ID]; ok {
-			sess = cp
-		}
-		// The members of a room whose chat is not in the list stay out of it
-		// too, rather than show as chats of their own.
-		if members[sess.ID] && !inPool[homeOf(rooms, sess.ID)] {
-			continue
-		}
-		kept = append(kept, sess)
-	}
-	return kept, merged, members
-}
-
-// homeOf is the chat of the room sessionID is a member of.
-func homeOf(rooms []RoomRow, sessionID string) string {
-	for _, r := range rooms {
-		if slices.Contains(r.MemberSessions, sessionID) {
-			return r.Home
-		}
-	}
-	return ""
 }
 
 // roomRow is the room a sidebar row stands for, if it stands for one.
 func (s *Controller) roomRow(id string) (RoomRow, bool) {
 	r, ok := s.rooms[id]
 	return r, ok
-}
-
-// showsAlone reports whether a family draws as one row: it has no children,
-// or it is a room, whose members are inside its chat.
-func (s *Controller) showsAlone(fam SessionFamily) bool {
-	if len(fam.Children) == 0 {
-		return true
-	}
-	_, room := s.roomRow(fam.Parent.ID)
-	return room
 }
 
 // renderRoomRow draws the chat a group lives in: the group's picture, the
@@ -160,7 +81,7 @@ func (s *Controller) renderRoomRow(c *ui.Context, spec agentSidebarSessionRowSpe
 	// The room speaks for its members, so the row reads as one chat that works
 	// as long as any of them does.
 	sess := spec.sess
-	sess.RunningSubagentCount, sess.TurnStall, sess.BackgroundTaskStalledSinceMs = 0, nil, 0
+	sess.TurnStall, sess.BackgroundTaskStalledSinceMs = nil, 0
 	sess.TurnStartedAt, sess.UpdatedAt = &r.BusySinceMs, max(sess.UpdatedAt, r.ChangedMs)
 	s.scheduleSidebarRowTimer(c, spec.previews, sess, r.Busy, false)
 	pinH := min(kit.WorkspaceControlSize(c, 16), 18)
@@ -204,7 +125,7 @@ func (s *Controller) renderRoomRow(c *ui.Context, spec agentSidebarSessionRowSpe
 			weight = kit.WeightMedium
 		}
 		if r.Waiting > 0 {
-			metaTone = p.Accent
+			metaTone = kit.WaitingColor(c.Theme().Dark)
 		}
 		titleText := func() {
 			ui.Text(c, title).FontSize(titleSize).FontWeight(weight).TextColor(titleTone).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)

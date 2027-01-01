@@ -322,14 +322,15 @@ func (c *Controller) renderEmpty(uc *ui.Context, page *PageSurface, opts PanelOp
 			ui.Text(uc, tx.RpBrowserRouteConnecting(page.route.Label())).FontSize(kit.FontBody).TextColor(opts.SecondaryTone).TextAlign(ui.Center)
 			return
 		}
-		if page.computer.label != "" {
-			kit.WSRemoteDesktopIcon.View(uc, 26, opts.TertiaryTone)
-		} else {
-			kit.RpBrowserIcon.StandardView(uc, opts.TertiaryTone)
-		}
 		if page.BrowserURL != "" {
+			if page.computer.label != "" {
+				kit.WSRemoteDesktopIcon.View(uc, 26, opts.TertiaryTone)
+			} else {
+				kit.RpBrowserIcon.StandardView(uc, opts.TertiaryTone)
+			}
 			ui.Text(uc, page.BrowserURL).Font(opts.MonoFont).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		} else {
+			kit.RenderEmptyMark(uc, p)
 			if host := page.computer.label; host != "" {
 				ui.Text(uc, tx.RpBrowserRemoteTitle(host)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
 				ui.Text(uc, tx.RpBrowserRemoteHint(host)).FontSize(kit.FontLabel).TextColor(opts.SecondaryTone).TextAlign(ui.Center).MaxWidth(340)

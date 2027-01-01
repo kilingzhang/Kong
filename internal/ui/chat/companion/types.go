@@ -73,17 +73,6 @@ type RenderItem struct {
 	SystemEvents  []agentproto.PendingSystemEvent
 }
 
-// SubagentAvatarOpts configures the circular provider avatar and status dot.
-type SubagentAvatarOpts struct {
-	Palette kit.Palette
-	Tones   kit.AgentTones
-	Model   string
-	Engine  string
-	Status  string
-	Size    float32
-	ShowDot bool
-}
-
 // HeaderArgs configures sidechat and subagent pane headers.
 type HeaderArgs struct {
 	Palette          kit.Palette
@@ -95,6 +84,10 @@ type HeaderArgs struct {
 	HeaderActionTone ui.Color
 	ShowUnzoom       bool
 	ShowClose        bool
+	// InList says whether a helper has a row in the user's list, and OnList
+	// takes it in or out. Nil when that is not the user's to choose.
+	InList bool
+	OnList func()
 }
 
 // CompanionTabStripArgs configures the companion pane multi-tab header strip.
@@ -188,4 +181,8 @@ type AgentMarkdownOpts struct {
 	ToneOverride bool
 	MaxLines     int
 	Preview      bool
+	// Title draws a name in FontSize and FontWeight.
+	Title      bool
+	FontSize   float32
+	FontWeight int
 }

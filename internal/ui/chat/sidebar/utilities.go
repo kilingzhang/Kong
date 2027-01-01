@@ -24,7 +24,7 @@ func (s *Controller) RenderUtilities(c *ui.Context, t *ui.Theme, p kit.Palette) 
 	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
 	tone := func(active bool) ui.Color { return kit.SidebarChromeIconTone(s.h.Material(), t, p, active) }
 	dot := func(key string, col ui.Color) ui.Element {
-		return ui.Box(c.Key(key)).Absolute().Right(5).Size(6, 6).Radius(3).Background(col).IgnoreInput(true)
+		return kit.RenderStatusDot(c.Key(key), 6, col).Absolute().Right(5).IgnoreInput(true)
 	}
 	button := func(u utility, more func()) ui.Element {
 		btn := ui.ButtonBase(c.Key(u.key)).Size(size, size).Shrink(0).Radius(radius).Center().Label(u.label)

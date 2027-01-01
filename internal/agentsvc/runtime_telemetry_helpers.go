@@ -207,6 +207,7 @@ func (s *Service) notifyBackgroundWorkChanged() {
 func (s *Service) notifyIndexChanged(snap agentproto.IndexSnapshot) {
 	enriched := s.withPendingCounts(snap)
 	s.rescheduleAutoArchiveSessions(enriched.Sessions)
+	s.noteHelpersChanged(enriched.Sessions)
 	if s.callbacks.onIndexChanged != nil {
 		s.callbacks.onIndexChanged(enriched)
 	}
@@ -214,6 +215,9 @@ func (s *Service) notifyIndexChanged(snap agentproto.IndexSnapshot) {
 }
 
 func (s *Service) emitEvent(ev agentproto.SessionEvent) {
+	if ev.Item != nil {
+		showRemoteControlPicture(ev.Item)
+	}
 	if s.batcher != nil {
 		s.batcher.EmitOrdered(ev)
 		return

@@ -223,6 +223,17 @@ func (c *Controller) CanOpenExternal(page *PageSurface) bool {
 	return page.OpensElsewhere()
 }
 
+// WorksOutside reports whether an address named on serverID opens in a browser
+// on this computer: another computer's localhost does not.
+func (c *Controller) WorksOutside(serverID, rawURL string) bool {
+	norm, ok := parseWebHTTPURL(rawURL)
+	if !ok {
+		return false
+	}
+	_, local := loopbackPort(norm)
+	return !local || !c.RemoteServer(kit.NormalizeServerID(serverID))
+}
+
 // isRemote reports whether page's session runs on another computer.
 func (c *Controller) isRemote(page *PageSurface) bool {
 	if page == nil {

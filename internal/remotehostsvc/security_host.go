@@ -54,20 +54,33 @@ func securityService() (remotehost.Service, error) {
 func Security() (screenLocked bool, secureInput bool) {
 	securityMu.Lock()
 	defer securityMu.Unlock()
-	if !securityChecked.IsZero() && time.Since(securityChecked) < securityCacheTTL {
-		return securityState.ScreenLocked, securityState.SecureInput
+	st := lookAtSecurity(securityCacheTTL)
+	return st.ScreenLocked, st.SecureInput
+}
+
+// PasswordFor names the program that takes a password typed now, by its path.
+// open says that the one that took it last still shows its window.
+func PasswordFor() (program string, open bool) {
+	securityMu.Lock()
+	defer securityMu.Unlock()
+	st := lookAtSecurity(0)
+	return st.PasswordFor, st.PasswordOpen
+}
+
+// lookAtSecurity asks the system unless it was asked within maxAge. The caller
+// holds securityMu.
+func lookAtSecurity(maxAge time.Duration) remotehost.SecurityState {
+	if !securityChecked.IsZero() && time.Since(securityChecked) < maxAge {
+		return securityState
 	}
 	svc, err := securityService()
-	if err != nil {
-		securityChecked = time.Now()
-		return securityState.ScreenLocked, securityState.SecureInput
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	st, err := svc.Security(ctx)
 	if err == nil {
-		securityState = st
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		if st, err := svc.Security(ctx); err == nil {
+			securityState = st
+		}
 	}
 	securityChecked = time.Now()
-	return securityState.ScreenLocked, securityState.SecureInput
+	return securityState
 }

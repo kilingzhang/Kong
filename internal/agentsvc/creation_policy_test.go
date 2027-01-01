@@ -356,7 +356,7 @@ func creationPolicyBlockedOperations(svc *Service, sess agentproto.Session, proj
 			_, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: sess.ID})
 			return err
 		},
-		"WakeSession": func() error { return svc.WakeSession(ctx, sess.ID, "blocked", nil, nil) },
+		"WakeSession": func() error { return svc.WakeSession(ctx, sess.ID, "blocked") },
 		"SteerTurnDetailed": func() error {
 			_, _, _, err := svc.SteerTurnDetailed(ctx, agentproto.StartTurnOptions{SessionID: sess.ID, Prompt: "blocked"})
 			return err

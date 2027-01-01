@@ -211,6 +211,8 @@ const (
 	CheckoutSettings = "settings"
 	// CheckoutStatus returns the branch and the changed files of Path.
 	CheckoutStatus = "status"
+	// CheckoutMerged returns whether all work in Path is merged somewhere.
+	CheckoutMerged = "merged"
 	// CheckoutRename renames the branch of the chat's worktree from Branch to
 	// NewBranch.
 	CheckoutRename = "rename_branch"
@@ -250,6 +252,7 @@ type CheckoutOutput struct {
 	// Git tells whether the project is a Git repository, once it is used.
 	Git      bool                      `json:"git,omitempty"`
 	Changed  []string                  `json:"changed,omitempty"`
+	Merged   bool                      `json:"merged,omitempty"`
 	Settings *ResolvedWorktreeSettings `json:"settings,omitempty"`
 
 	Setup *WorktreeSetupScriptMeta `json:"setup,omitempty"`

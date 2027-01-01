@@ -980,6 +980,7 @@ func (a *app) clearFakeEngineComposerOverrides() {
 		pv.PickerUI.EngineOverride = ""
 		pv.PickerUI.ModelOverride = ""
 		pv.PickerUI.EffortOverride = ""
+		pv.PickerUI.ServiceTierOverride = ""
 		pv.ComposerSelApplied = chat.PaneComposerProjectSelection(pv)
 	}
 }

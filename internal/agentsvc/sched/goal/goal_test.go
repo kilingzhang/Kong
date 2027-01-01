@@ -26,9 +26,7 @@ type mockGateway struct {
 
 func newMockGateway() *mockGateway {
 	return &mockGateway{
-		gatedBySess:  make(map[string][]string),
 		notifyCounts: make(map[string]int),
-		clearCounts:  make(map[string]int),
 	}
 }
 
@@ -42,33 +40,10 @@ func (g *mockGateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDe
 	}
 	return nil
 }
-func (g *mockGateway) GateToolsUntil(sessionID string, allowedTools []string) {
-	g.mu.Lock()
-	g.gatedBySess[sessionID] = slices.Clone(allowedTools)
-	g.mu.Unlock()
-}
-func (g *mockGateway) ClearToolGate(sessionID string) {
-	g.mu.Lock()
-	delete(g.gatedBySess, sessionID)
-	g.clearCounts[sessionID]++
-	g.mu.Unlock()
-}
 func (g *mockGateway) NotifyToolsChanged(sessionID string) {
 	g.mu.Lock()
 	g.notifyCounts[sessionID]++
 	g.mu.Unlock()
-}
-func (g *mockGateway) IsToolGated(sessionID, toolName string) (bool, string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	allowed, ok := g.gatedBySess[sessionID]
-	if !ok {
-		return false, ""
-	}
-	if slices.Contains(allowed, toolName) {
-		return false, ""
-	}
-	return true, "gated"
 }
 func (g *mockGateway) CallTool(ctx context.Context, callerSessionID, toolName string, args json.RawMessage) (json.RawMessage, error) {
 	return nil, errors.New("not implemented")
@@ -78,34 +53,21 @@ func (g *mockGateway) notifyCount(sessionID string) int {
 	defer g.mu.Unlock()
 	return g.notifyCounts[sessionID]
 }
-func (g *mockGateway) clearCount(sessionID string) int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.clearCounts[sessionID]
-}
 
 type mockHost struct {
 	mu          sync.Mutex
 	sessions    map[string]agentproto.Session
-	profiles    *agentsvc.ProfileRegistry
 	gw          *mockGateway
 	events      map[string][]agentproto.SchedulerEventMeta
 	goalUpdates map[string][]*agentproto.GoalState
-	diff        map[string]string
-	cmds        map[string][]agentproto.CommandSummary
-	touched     map[string][]string
 }
 
 func newMockHost() *mockHost {
 	return &mockHost{
 		sessions:    make(map[string]agentproto.Session),
-		profiles:    agentsvc.NewProfileRegistry(),
 		gw:          newMockGateway(),
 		events:      make(map[string][]agentproto.SchedulerEventMeta),
 		goalUpdates: make(map[string][]*agentproto.GoalState),
-		diff:        make(map[string]string),
-		cmds:        make(map[string][]agentproto.CommandSummary),
-		touched:     make(map[string][]string),
 	}
 }
 
@@ -181,20 +143,12 @@ func (h *mockHost) UpdateSession(sessionID string, fn func(*agentproto.Session))
 	h.sessions[sessionID] = cloneSession(cp)
 	return cloneSession(cp), nil
 }
-func (h *mockHost) ResolveProfile(slotOrID string, parent agentproto.Session) (agentproto.ExecutionProfile, error) {
-	return h.profiles.Resolve(slotOrID, parent)
-}
-func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
+func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string) error {
 	return nil
 }
 func (h *mockHost) InterruptSession(ctx context.Context, sessionID string) error { return nil }
 func (h *mockHost) CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error {
 	return nil
-}
-func (h *mockHost) SessionDiffAndCommands(sessionID string) (string, []agentproto.CommandSummary, []string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.diff[sessionID], slices.Clone(h.cmds[sessionID]), slices.Clone(h.touched[sessionID])
 }
 func (h *mockHost) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta) {
 	h.mu.Lock()
@@ -479,7 +433,7 @@ func TestBeforeTurnStartBudgetsAndGoalContract(t *testing.T) {
 	})
 }
 
-func TestOnTurnSettledPeerDeferOrchestratorReviewAndWatermark(t *testing.T) {
+func TestOnTurnSettledPeerDeferAndWatermark(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
 
@@ -506,43 +460,6 @@ func TestOnTurnSettledPeerDeferOrchestratorReviewAndWatermark(t *testing.T) {
 		}
 		if act.Kind != agentsvc.SettledContinueTurn {
 			t.Fatalf("once the room has no work the Goal goes on, got %+v", act)
-		}
-	})
-
-	t.Run("routes active Orchestrator into plan_review with planner profile and handoff", func(t *testing.T) {
-		host := newMockHost()
-		mod := New(host, WithClock(func() time.Time { return now }))
-
-		sess := newRootSession("s-orc")
-		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Build parser", UsedTurns: 1}
-		sess.Schedulers.Orchestrator = &agentproto.OrchestratorState{
-			Enabled:      true,
-			Phase:        "execute",
-			PlannerSlot:  agentproto.ProfileSlotPlanner,
-			ExecutorSlot: agentproto.ProfileSlotExecutor,
-		}
-		host.putSession(sess)
-		host.diff[sess.ID] = "diff --git a/parser.go b/parser.go\n+func Parse() {}\n"
-		host.touched[sess.ID] = []string{"parser.go"}
-
-		act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed"})
-		if err != nil {
-			t.Fatalf("OnTurnSettled: %v", err)
-		}
-		if act.Kind != agentsvc.SettledContinueTurn || act.Tier != agentsvc.TierStopGuard || act.GuardPriority != agentsvc.GuardPriorityGoal {
-			t.Fatalf("unexpected settled action: %+v", act)
-		}
-		if act.ProfileOverride == nil || act.ProfileOverride.ID != agentproto.ProfileSlotPlanner {
-			t.Fatalf("expected planner profile override, got %+v", act.ProfileOverride)
-		}
-		if act.Handoff == nil || act.Handoff.Kind != "exec_to_review" || !strings.Contains(act.Handoff.UnifiedDiff, "parser.go") {
-			t.Fatalf("expected bounded exec_to_review handoff, got %+v", act.Handoff)
-		}
-		if gotPhase := host.getSession(sess.ID).Schedulers.Orchestrator.Phase; gotPhase != "plan_review" {
-			t.Fatalf("expected persisted orchestrator phase=plan_review, got %q", gotPhase)
-		}
-		if host.gw.clearCount(sess.ID) == 0 || host.gw.notifyCount(sess.ID) == 0 {
-			t.Fatalf("expected tool gate clear and NotifyToolsChanged")
 		}
 	})
 
@@ -607,32 +524,10 @@ func TestGoalCompleteToolValidationAndAuthorization(t *testing.T) {
 	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
 	mod := New(host, WithClock(func() time.Time { return now }))
 
-	// 1. Root session in Orchestrator execute phase -> capability_denied & hidden.
-	execSess := newRootSession("s-exec")
-	execSess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Ship feature"}
-	execSess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "execute"}
-	host.putSession(execSess)
-
-	if ExposeGoalComplete(&execSess) {
-		t.Fatal("goal_complete must be hidden during Orchestrator execute phase")
-	}
-	if _, err := mod.HandleGoalComplete(ctx, execSess.ID, json.RawMessage(`{"summary":"done","evidence":"go test passed"}`)); !errors.Is(err, ErrCapabilityDenied) {
-		t.Fatalf("expected capability_denied in execute phase, got %v", err)
-	}
-	// Approval hook also denies goal_complete in execute, while never blocking AskUserQuestion.
-	dec, _ := mod.OnApprovalRequest(ctx, &execSess, agentsvc.ApprovalRequest{ToolName: ToolGoalComplete})
-	if dec.Action != agentsvc.ApprovalDeny {
-		t.Fatalf("expected ApprovalDeny for goal_complete in execute, got %+v", dec)
-	}
-	userQ, _ := mod.OnApprovalRequest(ctx, &execSess, agentsvc.ApprovalRequest{ToolName: ToolGoalComplete, IsUserInput: true})
-	if userQ.Action != agentsvc.ApprovalPassThrough {
-		t.Fatalf("must never deny IsUserInput request, got %+v", userQ)
-	}
-
-	// 2. Non-root child session -> capability_denied & hidden.
+	// 1. Non-root child session -> capability_denied & hidden.
 	worker := agentproto.Session{
 		ID:      "s-worker",
-		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: "s-exec"},
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: "s-root"},
 		Schedulers: agentproto.SessionSchedulers{
 			Goal: &agentproto.GoalState{Status: StatusActive, Objective: "Should not complete"},
 		},
@@ -644,25 +539,33 @@ func TestGoalCompleteToolValidationAndAuthorization(t *testing.T) {
 	if _, err := mod.HandleGoalComplete(ctx, worker.ID, json.RawMessage(`{"summary":"done","evidence":"tests"}`)); !errors.Is(err, ErrCapabilityDenied) {
 		t.Fatalf("expected capability_denied on worker, got %v", err)
 	}
-
-	// 3. Missing summary or evidence -> validation error.
-	reviewSess := newRootSession("s-review")
-	reviewSess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Ship feature", UsedTurns: 3, UsedTokens: 12000}
-	reviewSess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "plan_review"}
-	host.putSession(reviewSess)
-
-	if !ExposeGoalComplete(&reviewSess) {
-		t.Fatal("goal_complete must be exposed in Orchestrator plan_review")
+	// The approval hook denies it too, while never blocking a question to the user.
+	dec, _ := mod.OnApprovalRequest(ctx, &worker, agentsvc.ApprovalRequest{ToolName: ToolGoalComplete})
+	if dec.Action != agentsvc.ApprovalDeny {
+		t.Fatalf("expected ApprovalDeny for goal_complete on a child session, got %+v", dec)
 	}
-	if _, err := mod.HandleGoalComplete(ctx, reviewSess.ID, json.RawMessage(`{"summary":"   ","evidence":"ok"}`)); !errors.Is(err, ErrInvalidToolArgs) {
+	userQ, _ := mod.OnApprovalRequest(ctx, &worker, agentsvc.ApprovalRequest{ToolName: ToolGoalComplete, IsUserInput: true})
+	if userQ.Action != agentsvc.ApprovalPassThrough {
+		t.Fatalf("must never deny IsUserInput request, got %+v", userQ)
+	}
+
+	// 2. Missing summary or evidence -> validation error.
+	goalSess := newRootSession("s-goal")
+	goalSess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Ship feature", UsedTurns: 3, UsedTokens: 12000}
+	host.putSession(goalSess)
+
+	if !ExposeGoalComplete(&goalSess) {
+		t.Fatal("goal_complete must be exposed while a Goal is active")
+	}
+	if _, err := mod.HandleGoalComplete(ctx, goalSess.ID, json.RawMessage(`{"summary":"   ","evidence":"ok"}`)); !errors.Is(err, ErrInvalidToolArgs) {
 		t.Fatalf("expected ErrInvalidToolArgs for empty summary, got %v", err)
 	}
-	if _, err := mod.HandleGoalComplete(ctx, reviewSess.ID, json.RawMessage(`{"summary":"ok","evidence":""}`)); !errors.Is(err, ErrInvalidToolArgs) {
+	if _, err := mod.HandleGoalComplete(ctx, goalSess.ID, json.RawMessage(`{"summary":"ok","evidence":""}`)); !errors.Is(err, ErrInvalidToolArgs) {
 		t.Fatalf("expected ErrInvalidToolArgs for empty evidence, got %v", err)
 	}
 
-	// 4. Valid completion in plan_review succeeds, sets status=completed, emits SchedulerEventMeta, and notifies gateway.
-	raw, err := mod.HandleGoalComplete(ctx, reviewSess.ID, json.RawMessage(`{"summary":"Implemented sched/goal","evidence":"go test -race ./internal/agentsvc/sched/goal/... passed"}`))
+	// 3. Valid completion succeeds, sets status=completed, emits SchedulerEventMeta, and notifies gateway.
+	raw, err := mod.HandleGoalComplete(ctx, goalSess.ID, json.RawMessage(`{"summary":"Implemented sched/goal","evidence":"go test -race ./internal/agentsvc/sched/goal/... passed"}`))
 	if err != nil {
 		t.Fatalf("HandleGoalComplete: %v", err)
 	}
@@ -673,19 +576,19 @@ func TestGoalCompleteToolValidationAndAuthorization(t *testing.T) {
 	if res.Status != StatusCompleted || res.UsedTurns != 3 || res.UsedTokens != 12000 {
 		t.Fatalf("unexpected CompleteResult: %+v", res)
 	}
-	if got := host.getSession(reviewSess.ID).Schedulers.Goal.Status; got != StatusCompleted {
+	if got := host.getSession(goalSess.ID).Schedulers.Goal.Status; got != StatusCompleted {
 		t.Fatalf("expected status=completed, got %q", got)
 	}
-	events := host.eventsFor(reviewSess.ID)
+	events := host.eventsFor(goalSess.ID)
 	if len(events) == 0 || events[len(events)-1].EventKind != EventKindGoalCompleted {
 		t.Fatalf("expected goal_completed event, got %+v", events)
 	}
-	if host.gw.notifyCount(reviewSess.ID) == 0 {
+	if host.gw.notifyCount(goalSess.ID) == 0 {
 		t.Fatal("expected NotifyToolsChanged on goal_complete")
 	}
 
 	// Second call after completion -> capability_denied.
-	if _, err := mod.HandleGoalComplete(ctx, reviewSess.ID, json.RawMessage(`{"summary":"again","evidence":"again"}`)); !errors.Is(err, ErrCapabilityDenied) {
+	if _, err := mod.HandleGoalComplete(ctx, goalSess.ID, json.RawMessage(`{"summary":"again","evidence":"again"}`)); !errors.Is(err, ErrCapabilityDenied) {
 		t.Fatalf("expected capability_denied on already-completed goal, got %v", err)
 	}
 }
@@ -787,22 +690,21 @@ func TestGoalEdgeCasesInterruptedFailedPostTurnBudgetAndErrors(t *testing.T) {
 		t.Fatalf("failed turn should pause goal, got act=%+v status=%q", actFail, host.getSession(sess.ID).Schedulers.Goal.Status)
 	}
 
-	// Same TurnID after Goal Guard flips Orchestrator execute->plan_review must not fire twice.
-	orcSess := newRootSession("s-orc-wm")
-	orcSess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Dedup", UsedTurns: 1}
-	orcSess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "execute"}
-	host.putSession(orcSess)
-	actFirst, err := mod.OnTurnSettled(ctx, &orcSess, agentsvc.TurnOutcome{TurnID: "turn-same", Status: "completed"})
+	// The same TurnID must not fire twice.
+	dupSess := newRootSession("s-dup-wm")
+	dupSess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Dedup", UsedTurns: 1}
+	host.putSession(dupSess)
+	actFirst, err := mod.OnTurnSettled(ctx, &dupSess, agentsvc.TurnOutcome{TurnID: "turn-same", Status: "completed"})
 	if err != nil || actFirst.Kind != agentsvc.SettledContinueTurn {
-		t.Fatalf("first settle should route to plan_review, got %+v err=%v", actFirst, err)
+		t.Fatalf("first settle should continue the goal, got %+v err=%v", actFirst, err)
 	}
-	actSecond, err := mod.OnTurnSettled(ctx, &orcSess, agentsvc.TurnOutcome{TurnID: "turn-same", Status: "completed"})
+	actSecond, err := mod.OnTurnSettled(ctx, &dupSess, agentsvc.TurnOutcome{TurnID: "turn-same", Status: "completed"})
 	if err != nil || actSecond.Kind != agentsvc.SettledLetRest {
-		t.Fatalf("duplicate TurnID after phase flip must rest via watermark, got %+v err=%v", actSecond, err)
+		t.Fatalf("duplicate TurnID must rest via watermark, got %+v err=%v", actSecond, err)
 	}
 }
 
-func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *testing.T) {
+func TestGoalAuditRegressionsTokenDedupAndIdempotentReconcile(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("TokensDelta without TotalTokens followed by cumulative TotalTokens does not double-count", func(t *testing.T) {
@@ -850,22 +752,6 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 		final := host.getSession(sess.ID).Schedulers.Goal
 		if final.UsedTokens != 2000 || final.TimeUsedSeconds != 10 || final.Status != StatusActive {
 			t.Fatalf("expected exact single reconciliation (tokens=2000 secs=10 active), got %+v", final)
-		}
-	})
-
-	t.Run("normalized execute phase check hides and denies goal_complete", func(t *testing.T) {
-		host := newMockHost()
-		mod := New(host)
-		sess := newRootSession("s-norm-exec")
-		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Obj"}
-		sess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: " Execute "}
-		host.putSession(sess)
-
-		if ExposeGoalComplete(&sess) {
-			t.Fatal("mixed-case/whitespace Execute phase must still hide goal_complete")
-		}
-		if _, err := mod.HandleGoalComplete(ctx, sess.ID, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !errors.Is(err, ErrCapabilityDenied) {
-			t.Fatalf("expected capability_denied on normalized Execute phase, got %v", err)
 		}
 	})
 
@@ -953,7 +839,7 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 		}
 	})
 
-	t.Run("OnApprovalRequest auto-allows authorized MCP-prefixed goal_complete and denies during execute", func(t *testing.T) {
+	t.Run("OnApprovalRequest auto-allows authorized MCP-prefixed goal_complete and denies it on a child session", func(t *testing.T) {
 		host := newMockHost()
 		mod := New(host)
 		sess := newRootSession("s-mcp-approval")
@@ -970,15 +856,15 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 			}
 		}
 
-		// During Orchestrator execute phase, MCP-prefixed goal_complete MUST be denied too.
-		sess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "execute"}
+		// On a child session the MCP-prefixed names MUST be denied too.
+		sess.Lineage = agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: "s-root"}
 		for _, name := range []string{"mcp__kong-ctrlmcp__goal_complete", "mcp_kong-ctrlmcp_3eb8732a_goal_complete"} {
 			dec, err := mod.OnApprovalRequest(ctx, &sess, agentsvc.ApprovalRequest{
 				Kind:     agentproto.PendingRequestDynamicToolCall,
 				ToolName: name,
 			})
 			if err != nil || dec.Action != agentsvc.ApprovalDeny {
-				t.Fatalf("expected ApprovalDeny in execute phase for %q, got dec=%+v err=%v", name, dec, err)
+				t.Fatalf("expected ApprovalDeny on a child session for %q, got dec=%+v err=%v", name, dec, err)
 			}
 		}
 	})
@@ -1104,31 +990,6 @@ func TestGoalTransientFailureAutoContinueAndCap(t *testing.T) {
 		})
 		if err != nil || actB.Kind != agentsvc.SettledLetRest || host.getSession(sessBudget.ID).Schedulers.Goal.Status != StatusBudgetLimited {
 			t.Fatalf("expected budget_limited pause when turn budget exhausted on transient failure, got act=%+v status=%q err=%v", actB, host.getSession(sessBudget.ID).Schedulers.Goal.Status, err)
-		}
-	})
-
-	t.Run("orchestrator execute phase retries in place on transient failure instead of routing to plan_review", func(t *testing.T) {
-		host := newMockHost()
-		mod := New(host, WithClock(func() time.Time { return now }))
-		sess := newRootSession("s-orc-transient")
-		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Execute cleanly", UsedTurns: 1}
-		sess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "execute"}
-		host.putSession(sess)
-
-		act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
-			TurnID:           "t-orc-timeout",
-			Status:           "failed",
-			IsTransientFault: true,
-			ErrorText:        "Antigravity turn timed out after 15m0s of inactivity.",
-		})
-		if err != nil || act.Kind != agentsvc.SettledContinueTurn {
-			t.Fatalf("expected SettledContinueTurn in execute phase, got %+v err=%v", act, err)
-		}
-		if act.ProfileOverride != nil {
-			t.Fatalf("expected in-place retry without planner ProfileOverride, got %+v", act.ProfileOverride)
-		}
-		if got := host.getSession(sess.ID).Schedulers.Orchestrator.Phase; got != "execute" {
-			t.Fatalf("expected orchestrator to stay in execute phase, got %q", got)
 		}
 	})
 }

@@ -169,7 +169,7 @@ func (u *Controller) renderMagpieAddressDialog(c *ui.Context, t *ui.Theme, p kit
 		return
 	}
 	popBg, popBorder := u.host.PopoverSurface(t, p)
-	ui.DialogBase(c.Key("usage-magpie-address"), &form.open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("usage-magpie-address"), &form.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		sheet, bodyMaxH := u.host.ConfigureAdaptiveDialog(c, backdrop, panel, 460)
 		panel.Clip().Background(popBg).Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
@@ -322,7 +322,7 @@ func (u *Controller) renderMagpieAddressFields(c *ui.Context, p kit.Palette, tx 
 			}
 		}
 		ui.Row(c.Key("usage-magpie-address-state")).FillWidth().MinWidth(0).Gap(8).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Margin(6, 0, 0, 0).Shrink(0).Background(dot)
+			kit.RenderStatusDot(c, 6, dot).Margin(6, 0, 0, 0)
 			ui.Text(c, text).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(color).Grow(1).Shrink(1).MinWidth(0)
 		})
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {

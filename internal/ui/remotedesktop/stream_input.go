@@ -340,8 +340,8 @@ func (r *Controller) syncRemoteDesktopNativeInteraction() {
 	privOpen := ps.menuOpen
 	ps.mu.Unlock()
 	chromeBlocking := st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen ||
-		st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen || st.menusA.mobileToolbarExpanded ||
-		st.unlockUI.unlockModalOpen || st.appShot.appShotCropping || st.pickerOpen ||
+		st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen || st.phone.panel != rdPhoneNoPanel ||
+		st.unlockUI.unlockModalOpen || st.phone.appKeys.form.open || st.appShot.appShotCropping || st.pickerOpen ||
 		privOpen || embeddedUnfocused || (isAppMode && st.appLib.appModeHome)
 	pointerLockDesired := st.viewportHUD.pointerLockDesired && !embeddedUnfocused && !(isAppMode && st.appLib.appModeHome)
 	r.syncRemoteDesktopWindowsPointerLock(st, activelyControlling, pointerLockDesired, chromeBlocking)
@@ -366,6 +366,12 @@ func (r *Controller) syncRemoteDesktopNativeInteraction() {
 		ShowCursorOverlay: runtime.GOOS == "ios" || !r.host.IsDesktopPlatform() || st.leaseID == "",
 		CursorScale:       cursorScale,
 		MiniMonitor:       st.appLib.miniMonitor.active && r.host.IsDesktopPlatform() && !r.host.PhoneWorkspace(),
+		LookMode:          st.phone.lookKey != "",
+		CoveredBottom:     float64(st.phone.coveredBottom),
+		KeysHeight:        float64(st.phone.keys.height()),
+	}
+	if f := st.phone.field; f.known && (st.softKB.keyboardOpen || st.phone.panel == rdPhoneTalk) {
+		next.TypingKnown, next.TypingX, next.TypingY = true, f.x, f.y
 	}
 	if st.softKB.hasLastInteraction && st.softKB.lastInteraction == next {
 		return
@@ -400,8 +406,9 @@ func (r *Controller) handleRemoteDesktopViewportAction(st *remoteDesktopState, g
 	}
 	if act.ViewWidth > 0 && act.ViewHeight > 0 && !st.appLib.miniMonitor.active && !st.appShot.pipActive && !st.residency.parkedInBackground {
 		st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = float32(act.ViewWidth), float32(act.ViewHeight)
+		viewH := act.ViewHeight - float64(st.phone.keysRoom)
 		if r.remoteDesktopIsAppMode(st) {
-			st.appStage.appStageW, st.appStage.appStageH = float32(act.ViewWidth), float32(act.ViewHeight)
+			st.appStage.appStageW, st.appStage.appStageH = float32(act.ViewWidth), float32(viewH)
 		}
 		if st.isAppleShare() &&
 			!st.appShot.appShotCropping && !st.menusA.mobileSheetOpen && !st.softKB.keyboardOpen && !st.unlockUI.unlockModalOpen {
@@ -412,7 +419,7 @@ func (r *Controller) handleRemoteDesktopViewportAction(st *remoteDesktopState, g
 			!st.appShot.appShotCropping && !st.menusA.mobileSheetOpen && !st.softKB.keyboardOpen && !st.unlockUI.unlockModalOpen {
 			var desiredW, desiredH int
 			if r.remoteDesktopIsAppMode(st) {
-				desiredW, desiredH = rdAppModeVirtualSize(act.ViewWidth, act.ViewHeight, r.host.PhoneWorkspace())
+				desiredW, desiredH = rdAppModeVirtualSize(act.ViewWidth, viewH, r.host.PhoneWorkspace())
 			} else {
 				desiredW, desiredH = remoteDesktopVirtualDisplayLogicalSize(act.ViewWidth, act.ViewHeight)
 			}
@@ -490,7 +497,11 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 		}
 	case "keyboard":
 		if st.softKB.keyboardOpen != act.Active {
-			st.softKB.keyboardOpen = act.Active
+			if act.Active {
+				st.softKB.keyboardOpen = true
+			} else {
+				r.closeMobileSoftKeyboard(nil, st)
+			}
 			r.invalidateRemoteDesktopWindow()
 		}
 	case "occlusion":
@@ -543,12 +554,12 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 		st.cursorClip.dropHover = false
 		r.host.InvalidateAllWindows()
 		var paths []string
-		if err := json.Unmarshal([]byte(act.Text), &paths); err == nil && len(paths) > 0 {
-			r.remoteDesktopUploadDroppedFiles(paths)
-		}
+		_ = json.Unmarshal([]byte(act.Text), &paths)
+		r.sendFiles(paths, &rdSpot{act.X, act.Y})
 	case "dismiss_chrome":
 		changed := false
-		if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen {
+		if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen ||
+			st.phone.panel != rdPhoneNoPanel {
 			st.closeMenus()
 			changed = true
 		}
@@ -559,20 +570,10 @@ func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen 
 			changed = true
 		}
 		ps.mu.Unlock()
-		if st.menusA.mobileToolbarExpanded {
-			st.menusA.mobileToolbarExpanded = false
-			changed = true
-		}
 		if r.isEmbeddedRemoteDesktop() {
 			r.focusEmbeddedRemoteDesktop()
 		}
 		if changed {
-			r.syncRemoteDesktopNativeInteraction()
-			r.host.InvalidateAllWindows()
-		}
-	case "app_home":
-		if r.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome {
-			r.remoteDesktopOpenAppLibrary(st)
 			r.syncRemoteDesktopNativeInteraction()
 			r.host.InvalidateAllWindows()
 		}
@@ -671,6 +672,8 @@ func (r *Controller) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopStat
 		if act.Kind == "key_up" {
 			r.remoteDesktopConsumeStickyModifiers()
 		}
+	case "slide":
+		r.slideOnSpaceBar(st, act)
 	case "text":
 		if st.target.Kind != "display" || act.Text == "" {
 			return
@@ -856,21 +859,6 @@ func (r *Controller) remoteDesktopReleaseControl() {
 	}()
 }
 
-func (r *Controller) remoteDesktopToggleTouchDragMode() string {
-	st := r.remoteDesktopState()
-	if cancelled := st.cursorClip.touch.cancel(rdTouchPointArgs{
-		nx: st.cursorClip.cursorNX, ny: st.cursorClip.cursorNY, displayID: st.target.DisplayID,
-	}); len(cancelled) > 0 {
-		r.sendRemoteDesktopInput(cancelled)
-	}
-	mode := st.cursorClip.touch.toggleMode()
-	st.leaseInput.pressActive = false
-	st.leaseInput.pressDragged = false
-	st.appStage.pressAppScroll = false
-	r.host.InvalidateAllWindows()
-	return mode
-}
-
 func (r *Controller) remoteDesktopHandleTouchInput(ev ui.InputEvent, view ui.Rect) bool {
 	if ev.Pointer != ui.PointerTouch {
 		return false
@@ -908,6 +896,7 @@ func (r *Controller) remoteDesktopHandleTouchInput(ev ui.InputEvent, view ui.Rec
 			x: ev.X, y: ev.Y, nx: nx, ny: ny,
 			displayID: st.target.DisplayID, clicks: max(1, ev.Clicks), mods: mods, now: ev.Time,
 		})
+		st.cursorClip.touch.pans = st.zoom > 1.01 && !r.remoteDesktopIsAppMode(st)
 		return true
 	case ui.InputPointerMove:
 		if st.cursorClip.touch.phase == rdTouchPhaseIdle {
@@ -918,11 +907,19 @@ func (r *Controller) remoteDesktopHandleTouchInput(ev ui.InputEvent, view ui.Rec
 			return true
 		}
 		st.cursorClip.cursorNX, st.cursorClip.cursorNY = nx, ny
-		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
+		stepX, stepY := ev.X-st.leaseInput.lastDragX, ev.Y-st.leaseInput.lastDragY
+		if st.cursorClip.touch.phase != rdTouchPhasePending || !st.cursorClip.touch.pans {
+			st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
+		}
 		events := st.cursorClip.touch.move(rdTouchPointArgs{
 			x: ev.X, y: ev.Y, nx: nx, ny: ny,
 			displayID: st.target.DisplayID, mods: mods, now: ev.Time,
 		})
+		if st.cursorClip.touch.phase == rdTouchPhasePan {
+			st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
+			r.panPicture(st, view, stepX, stepY)
+			r.host.InvalidateAllWindows()
+		}
 		if st.cursorClip.touch.phase != rdTouchPhasePending {
 			st.leaseInput.pressDragged = true
 			st.appStage.pressAppScroll = st.cursorClip.touch.phase == rdTouchPhaseScroll

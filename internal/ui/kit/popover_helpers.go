@@ -60,6 +60,8 @@ type AnchoredCard struct {
 	// room: what is under the anchor, as a message being written, stays in
 	// view.
 	Above float32
+	// End lines the card up with the end of the anchor instead of its start.
+	End bool
 }
 
 // Show presents the card at anchor.
@@ -73,12 +75,21 @@ func (o AnchoredCard) Show(c *ui.Context, anchor ui.Element, build func()) {
 			return
 		}
 		panel.Margin(6, 0, 0, 0)
+		if o.End {
+			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd)
+		}
 		if o.Above > 0 {
 			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, o.Above, 0)
 		}
-		panel.Width(o.Width).Padding(6).Gap(3).Radius(12).
+		_, winH := c.Size()
+		panel.Width(o.Width).Radius(12).
 			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24)).Children(build)
+			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24)).Children(func() {
+			// A card that is taller than the window scrolls.
+			ui.Scroll(c.Key(key + "-scroll")).FillWidth().MaxHeight(max(160, winH-24)).Children(func() {
+				ui.Column(c).FillWidth().Padding(6).Gap(3).Children(build)
+			})
+		})
 	})
 }
 

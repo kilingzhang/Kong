@@ -222,7 +222,7 @@ func (m *Module) wakeChat(ctx context.Context, ref agentproto.SessionRef, id, no
 	if m.host == nil {
 		return errors.New("this Kong starts no turns")
 	}
-	return m.host.WakeSession(context.WithoutCancel(ctx), ref.SessionID, prompt, nil, nil)
+	return m.host.WakeSession(context.WithoutCancel(ctx), ref.SessionID, prompt)
 }
 
 // stopChat ends the turn a session of a run is in.
@@ -369,6 +369,9 @@ func (m *Module) TakeNews(ctx context.Context, from string, n agentproto.FlowNew
 	}
 	sess, _, ok := m.host.FindSession(n.SessionID)
 	if !ok || sess.ArchivedAt != nil {
+		if n.Over {
+			return nil // it is away already
+		}
 		m.link.Report(from, agentproto.FlowReport{SessionID: n.SessionID, Flow: n.Flow, Gone: true})
 		return nil
 	}
@@ -388,10 +391,15 @@ func (m *Module) TakeNews(ctx context.Context, from string, n agentproto.FlowNew
 		}
 		return nil
 	}
-	if at := sess.Schedulers.Flow; at == nil || at.Home != from || at.Flow != n.Flow || at.Node != n.Node {
-		if _, err := m.host.UpdateSession(n.SessionID, func(s *agentproto.Session) {
-			s.Schedulers.Flow = &agentproto.FlowSeat{Home: from, Flow: n.Flow, Node: n.Node}
-		}); err != nil {
+	seat := agentproto.FlowSeat{Home: from, Flow: n.Flow, Node: n.Node, Over: n.Over}
+	if at := sess.Schedulers.Flow; at != nil && at.Flow == n.Flow {
+		seat.Schedule = at.Schedule
+		if n.Over {
+			seat.Node = at.Node
+		}
+	}
+	if at := sess.Schedulers.Flow; at == nil || *at != seat {
+		if _, err := m.host.UpdateSession(n.SessionID, func(s *agentproto.Session) { s.Schedulers.Flow = &seat }); err != nil {
 			return err
 		}
 	}
@@ -416,7 +424,7 @@ func (m *Module) wakeHere(ctx context.Context, from string, sess agentproto.Sess
 	if off || m.busyHere(sess) {
 		return // the run hears how the turn under way ends
 	}
-	if err := m.host.WakeSession(ctx, n.SessionID, n.Wake, nil, nil); err != nil && !agentsvc.OwnerKnowsNotStarted(err) {
+	if err := m.host.WakeSession(ctx, n.SessionID, n.Wake); err != nil && !agentsvc.OwnerKnowsNotStarted(err) {
 		m.link.Report(from, agentproto.FlowReport{SessionID: n.SessionID, Flow: n.Flow, Turn: &agentproto.FlowTurnEnd{Status: "failed", Error: err.Error()}})
 	}
 }

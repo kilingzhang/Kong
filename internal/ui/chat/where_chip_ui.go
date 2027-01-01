@@ -192,29 +192,9 @@ func (a *Controller) renderRunElsewherePanel(c *ui.Context, p kit.Palette, tx lo
 	if !pv.DevicePlacement.Open && !kit.PhoneSheetShown(c, key) {
 		return
 	}
-	hostLabel := ""
-	if projSID != kit.LocalServerID || !a.Host.IsDesktopPlatform() {
-		hostLabel = a.deviceName(tx, p, projSID)
-	}
-	localHostID := ""
-	if a.Host.IsDesktopPlatform() {
-		localHostID = a.gwMgr.DeviceForServer(gateway.LocalServerID)
-	}
-	kit.RenderDevicePlacementPanel(c, key, p, tx, &pv.DevicePlacement, chip, kit.DevicePlacementOptions{
-		HostLabel: hostLabel, Cards: a.gwMgr.DeviceNodeCards, Disabled: pv.Creating.CreatingSession,
-		HideLocalDevice: !a.Host.IsDesktopPlatform(), LocalHostID: localHostID,
-		Online: func(hostID string) bool {
-			sid := a.gwMgr.ServerIDForDevice(hostID)
-			if sum, ok := a.Host.DeviceSummary(tx, p, sid); ok {
-				return sum.Online
-			}
-			conn, ok := a.gwMgr.RemoteConnSnapshot(sid)
-			return ok && conn.Connected
-		},
-		OnSetUp:      func(serverID string) { a.requestMountSetup(tx, &pv.DevicePlacement, serverID) },
-		OnCheckAgain: a.checkFileAccess,
-		Surface:      a.Host.AgentSurfaces(c.Theme(), p),
-	})
+	options := a.elsewhereOptions(c, p, tx, projSID, &pv.DevicePlacement)
+	options.Disabled = pv.Creating.CreatingSession
+	kit.RenderDevicePlacementPanel(c, key, p, tx, &pv.DevicePlacement, chip, options)
 }
 
 // attachWhereChipActions is the chip's context menu: show the project's
@@ -385,7 +365,7 @@ func renderWhereDevice(c *ui.Context, p kit.Palette, tones kit.AgentTones, d kit
 		})
 		if d.Status != "" {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(d.Dot).Shrink(0)
+				kit.RenderStatusDot(c, 6, d.Dot)
 				ui.Text(c, d.Status).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 		}

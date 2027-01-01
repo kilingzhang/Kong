@@ -643,6 +643,31 @@ func TestAStopComesBeforeItsWake(t *testing.T) {
 	}
 }
 
+// A session elsewhere hears when its run needs it no more, so that its computer
+// can put it away, and is the run's again when it is woken.
+func TestASessionElsewhereIsReleased(t *testing.T) {
+	b, tower := newPair(t)
+	f := b.draw(towerWork(onTower()))
+	b.link.deliver()
+	session := b.sessionOf(b.flow(f.ID), "build")
+	if seat := tower.sessions[session].Schedulers.Flow; seat == nil || seat.Over {
+		t.Fatalf("its node goes on: %+v", seat)
+	}
+	if f = b.playBoth(f.ID); f.State != agentproto.FlowOver {
+		t.Fatalf("the run is %s", f.State)
+	}
+	b.link.deliver()
+	if seat := tower.sessions[session].Schedulers.Flow; seat == nil || !seat.Over || seat.Flow != f.ID || seat.Node != "build" {
+		t.Fatalf("after the run: %+v", seat)
+	}
+	if err := tower.m.TakeNews(context.Background(), "mac-1", agentproto.FlowNews{SessionID: session, Flow: f.ID, Node: "build"}); err != nil {
+		t.Fatal(err)
+	}
+	if seat := tower.sessions[session].Schedulers.Flow; seat.Over {
+		t.Fatalf("a session that has a node again is released: %+v", seat)
+	}
+}
+
 func TestASessionElsewhereThatIsGone(t *testing.T) {
 	b, tower := newPair(t)
 	f := b.draw(towerWork(onTower()))

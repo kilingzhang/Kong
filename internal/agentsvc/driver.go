@@ -113,8 +113,6 @@ type ProviderTurnRequest struct {
 	Media                []agentproto.MediaInput
 	Skills               []agentproto.SkillInput
 	Mentions             []agentproto.MentionInput
-	AllowedTools         []string
-	DisallowedTools      []string
 	Profile              agentproto.ExecutionProfile
 	ProfileOverride      *agentproto.ExecutionProfile
 	IsSchedulerTurn      bool
@@ -198,7 +196,7 @@ type WorktreeLease struct {
 	ProjectRoot    string `json:"project_root"`
 	SessionID      string `json:"session_id,omitempty"`
 	MemberName     string `json:"member_name,omitempty"`
-	Origin         string `json:"origin,omitempty"` // "session" | "room" | "scheduled" | "creation"
+	Origin         string `json:"origin,omitempty"` // one of the agentproto.WorktreeOrigin values
 	Path           string `json:"path"`
 	TaskFolderRoot string `json:"task_folder_root,omitempty"`
 	Branch         string `json:"branch"`
@@ -247,9 +245,6 @@ type MCPGateway interface {
 	AttachSession(sess *agentproto.Session) (endpointURL string, bearerToken string, err error)
 	RevokeSession(sessionID string)
 	VisibleTools(sess *agentproto.Session) []agentproto.ToolDescriptor
-	GateToolsUntil(sessionID string, allowedTools []string)
-	ClearToolGate(sessionID string)
 	NotifyToolsChanged(sessionID string)
-	IsToolGated(sessionID, toolName string) (gated bool, reason string)
 	CallTool(ctx context.Context, callerSessionID, toolName string, args json.RawMessage) (json.RawMessage, error)
 }

@@ -28,13 +28,6 @@ func (s *Server) dispatchBotRuntimeMethod(ctx context.Context, method string, pa
 		out, apiErr := marshalResp(v)
 		return out, apiErr, true
 	}
-	// read decodes the parameters, which a call may leave out.
-	read := func(in any) error {
-		if len(payload) == 0 {
-			return nil
-		}
-		return json.Unmarshal(payload, in)
-	}
 	switch method {
 	case "agent.bots.attention.get":
 		return done(s.agent.BotAttention(), nil)
@@ -49,6 +42,37 @@ func (s *Server) dispatchBotRuntimeMethod(ctx context.Context, method string, pa
 	case "agent.bots.attention.clear":
 		return done(nil, s.agent.ClearBotAttention())
 
+	case "agent.bots.interests.list":
+		in, err := maybeParams[agentproto.BotInterestsInput](payload)
+		if err != nil {
+			return bad(err)
+		}
+		return done(s.agent.BotInterests(in))
+
+	case "agent.bots.interests.save":
+		var in agentproto.BotInterestSaveInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(s.agent.SaveInterest(in))
+
+	case "agent.bots.interests.remove":
+		var in agentproto.BotInterestRemoveInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(nil, s.agent.RemoveInterest(in))
+
+	case "agent.bots.interests.read":
+		return done(nil, s.agent.ReadInterests())
+
+	case "agent.bots.own.list":
+		in, err := maybeParams[agentproto.BotOwnWorkInput](payload)
+		if err != nil {
+			return bad(err)
+		}
+		return done(s.agent.BotOwnWork(in))
+
 	case "agent.bots.guidance.get":
 		return done(s.agent.BotGuidance(), nil)
 
@@ -60,8 +84,8 @@ func (s *Server) dispatchBotRuntimeMethod(ctx context.Context, method string, pa
 		return done(s.agent.SetBotGuidance(in.Text))
 
 	case "agent.bots.sayings.list":
-		var in agentproto.BotSayingsInput
-		if err := read(&in); err != nil {
+		in, err := maybeParams[agentproto.BotSayingsInput](payload)
+		if err != nil {
 			return bad(err)
 		}
 		list, err := s.agent.BotSayings(in)
@@ -75,8 +99,8 @@ func (s *Server) dispatchBotRuntimeMethod(ctx context.Context, method string, pa
 		return done(nil, s.agent.ReactToBotSaying(in))
 
 	case "agent.bots.work.list":
-		var in agentproto.BotHelpersInput
-		if err := read(&in); err != nil {
+		in, err := maybeParams[agentproto.BotHelpersInput](payload)
+		if err != nil {
 			return bad(err)
 		}
 		return done(map[string]any{"helpers": s.agent.BotHelpers(in.BotID)}, nil)
@@ -99,7 +123,8 @@ func (s *Server) dispatchBotRuntimeMethod(ctx context.Context, method string, pa
 }
 
 // dispatchUserTraceMethod takes the single acts of the user that an app
-// reports, and the digests of sessions that computers hand each other.
+// reports, and answers what computers of the user hand each other: the digests
+// of sessions, what the user wrote, and what they care about.
 func (s *Server) dispatchUserTraceMethod(method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	bad := func(reason string) (json.RawMessage, *kongproto.APIError) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, reason)
@@ -114,6 +139,26 @@ func (s *Server) dispatchUserTraceMethod(method string, payload json.RawMessage)
 			return nil, mapBotError(err)
 		}
 		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.user.words":
+		var in agentproto.UserWordsInput
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return bad(err.Error())
+			}
+		}
+		out, err := s.agent.UserWords(in)
+		if err != nil {
+			return nil, mapBotError(err)
+		}
+		return marshalResp(out)
+
+	case "agent.user.interests":
+		out, err := s.agent.AllInterests()
+		if err != nil {
+			return nil, mapBotError(err)
+		}
+		return marshalResp(out)
 
 	case "agent.session.digest.get":
 		var in agentproto.SessionDigestInput
@@ -137,4 +182,14 @@ func (s *Server) dispatchUserTraceMethod(method string, payload json.RawMessage)
 		return marshalResp(map[string]any{"ok": true})
 	}
 	return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "unknown method: "+method)
+}
+
+// maybeParams decodes the parameters of a call that may leave them out. The
+// type stands in the call, where the list of what agents may pass is read from
+// (kongapi_params_test.go).
+func maybeParams[T any](payload json.RawMessage) (in T, err error) {
+	if len(payload) > 0 {
+		err = json.Unmarshal(payload, &in)
+	}
+	return in, err
 }

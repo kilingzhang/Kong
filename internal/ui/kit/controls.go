@@ -14,20 +14,85 @@ func SettingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX flo
 
 func SegmentedControlBase(c *ui.Context, key any, anim ui.Animation, padX float32, growDesktop bool, value *int, labels ...string) ui.Element {
 	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
-	return segmentedControl(c, key, anim, padX, value, labels, segmentedSizing{
+	var room segmentedRoom
+	sizing := segmentedSizing{
 		track: func(track ui.Element) {
 			if !growDesktop {
 				track.Shrink(0)
 			}
 		},
-		seg: func(_ int, b ui.Element) {
-			if growDesktop || touch {
-				b.Grow(1)
-			} else {
-				b.Shrink(0)
+		seg: func(i int, b ui.Element) { b.Shrink(0) },
+	}
+	if growDesktop || touch {
+		need := segmentedNeedFor(c, segmentedMetricsFor(touch), padX, labels)
+		sizing.track = func(track ui.Element) {
+			if !growDesktop {
+				track.Shrink(0)
 			}
-		},
-	})
+			avail := track.LayoutBounds().W
+			if last := ui.Local(track, "need", func() float32 { return 0 }); *last != need.sum {
+				*last, avail = need.sum, 0 // it was as wide as other labels
+			}
+			if avail <= 0 {
+				w, _ := c.Size()
+				_, right, _, left := c.SafeArea()
+				avail = w - left - right - 64
+			}
+			room = need.in(avail)
+		}
+		sizing.seg = func(i int, b ui.Element) {
+			b.Grow(1)
+			b.Padding(0, room.padX)
+			if room.whole {
+				b.MinWidth(need.labels[i]*room.scale + 2*room.padX)
+			}
+		}
+		sizing.scale = func() float32 { return room.scale }
+		sizing.drawn = func(w float32) {
+			if need.in(w) != room {
+				c.Invalidate()
+			}
+		}
+	}
+	return segmentedControl(c, key, anim, padX, value, labels, sizing)
+}
+
+// segmentedNeed is what the labels of a control with equal segments need, so
+// that a long one is not cut while a short one has room to spare.
+type segmentedNeed struct {
+	labels            []float32
+	sum, chrome, padX float32
+}
+
+func segmentedNeedFor(c *ui.Context, m segmentedMetrics, padX float32, labels []string) segmentedNeed {
+	need := segmentedNeed{labels: make([]float32, len(labels)), padX: padX}
+	need.chrome = 2*m.trackPad + 2*float32(max(0, len(labels)-1))
+	for i, label := range labels {
+		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.fontSize, Weight: WeightMedium})
+		need.labels[i] = float32(math.Ceil(float64(w)))
+		need.sum += need.labels[i]
+	}
+	return need
+}
+
+// segmentedRoom is the room beside each label, and whether every label is whole
+// with it.
+type segmentedRoom struct {
+	padX, scale float32 // scale is of the letters
+	whole       bool
+}
+
+// in is the room that a control as wide as avail has, which gives up some of it
+// before it cuts a label.
+func (n segmentedNeed) in(avail float32) segmentedRoom {
+	const tight, small = 4, FontCaption / FontBody
+	pad := min(n.padX, tight)
+	for _, room := range [...]segmentedRoom{{n.padX, 1, true}, {pad, 1, true}, {pad, small, true}} {
+		if n.chrome+n.sum*room.scale+2*room.padX*float32(len(n.labels)) <= avail+.5 {
+			return room
+		}
+	}
+	return segmentedRoom{padX: pad, scale: small}
 }
 
 // segmentedSizing says how wide a segmented control's track and each of its
@@ -35,6 +100,8 @@ func SegmentedControlBase(c *ui.Context, key any, anim ui.Animation, padX float3
 type segmentedSizing struct {
 	track func(ui.Element)
 	seg   func(int, ui.Element)
+	drawn func(width float32) // hears how wide the track came out, if set
+	scale func() float32      // of the letters, if set
 }
 
 // segmentedMetrics are a segmented control's sizes, larger for fingers.
@@ -146,6 +213,9 @@ func segmentedControl(c *ui.Context, key any, anim ui.Animation, padX float32, v
 		track.Border(1, t.Text.Alpha(.08))
 	}
 	sizing.track(track)
+	if sizing.scale != nil {
+		fontSize *= sizing.scale()
+	}
 	if track.Changed() {
 		PlayTouchHapticSelection(c)
 	}
@@ -190,6 +260,9 @@ func segmentedControl(c *ui.Context, key any, anim ui.Animation, padX float32, v
 	// Handles resolve committed geometry at paint time without retaining a
 	// build-scoped element. Interpolating both edges supports unequal labels.
 	track.Draw(func(p *ui.Painter, box ui.Rect) {
+		if sizing.drawn != nil {
+			sizing.drawn(box.W)
+		}
 		if len(*handles) == 0 {
 			return
 		}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"kong/internal/agentproto"
@@ -25,6 +26,9 @@ type NodeOpen struct {
 	Goal  string
 	// With are the members beside the lead.
 	With []With
+	// Name is what the lead is called, and NamesFrom what the names of all
+	// are picked from.
+	Name, NamesFrom string
 	// Files is how the members share files; what the project allows when empty.
 	Files string
 	// After is the hive that did the node before under the same lead. Its
@@ -43,7 +47,7 @@ func (m *Module) OpenForNode(ctx context.Context, in NodeOpen) (agentproto.Room,
 		return agentproto.Room{}, fmt.Errorf("no session %s", in.Lead)
 	}
 	sel := lead.EffectiveUserSelection()
-	members := []MemberSpec{{SessionID: lead.ID, Agent: agentproto.EngineForProfile(sel), Model: sel.Model, Computer: lead.Computer, ComputerName: lead.ComputerName}}
+	members := []MemberSpec{{SessionID: lead.ID, Name: in.Name, Agent: agentproto.EngineForProfile(sel), Model: sel.Model, Computer: lead.Computer, ComputerName: lead.ComputerName}}
 	before, _ := m.Room(in.After)
 	if before.Home != lead.ID {
 		before = agentproto.Room{}
@@ -73,13 +77,18 @@ func (m *Module) OpenForNode(ctx context.Context, in NodeOpen) (agentproto.Room,
 		Members:   members,
 		By:        agentproto.RoomAuthorKong,
 		From:      lead.ID,
+		NamesFrom: in.NamesFrom,
 	})
 }
 
-// sitsAgain is the member of an earlier hive that was at place i, when it is
+// sitsAgain is the member of an earlier hive that had the same name, or without
+// one was at place i, when it is
 // what is asked for there now and its chat is still free to come.
 func (m *Module) sitsAgain(before agentproto.Room, i int, w With) (MemberSpec, bool) {
-	if i >= len(before.Members) {
+	if w.Name != "" {
+		i = slices.IndexFunc(before.Members, func(m agentproto.RoomMember) bool { return strings.EqualFold(m.Name, w.Name) })
+	}
+	if i < 0 || i >= len(before.Members) {
 		return MemberSpec{}, false
 	}
 	mem := before.Members[i]
@@ -111,7 +120,7 @@ func (m *Module) sitsAgain(before agentproto.Room, i int, w With) (MemberSpec, b
 		return MemberSpec{}, false
 	}
 	return MemberSpec{
-		SessionID: mem.SessionID, Name: mem.Name, Agent: mem.Agent, Model: mem.Model,
+		SessionID: mem.SessionID, Name: cmp.Or(w.Name, mem.Name), Agent: mem.Agent, Model: mem.Model,
 		Computer: mem.Computer, ComputerName: mem.ComputerName, Retitle: true,
 	}, true
 }

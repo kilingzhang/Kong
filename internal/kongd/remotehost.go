@@ -210,6 +210,7 @@ type RemoteHostManager struct {
 	virtualDisplay       remoteHostVirtualDisplay
 	trustPerm            remoteHostTrustPermState
 	unlockState          remoteHostUnlockState
+	agent                remoteHostAgentState
 }
 
 // remoteHostVirtualDisplay is the one display that Kong makes for viewers. The
@@ -265,14 +266,11 @@ type remoteHostTrustPermState struct {
 type remoteHostUnlockState struct {
 	// unlockMu serializes auto-unlock attempts so concurrent viewers never
 	// double-type credentials into loginwindow.
-	unlockMu               sync.Mutex
-	unlockLastFailAt       time.Time
-	unlockLastFail         string // its Detail, repeated during the cooldown
-	unlockPasswordCached   bool
-	unlockPassword         string
-	unlockRFBAddr          string // injectable for tests; defaults to 127.0.0.1:5900
-	screenSharingChecked   time.Time
-	screenSharingListening bool
+	unlockMu             sync.Mutex
+	unlockLastFailAt     time.Time
+	unlockLastFail       string // its Detail, repeated during the cooldown
+	unlockPasswordCached bool
+	unlockPassword       string
 }
 
 type remoteHostPendingInputRelease struct {

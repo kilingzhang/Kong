@@ -33,7 +33,7 @@ func remoteHostPermissionFlowState(st permissionflow.Status) kongproto.RemoteHos
 	switch st {
 	case permissionflow.Granted:
 		return kongproto.RemoteHostPermissionGranted
-	case permissionflow.Denied, permissionflow.NotDetermined:
+	case permissionflow.Denied, permissionflow.Restricted, permissionflow.NotDetermined:
 		return kongproto.RemoteHostPermissionDenied
 	default:
 		return kongproto.RemoteHostPermissionUnknown

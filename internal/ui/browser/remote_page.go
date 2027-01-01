@@ -136,6 +136,7 @@ type RemotePage struct {
 	// the last picture up instead of a blank status.
 	streamed           bool
 	keyboardVisible    bool
+	slide              remoteview.Slide // of a finger on the space bar
 	clipboardRequested bool
 
 	// gen changes whenever the connection, capture or page is replaced.

@@ -352,7 +352,7 @@ func (a *Controller) AgentRollbackOverlay(c *ui.Context, t *ui.Theme, p kit.Pale
 		})
 	}
 
-	ui.DialogBase(c.Key("codex-rollback-confirm"), &st.Open, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("codex-rollback-confirm"), &st.Open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 		sheet, bodyMaxH := a.Host.ConfigureAdaptiveDialog(c, backdrop, panel, 600)
 		panel.Column().
@@ -457,7 +457,7 @@ func (a *Controller) renderAgentRollbackScope(c *ui.Context, p kit.Palette, tone
 		b.OnClick(pick).Children(func() {
 			ui.Row(c).Size(16, 16).Radius(8).Center().Shrink(0).Border(1.5, ring).Children(func() {
 				if on {
-					ui.Box(c).Size(8, 8).Radius(4).Background(p.Accent)
+					kit.RenderStatusDot(c, 8, p.Accent)
 				}
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {

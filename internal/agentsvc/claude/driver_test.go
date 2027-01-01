@@ -640,7 +640,7 @@ func TestClaudeIdleExitGuardedByDelegatedTaskWillWakeAndTransparentResume(t *tes
 	}
 }
 
-func TestClaudeCanUseToolAskUserQuestionAndSoftGateDenyInFullAccess(t *testing.T) {
+func TestClaudeCanUseToolAskUserQuestionAndDeniedToolInFullAccess(t *testing.T) {
 	fake := &fakeClaudeCLI{
 		emitAskUserOnTurn:  true,
 		emitBashToolOnTurn: true,

@@ -33,6 +33,9 @@ type Controller struct {
 	idle     remoteDesktopState
 	nextGen  uint64
 	mini     rdMiniWindow
+	// phoneShown is set while the phone's own screen for a computer is drawn,
+	// which hides the clock.
+	phoneShown, clockHidden bool
 	// openRelay, when set, replaces the trip to Kong on the Mac in tests.
 	openRelay func(ctx context.Context, rec kongproto.HostRecord) (net.Conn, error)
 }
@@ -140,6 +143,7 @@ type remoteDesktopState struct {
 	residency      rdResidencyState
 	privacy        *rdPrivacyUIState
 	apple          *rdAppleShareState
+	phone          rdPhoneState
 	zoom           float64
 }
 
@@ -229,6 +233,7 @@ func (st *remoteDesktopState) closeMenus() {
 	st.menusA.clipMenuOpen = false
 	st.menusA.cmdMenuOpen = false
 	st.menusA.mobileSheetOpen = false
+	st.phone.closePanel()
 	if st.privacy != nil {
 		st.privacy.menuOpen = false
 	}
@@ -722,6 +727,14 @@ func (r *Controller) WindowView(c *ui.Context) { r.remoteDesktopWindowView(c) }
 // RenderGlobalOverlays syncs native interaction and renders modal/picker dialogs when not in a dedicated window.
 func (r *Controller) RenderGlobalOverlays(c *ui.Context, p kit.Palette, bothOpen, inSettingsWindow bool) {
 	st := r.remoteDesktopState()
+	r.phoneShown = false
+	defer func() {
+		// The screen of a computer has its own controls where the clock is.
+		if r.phoneShown != r.clockHidden {
+			r.clockHidden = r.phoneShown
+			r.host.SetStatusBarHidden(r.phoneShown)
+		}
+	}()
 	hasDedicatedWin := r.host.HasDedicatedWindow()
 	isEmbedded := st.connMeta.embeddedRPBlockID != ""
 	if !inSettingsWindow && st.open && isEmbedded {

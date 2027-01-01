@@ -29,62 +29,11 @@ type persistedSchedulerEvent struct {
 	Told bool `json:"told,omitempty"`
 }
 
-var (
-	_ SchedulerHost     = (*Service)(nil)
-	_ InternalSteerHost = (*Service)(nil)
-)
-
-// ProfileRegistry returns the Service's ExecutionProfile registry.
-func (s *Service) ProfileRegistry() *ProfileRegistry {
-	return s.profiles
-}
+var _ SchedulerHost = (*Service)(nil)
 
 // SwitchService returns the Service's 4-state ProviderSwitchService.
 func (s *Service) SwitchService() *ProviderSwitchService {
 	return s.hooks.switcher
-}
-
-// Profiles lists the 5 built-in semantic slots plus sorted custom ExecutionProfiles.
-func (s *Service) Profiles() []agentproto.ExecutionProfile {
-	if s.profiles == nil {
-		return DefaultBuiltInProfiles()
-	}
-	return s.profiles.List()
-}
-
-// UpsertProfile updates or inserts an ExecutionProfile and persists custom/overridden entries in Store.
-func (s *Service) UpsertProfile(profile agentproto.ExecutionProfile) (agentproto.ExecutionProfile, agentproto.IndexSnapshot, error) {
-	if s.profiles == nil {
-		s.profiles = NewProfileRegistry()
-	}
-	updated, err := s.profiles.Upsert(profile)
-	if err != nil {
-		return agentproto.ExecutionProfile{}, agentproto.IndexSnapshot{}, err
-	}
-	snap, err := s.store.SetProfiles(s.profiles.List())
-	if err != nil {
-		return agentproto.ExecutionProfile{}, agentproto.IndexSnapshot{}, err
-	}
-	snap = s.withPendingCounts(snap)
-	s.notifyIndexChanged(snap)
-	return updated, snap, nil
-}
-
-// DeleteProfile deletes a custom ExecutionProfile or resets a built-in slot back to its default.
-func (s *Service) DeleteProfile(id string) (agentproto.IndexSnapshot, error) {
-	if s.profiles == nil {
-		s.profiles = NewProfileRegistry()
-	}
-	if err := s.profiles.Delete(id); err != nil {
-		return agentproto.IndexSnapshot{}, err
-	}
-	snap, err := s.store.SetProfiles(s.profiles.List())
-	if err != nil {
-		return agentproto.IndexSnapshot{}, err
-	}
-	snap = s.withPendingCounts(snap)
-	s.notifyIndexChanged(snap)
-	return snap, nil
 }
 
 // RegisterDriver registers or replaces a ProviderDriver on Service.
@@ -167,14 +116,6 @@ func (s *Service) UpdateSession(sessionID string, fn func(*agentproto.Session)) 
 	s.syncSelectionMutation(sessionID, prior, sess)
 	s.notifyIndexChanged(s.withPendingCounts(snap))
 	return sess, nil
-}
-
-// ResolveProfile resolves slotOrID against parent.UserSelection.
-func (s *Service) ResolveProfile(slotOrID string, parent agentproto.Session) (agentproto.ExecutionProfile, error) {
-	if s.profiles == nil {
-		s.profiles = NewProfileRegistry()
-	}
-	return s.profiles.Resolve(slotOrID, parent)
 }
 
 // InterruptSession cancels the currently running turn on sessionID, if any.
@@ -354,7 +295,7 @@ func (s *Service) liveTurnItems(sessionID, turnID string) []agentproto.TurnItem 
 }
 
 // EmitSchedulerEvent broadcasts a live SchedulerEventMeta timeline update to session subscribers
-// and persists it per session so Goal and Orchestrator milestone cards survive app & daemon restarts.
+// and persists it per session so Goal milestone cards survive app & daemon restarts.
 func (s *Service) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta) {
 	s.emitSchedulerEvent(sessionID, newID("sched"), ev)
 }
@@ -586,7 +527,7 @@ func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs
 }
 
 // overlayPersistedSchedulerEvents merges persisted scheduler_event timeline cards
-// (Goal lifecycle, Orchestrator handoffs) into hydrated turns in
+// (such as the Goal lifecycle) into hydrated turns in
 // chronological order, skipping any event IDs already present from live overlay.
 func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []agentproto.HydrateTurn) []agentproto.HydrateTurn {
 	return overlaySchedulerEventRecords(s.loadPersistedSchedulerEvents(sessionID), turns)

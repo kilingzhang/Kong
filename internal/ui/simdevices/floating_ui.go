@@ -142,7 +142,7 @@ func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p k
 					} else if live.Status != "streaming" && live.Status != "" {
 						dotColor = p.Warning
 					}
-					ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dotColor)
+					kit.RenderStatusDot(c, 7, dotColor)
 					ui.Text(c, firstNonEmpty(f.target.Name, tx.RpSurfaceDevice())).
 						FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				})

@@ -57,8 +57,6 @@ func TestSteerWaitingNotice(t *testing.T) {
 		w := newAskWorld(t)
 		lead, other := w.root("Lead"), w.root("Other")
 		sent := w.steers(nil)
-		interjected := 0
-		w.svc.RegisterUserInterjectionHandler(func(string, string) { interjected++ })
 		w.send(lead.ID, other.ID, map[string]any{"prompt": "First"})
 		w.send(lead.ID, other.ID, map[string]any{"prompt": "Use the new API"})
 		waiting := w.svc.PendingSystemEvents(other.ID)
@@ -76,7 +74,7 @@ func TestSteerWaitingNotice(t *testing.T) {
 		if left := w.svc.PendingSystemEvents(other.ID); len(left) != 1 || left[0].ID != waiting[0].ID {
 			t.Fatalf("expected only the first notice to go on waiting, got %+v", left)
 		}
-		if interjected != 0 || w.svc.sched.turnTrackBySess[other.ID].direction.userSteered {
+		if w.svc.sched.turnTrackBySess[other.ID].direction.userSteered {
 			t.Fatal("a notice counted as the user speaking")
 		}
 		// Its turn may have come between the click and the call.

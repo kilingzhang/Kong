@@ -548,7 +548,7 @@ func (d *pen) ownerWords(b *board, n *node, asks bool) (string, ui.Color) {
 		return d.tx.FlowRunPaused(), d.tones.Secondary
 	case agentproto.FlowNodeAsking:
 		if n.Kind == agentproto.FlowNodeAsk && n.Work != "" {
-			return firstLine(say(d.tx, n.Work)), d.st.Pending.Mix(d.p.Text, .35)
+			return plainLine(say(d.tx, n.Work)), d.st.Pending.Mix(d.p.Text, .35)
 		}
 		if w := b.asked(n); w != nil {
 			return plainLine(kit.FlowWhy(d.tx, w.Text)), d.st.Pending.Mix(d.p.Text, .35)

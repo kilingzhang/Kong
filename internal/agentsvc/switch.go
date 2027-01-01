@@ -202,14 +202,8 @@ func (svc *ProviderSwitchService) Evaluate(sess agentproto.Session, live LiveSes
 	}
 }
 
-// SameProfileVendor reports whether two ExecutionProfiles share the same underlying agent runtime/vendor
+// sameDriverVendor reports whether two drivers share the same underlying agent runtime/vendor
 // (and can therefore share or resume native threads without cross-agent handoff).
-func SameProfileVendor(a, b agentproto.ExecutionProfile) bool {
-	na := agentproto.NormalizeExecutionProfile(a)
-	nb := agentproto.NormalizeExecutionProfile(b)
-	return sameDriverVendor(na.Driver, na.ProviderInstanceID, nb.Driver, nb.ProviderInstanceID)
-}
-
 func sameDriverVendor(drvA, instA, drvB, instB string) bool {
 	a := strings.ToLower(strings.TrimSpace(drvA))
 	b := strings.ToLower(strings.TrimSpace(drvB))

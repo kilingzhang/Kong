@@ -35,16 +35,6 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 	if err := m.env.SecurityBlock(); err != nil {
 		return kongproto.RemoteHostStartResult{}, err
 	}
-	if m.env.IsScreenLocked() {
-		m.mu.Lock()
-		autoUnlock := m.settings.AutoUnlockEnabled
-		m.mu.Unlock()
-		if autoUnlock {
-			uCtx, uCancel := context.WithTimeout(ctx, 3*time.Second)
-			_, _ = m.TryAutoUnlock(uCtx, subj)
-			uCancel()
-		}
-	}
 	req.Target.Kind = strings.ToLower(strings.TrimSpace(req.Target.Kind))
 	if req.Target.Kind != "display" && req.Target.Kind != "window" {
 		return kongproto.RemoteHostStartResult{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "target.kind must be display or window")
@@ -461,8 +451,9 @@ func (m *RemoteHostManager) pruneSessionsLocked() bool {
 	return changed
 }
 
-// Reap drops expired sessions and idle leases. The server's periodic tick uses
-// it so state converges even when no remoteHost call arrives.
+// Reap drops expired sessions and idle leases, and ends the cover of a screen
+// that nobody watches any more. The server's periodic tick uses it so state
+// converges even when no remoteHost call arrives.
 func (m *RemoteHostManager) Reap() {
 	if m == nil {
 		return
@@ -472,10 +463,10 @@ func (m *RemoteHostManager) Reap() {
 	m.mu.Unlock()
 	if changed {
 		m.postStateChange()
-		m.reconcilePrivacyOnSessionChange()
 	} else {
 		m.dropOrphanVirtualDisplay()
 	}
+	m.reconcilePrivacyOnSessionChange()
 }
 
 func remoteHostCaptureErrorIsHard(err error) (*kongproto.APIError, bool) {

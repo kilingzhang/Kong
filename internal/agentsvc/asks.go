@@ -868,7 +868,7 @@ func (s *Service) CheckReply(ctx context.Context, sessionID string, choice *agen
 		Title:         truncateRunes("Check: "+name, 60),
 		RuntimeMode:   sess.RuntimeModeFor(""),
 		UserSelection: &sel,
-		Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: sess.ID},
+		Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: sess.ID, ReportsBack: true},
 	})
 	if err != nil {
 		return agentproto.Session{}, err

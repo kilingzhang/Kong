@@ -344,7 +344,7 @@ func (ctl *Controller) RenderServerUpdateOverlay(c *ui.Context, p kit.Palette) {
 	} else if snap.ControlLeases > 0 {
 		detail = tx.ServerStopDetailSharing(snap.ControlLeases)
 	}
-	ui.DialogBase(c.Key("server-update-prompt"), &u.UpdatePromptOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("server-update-prompt"), &u.UpdatePromptOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)

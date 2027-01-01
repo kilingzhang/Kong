@@ -32,7 +32,6 @@ type modelEffortFrameCtx struct {
 	sheet             bool
 	sheetSearchActive bool
 	CanSwitchEngine   bool
-	hasOrchestrations bool
 	canCollapse       bool
 	DisableMotion     bool
 	usableFavCount    int
@@ -52,15 +51,13 @@ func (a *Controller) resolveModelEffortCandidates(c *ui.Context, fc *modelEffort
 	scope := strings.TrimSpace(*st.Scope)
 	if scope == "" {
 		switch {
-		case props.activeOrchestrationID != "" && fc.hasOrchestrations:
-			scope = ComposerScopeOrchestration
 		case *st.FavOnly:
 			scope = ComposerScopeFavorites
 		default:
 			scope = effEngine
 		}
 	}
-	if scope != ComposerScopeFavorites && !(scope == ComposerScopeOrchestration && fc.hasOrchestrations) {
+	if scope != ComposerScopeFavorites {
 		validAgent := false
 		for _, ag := range fc.agents {
 			if ag.ID == scope && (canSwitchEngine || ag.ID == effEngine) {
@@ -69,11 +66,7 @@ func (a *Controller) resolveModelEffortCandidates(c *ui.Context, fc *modelEffort
 			}
 		}
 		if !validAgent {
-			if props.activeOrchestrationID != "" && fc.hasOrchestrations {
-				scope = ComposerScopeOrchestration
-			} else {
-				scope = effEngine
-			}
+			scope = effEngine
 		}
 	}
 	*st.Scope = scope
@@ -126,24 +119,8 @@ func (a *Controller) resolveModelEffortCandidates(c *ui.Context, fc *modelEffort
 				}
 			}
 		}
-		if fc.hasOrchestrations {
-			orchMatchAll := strings.Contains("orchestration", q) || strings.Contains("编排", q)
-			for _, orow := range props.orchestrations {
-				if orchMatchAll ||
-					strings.Contains(strings.ToLower(orow.Label), q) ||
-					strings.Contains(strings.ToLower(orow.Value), q) ||
-					strings.Contains(strings.ToLower(orow.Subtitle), q) ||
-					strings.Contains(strings.ToLower(orow.AgentLabel), q) {
-					orow.ShowAgent = true
-					orow.LockedOther = false
-					candidateRows = append(candidateRows, orow)
-				}
-			}
-		}
 	case scope == ComposerScopeFavorites:
 		candidateRows = fc.favRows
-	case scope == ComposerScopeOrchestration && fc.hasOrchestrations:
-		candidateRows = props.orchestrations
 	default:
 		if props.agentModelsFn != nil {
 			if _, isExtra := fc.extraByID[scope]; isExtra {
@@ -155,7 +132,7 @@ func (a *Controller) resolveModelEffortCandidates(c *ui.Context, fc *modelEffort
 		}
 	}
 	fc.candidateRows = candidateRows
-	fc.canCollapse = !fc.sheet && *st.ListOpen && fc.q == "" && scope != ComposerScopeFavorites && scope != ComposerScopeOrchestration && len(candidateRows) > 4
+	fc.canCollapse = !fc.sheet && *st.ListOpen && fc.q == "" && scope != ComposerScopeFavorites && len(candidateRows) > 4
 	fc.visibleRows = candidateRows
 	if fc.canCollapse && !*st.Expanded {
 		fc.visibleRows = candidateRows[:4]
@@ -170,8 +147,6 @@ func (a *Controller) bindModelEffortShortcuts(c *ui.Context, fc *modelEffortFram
 		if fc.usableFavCount > 0 {
 			shortcutRows = fc.favRows
 			maxHotkeys = 9
-		} else if props.activeOrchestrationID != "" && fc.hasOrchestrations {
-			shortcutRows = props.orchestrations
 		} else {
 			if props.agentModelsFn != nil {
 				if _, isExtra := fc.extraByID[fc.effEngine]; isExtra {
@@ -208,9 +183,6 @@ func (a *Controller) bindModelEffortShortcuts(c *ui.Context, fc *modelEffortFram
 
 	if *st.ListOpen || fc.sheet {
 		scopeOrder := []string{ComposerScopeFavorites}
-		if fc.hasOrchestrations {
-			scopeOrder = append(scopeOrder, ComposerScopeOrchestration)
-		}
 		for _, ag := range fc.agents {
 			if fc.CanSwitchEngine || ag.ID == fc.effEngine {
 				scopeOrder = append(scopeOrder, ag.ID)
@@ -597,8 +569,6 @@ func (a *Controller) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFr
 	placeholders := []string{tx.ComposerPickerSearchAllPlaceholder(), tx.AgentModelSearchPlaceholder()}
 	if !fc.CanSwitchEngine {
 		placeholders = placeholders[1:]
-	} else if fc.hasOrchestrations {
-		placeholders = append([]string{tx.ComposerPickerSearchWithOrchPlaceholder()}, placeholders...)
 	}
 	fitPlaceholder := func(inputW, size float32) string {
 		if inputW <= 0 {

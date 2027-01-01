@@ -48,23 +48,14 @@ func (s *Controller) computeStackNav(c *ui.Context, rootRow ui.Element, stacked 
 			nav.primed = true
 			nav.lastDepth = depth
 		} else if depth != nav.lastDepth {
-			if nav.skipNextAnim || disableMotion {
-				nav.skipNextAnim = false
-				nav.animating = false
-			} else {
-				wasAnimating := nav.animating
-				nav.dir = 1
-				if depth < nav.lastDepth {
-					nav.dir = -1
+			// A page that Back leaves has gone already (goBack).
+			if depth > nav.lastDepth && !disableMotion {
+				if !nav.animating {
+					rootRow.Jump("settings-stack-slide", 0)
 				}
 				nav.animating = true
-				if !wasAnimating {
-					if nav.dir > 0 {
-						rootRow.Jump("settings-stack-slide", 0)
-					} else {
-						rootRow.Jump("settings-stack-slide", 1)
-					}
-				}
+			} else {
+				nav.animating = false
 			}
 			nav.lastDepth = depth
 		}
@@ -76,18 +67,10 @@ func (s *Controller) computeStackNav(c *ui.Context, rootRow ui.Element, stacked 
 		if anim.Duration == 0 {
 			anim.Spring.Precision = 0.002
 		}
-		if nav.dir > 0 {
-			navProgress = rootRow.AnimateTo("settings-stack-slide", 1, anim)
-			if navProgress >= 0.995 || rootRow.Settled("settings-stack-slide") {
-				navProgress = 1
-				nav.animating = false
-			}
-		} else {
-			navProgress = rootRow.AnimateTo("settings-stack-slide", 0, anim)
-			if navProgress <= 0.005 || rootRow.Settled("settings-stack-slide") {
-				navProgress = 0
-				nav.animating = false
-			}
+		navProgress = rootRow.AnimateTo("settings-stack-slide", 1, anim)
+		if navProgress >= 0.995 || rootRow.Settled("settings-stack-slide") {
+			navProgress = 1
+			nav.animating = false
 		}
 	}
 	return nav, navProgress
@@ -148,7 +131,7 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 			if s.host.PlatformDesktop() || s.host.HasIngressGatewayTarget() {
 				dotColor = s.deviceDotColor(p, kit.LocalServerID)
 			}
-			ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
+			kit.RenderStatusDot(c, 6, dotColor)
 		}
 		if stacked {
 			kit.ForwardIcon.StandardView(c, p.Muted.Alpha(0.7))
@@ -380,7 +363,7 @@ func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underla
 		return
 	}
 
-	pushActive := nav.animating && nav.dir > 0 && navProgress < 0.995
+	pushActive := nav.animating && navProgress < 0.995
 	// gone is how much of the page has left to the right, from 0 to 1.
 	gone := max(float32(0), min(1, sc.swipeX/max(1, width)))
 	shade := float32(0.24)
@@ -393,7 +376,7 @@ func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underla
 	contentBody.Cache()
 	contentCol.Translate(gone*width, 0).Shadow(-8, 0, 24, 0, ui.RGBA(0, 0, 0, shade*(1-gone*0.5)))
 	underlay.Children(func() {
-		s.renderPagePeek(c, sc).Fill().Cache().Translate(-width*0.22*(1-gone), 0)
+		s.renderPagePeek(c, sc).Fill().Cache().Translate(-width*kit.PageBelowShift*(1-gone), 0)
 		ui.Box(c.Key("settings-stack-underlay-scrim")).Absolute().Fill().ZIndex(1).IgnoreInput(true).
 			Background(ui.RGBA(0, 0, 0, 0.16*(1-gone)))
 	})
@@ -550,7 +533,7 @@ func (s *Controller) renderHeaderCrumb(c *ui.Context, p kit.Palette, cr headerCr
 	kit.ApplyHoverColorTransition(c, btn)
 	btn.Children(func() {
 		if cr.dot != nil {
-			ui.Box(c).Size(6, 6).Radius(3).Background(*cr.dot).Shrink(0)
+			kit.RenderStatusDot(c, 6, *cr.dot)
 		}
 		t := ui.Text(c, cr.title).FontSize(kit.FontReading).TextColor(p.Muted).SingleLine()
 		if cr.dot != nil {
@@ -594,7 +577,7 @@ func (s *Controller) deviceCrumbMenu(c *ui.Context, m *ui.Menu, tx locales.Messa
 			Trailing(kit.FirstNonEmptyString(dev.Badge, dev.Status)).
 			Content(func(x ui.MenuItemContent) {
 				ui.Row(x.Context).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
-					ui.Box(x.Context).Size(6, 6).Radius(3).Background(dev.Dot).Shrink(0)
+					kit.RenderStatusDot(x.Context, 6, dev.Dot)
 					ui.Text(x.Context, dev.Name).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				})
 			})
@@ -695,11 +678,15 @@ func (s *Controller) backSwipe(opts inWindowHeaderOpts) kit.BackSwipe {
 // go back from the current page. Only the content follows the finger, over
 // the page before (renderDetailColumn), so the caller holds the rest still.
 func (s *Controller) bindPageSwipe(c *ui.Context, page ui.Element, opts inWindowHeaderOpts) pageSwipe {
-	if !opts.stacked || s.Nav.ShowCategories || !s.host.UsesTouchUI(c) {
+	if !opts.stacked || s.Nav.ShowCategories {
 		return pageSwipe{}
 	}
 	width, offset := opts.width(), s.host.BackOffset()
-	page.Draggable(offset, s.backSwipe(opts).Options(c))
+	drag := s.backSwipe(opts).Options(c)
+	if !s.host.UsesTouchUI(c) {
+		drag.StartBounds = &ui.Rect{} // the Back button alone moves it
+	}
+	page.Draggable(offset, drag)
 	x := page.DragOffset().X
 	if !page.Dragging() && offset.X >= width*0.5 && (!page.Transitioning() || x >= width*0.92) {
 		s.Nav.swipedBack = true
@@ -718,14 +705,32 @@ func (s *Controller) finishPageSwipe(c *ui.Context) {
 	if s.Nav.ShowCategories {
 		return
 	}
-	stackNav(c).skipNextAnim = true
 	s.navigateUp()
 	if !s.Nav.ShowCategories {
 		s.host.ShortcutSettingsDidNavigate()
 		s.RefreshActiveSettingsTargetData(false)
 	}
-	s.host.TouchHapticLight(c)
+	if !s.Nav.pressedBack {
+		s.host.TouchHapticLight(c)
+	}
+	s.Nav.pressedBack = false
 }
+
+// goBack is the Back button's press: the page leaves to the right as it does
+// under a finger, over the page before it.
+func (s *Controller) goBack(c *ui.Context, opts inWindowHeaderOpts) {
+	s.host.TouchHapticLight(c)
+	if s.host.MotionDisabled(c) {
+		s.navigateUp()
+		s.host.ShortcutSettingsDidNavigate()
+		return
+	}
+	s.Nav.pressedBack = true
+	s.host.BackOffset().X = opts.width()
+}
+
+// settingsPageShade is how dark the page is that Settings cover on a phone.
+const settingsPageShade = float32(0.36)
 
 func (s *Controller) bindInWindowSwipeDismiss(c *ui.Context, backdrop, panel ui.Element, opts inWindowHeaderOpts) bool {
 	backOffset := s.host.BackOffset()
@@ -744,18 +749,17 @@ func (s *Controller) bindInWindowSwipeDismiss(c *ui.Context, backdrop, panel ui.
 		s.Window.InWindowOpen = false
 		s.host.CancelShortcutRecording()
 		s.host.MarkVisibleActiveSessionRead()
-		backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
-		panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
+		kit.SheetGone(backdrop, panel)
 		s.host.TouchHapticLight(c)
 		c.Invalidate()
 		return true
 	}
 	if dragX > 0.5 {
-		scrimMax := float32(0.48)
+		shade, scrimMax := backdrop, float32(0.48)
 		if opts.phoneStack {
-			scrimMax = 0.36
+			shade, scrimMax = kit.DialogShade(backdrop), settingsPageShade
 		}
-		backdrop.Background(ui.RGBA(0, 0, 0, scrimMax*max(0, 1-dragX/max(1, swipeW))))
+		shade.Background(ui.RGBA(0, 0, 0, scrimMax*max(0, 1-dragX/max(1, swipeW))))
 		panel.Shadow(-8, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24))
 	}
 	return false
@@ -800,11 +804,7 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, opts inWindowHeaderOpts
 					ui.Text(c, backLabel).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine().MaxWidth(110).Ellipsis("…")
 				})
 			})
-			kit.BindTouchClick(c, backBtn, func() {
-				s.host.TouchHapticLight(c)
-				s.navigateUp()
-				s.host.ShortcutSettingsDidNavigate()
-			})
+			kit.BindTouchClick(c, backBtn, func() { s.goBack(c, opts) })
 		}
 		titleText := tx.SettingsTitle()
 		// deviceLine names whose settings these are, unless the back button
@@ -869,12 +869,13 @@ func (s *Controller) RenderInWindow(c *ui.Context, p kit.Palette) {
 	_, density, _, _, _ := s.host.AppearanceMirrors()
 	m := kit.Metrics(*density == 1)
 	_, content, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
-	dialog := ui.DialogBase(c.Key("settings-in-window"), &s.Window.InWindowOpen, func(backdrop, panel ui.Element) {
+	dialog := kit.DialogBase(c.Key("settings-in-window"), &s.Window.InWindowOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .48))
 		var panelW, panelH float32
 		if phoneStack {
 			backdrop.Background(ui.RGBA(0, 0, 0, 0)).Padding(0).AlignItems(ui.Stretch).Justify(ui.Start)
 			panel.Fill().Radius(0).Clip().Background(content)
+			kit.PageOver(c, backdrop, panel, settingsPageShade)
 		} else {
 			_, _ = s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 900)
 			panelW = min(float32(900), max(float32(300), vp.UsableW-32))

@@ -12,14 +12,6 @@ import (
 // SchedulerEventKindLabel returns the localized fallback title for a scheduler event kind.
 func SchedulerEventKindLabel(tx locales.Messages, kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "phase_handoff":
-		return tx.SchedEventPhaseHandoff()
-	case "soft_gate":
-		return tx.SchedEventSoftGate()
-	case "two_failure_escalation", "scoped_edit_promote", "hot_promote":
-		return tx.SchedEventHotPromote()
-	case "failover":
-		return tx.SchedEventFailover()
 	case "goal_set":
 		return tx.SchedGoalEventSetTitle()
 	case "goal_resumed":
@@ -49,7 +41,7 @@ type schedCardRenderState struct {
 	itemKey               string
 	title                 string
 	detail                string
-	transition            string
+	switchModel           string // the model of the agent a chat switched to
 	kindLower             string
 	switchToEngine        string
 	preview               string
@@ -67,21 +59,6 @@ type schedCardRenderState struct {
 	hasDetails            bool
 }
 
-func formatSchedulerToken(tx locales.Messages, tok string) string {
-	switch strings.ToLower(strings.TrimSpace(tok)) {
-	case "plan":
-		return tx.SchedOrcPhasePlan()
-	case "execute":
-		return tx.SchedOrcPhaseExecute()
-	case "plan_review":
-		return tx.SchedOrcPhaseReview()
-	case agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor, agentproto.ProfileSlotInherit:
-		return kit.ExecutionProfileSlotTitle(tx, tok)
-	default:
-		return tok
-	}
-}
-
 func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) schedCardRenderState {
 	t, p, tones, tx, sv, item := args.T, args.P, args.Tones, args.Tx, args.Session, args.Item
 	itemKey := cardItemKey(item)
@@ -89,7 +66,7 @@ func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) s
 	eventKind := ""
 	title := strings.TrimSpace(item.Text)
 	detail := strings.TrimSpace(item.Output)
-	transition := ""
+	switchModel := ""
 	if meta != nil {
 		eventKind = meta.EventKind
 		if strings.TrimSpace(meta.Title) != "" {
@@ -99,24 +76,10 @@ func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) s
 			detail = strings.TrimSpace(meta.Detail)
 		}
 		if strings.EqualFold(eventKind, agentproto.EventKindProviderSwitch) {
-			if strings.TrimSpace(meta.ToSlot) != "" {
-				transition = strings.TrimSpace(meta.ToSlot)
-			}
-		} else if !strings.EqualFold(eventKind, "soft_gate") {
-			if meta.FromPhase != "" && meta.ToPhase != "" {
-				transition = formatSchedulerToken(tx, meta.FromPhase) + " → " + formatSchedulerToken(tx, meta.ToPhase)
-			} else if meta.FromSlot != "" && meta.ToSlot != "" {
-				transition = formatSchedulerToken(tx, meta.FromSlot) + " → " + formatSchedulerToken(tx, meta.ToSlot)
-			} else if meta.ToPhase != "" {
-				transition = formatSchedulerToken(tx, meta.ToPhase)
-			} else if meta.ToSlot != "" {
-				transition = formatSchedulerToken(tx, meta.ToSlot)
-			}
+			switchModel = strings.TrimSpace(meta.ToSlot)
 		}
 	}
-	if ctrl != nil && ctrl.host != nil {
-		title, detail = ctrl.host.ResolveSchedulerEventCopy(tx, meta, title, detail)
-	}
+	title, detail = ResolveSchedulerEventCopy(tx, meta, title, detail)
 	if title == "" {
 		title = SchedulerEventKindLabel(tx, eventKind)
 	}
@@ -160,10 +123,6 @@ func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) s
 		isGoalEvent = true
 		accentColor = tones.Tertiary
 		titleColor = tones.Secondary
-	case "soft_gate", "two_failure_escalation", "scoped_edit_promote", "hot_promote":
-		accentColor = p.Warning
-	case "failover":
-		accentColor = p.Danger
 	}
 
 	compSummary, compEvidence, hasStructuredComplete := "", "", false
@@ -194,7 +153,7 @@ func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) s
 	}
 
 	return schedCardRenderState{
-		itemKey: itemKey, title: title, detail: detail, transition: transition,
+		itemKey: itemKey, title: title, detail: detail, switchModel: switchModel,
 		kindLower: kindLower, switchToEngine: switchToEngine, preview: preview,
 		compSummary: compSummary, compEvidence: compEvidence,
 		accentColor: accentColor, cardBg: cardBg, cardBorder: cardBorder, titleColor: titleColor,
@@ -203,8 +162,8 @@ func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) s
 	}
 }
 
-// RenderSchedulerEventCard renders a chronological 26pt collapsible card
-// for phase handoffs, soft-gate escalations, hot promotions, failover switches, and goal milestones.
+// RenderSchedulerEventCard renders a chronological 26pt collapsible card for
+// goal milestones, agent switches, and other events of the chat.
 func (ctrl *Controller) RenderSchedulerEventCard(c *ui.Context, args SchedulerEventCardArgs) {
 	item := args.Item
 	if item == nil || IsSuppressedGoalTimelineEvent(item) {
@@ -221,7 +180,7 @@ func (ctrl *Controller) RenderSchedulerEventCard(c *ui.Context, args SchedulerEv
 
 func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args SchedulerEventCardArgs, st schedCardRenderState) {
 	t, p, tones, tx, sv, item := args.T, args.P, args.Tones, args.Tx, args.Session, args.Item
-	itemKey, title, detail, transition := st.itemKey, st.title, st.detail, st.transition
+	itemKey, title, detail, switchModel := st.itemKey, st.title, st.detail, st.switchModel
 	switchToEngine, preview, compSummary, compEvidence := st.switchToEngine, st.preview, st.compSummary, st.compEvidence
 	accentColor, cardBg, cardBorder, titleColor := st.accentColor, st.cardBg, st.cardBorder, st.titleColor
 	goalIcon, isProviderSwitch, isGoalEvent := st.goalIcon, st.isProviderSwitch, st.isGoalEvent
@@ -251,7 +210,7 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 					} else if isGoalEvent {
 						goalIcon.StandardView(c, accentColor).Shrink(0)
 					} else {
-						ui.Box(c).Size(6, 6).Radius(3).Background(accentColor).Shrink(0)
+						kit.RenderStatusDot(c, 6, accentColor)
 					}
 					if preview != "" && !expanded {
 						titleEl := ctrl.renderSchedulerEventMarkdown(c, args, title, titleColor, 1)
@@ -261,9 +220,9 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 					} else {
 						ctrl.renderSchedulerEventMarkdown(c, args, title, titleColor, 1)
 					}
-					if transition != "" {
+					if switchModel != "" {
 						ui.Box(c).Padding(1.5, 6.5).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(2).MinWidth(0).Children(func() {
-							ui.Text(c, transition).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(accentColor).
+							ui.Text(c, switchModel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(accentColor).
 								SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 						})
 					}

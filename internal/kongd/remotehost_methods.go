@@ -5,13 +5,10 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
-	"kong/internal/kongproto"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
+
+	"kong/internal/kongproto"
 )
 
 // registerRemoteHostMethods wires every spec §9 RPC onto the control plane.
@@ -22,6 +19,7 @@ func (s *Server) registerRemoteHostMethods() {
 		}
 		s.RegisterMethod(name, h)
 	}
+	s.RegisterMethod("remotehost.file.save_desktop", s.remoteHostFileSaveDesktop)
 	register("remotehost.status", s.remoteHostStatus)
 	register("remotehost.request", s.remoteHostRequest)
 	register("remotehost.guide", s.remoteHostGuide)
@@ -33,9 +31,11 @@ func (s *Server) registerRemoteHostMethods() {
 	register("remotehost.display.virtual.ensure", s.remoteHostVirtualDisplayEnsure)
 	register("remotehost.display.virtual.destroy", s.remoteHostVirtualDisplayDestroy)
 	register("remotehost.apps", s.remoteHostApps)
+	register("remotehost.agent.act", s.remoteHostAgentAct)
 	register("remotehost.app.open", s.remoteHostAppOpen)
 	register("remotehost.window.focus", s.remoteHostWindowFocus)
 	register("remotehost.window.action", s.remoteHostWindowAction)
+	register("remotehost.window.preview", s.remoteHostWindowPreview)
 	register("remotehost.window.snapshot", s.remoteHostWindowSnapshot)
 	register("remotehost.window.restore", s.remoteHostWindowRestore)
 	register("remotehost.windows", s.remoteHostWindows)
@@ -46,7 +46,8 @@ func (s *Server) registerRemoteHostMethods() {
 	register("remotehost.control.acquire", s.remoteHostControlAcquire)
 	register("remotehost.control.release", s.remoteHostControlRelease)
 	register("remotehost.input.send", s.remoteHostInputSend)
-	register("remotehost.file.save_desktop", s.remoteHostFileSaveDesktop)
+	register("remotehost.text_field", s.remoteHostTextField)
+	register("remotehost.file.drop", s.remoteHostFileDrop)
 	register("remotehost.settings.get", s.remoteHostSettingsGet)
 	register("remotehost.settings.set", s.remoteHostSettingsSet)
 	register("remotehost.unlock.configure", s.remoteHostUnlockConfigure)
@@ -54,11 +55,11 @@ func (s *Server) registerRemoteHostMethods() {
 	register("remotehost.lock", s.remoteHostLock)
 	register("remotehost.prelogin.install", s.remoteHostPreLoginInstall)
 	register("remotehost.prelogin.uninstall", s.remoteHostPreLoginUninstall)
-	register("remotehost.screen_sharing.open", s.remoteHostScreenSharingOpen)
 	register("remotehost.stop_all", s.remoteHostStopAll)
 	register("remotehost.audit.list", s.remoteHostAuditList)
 	register("remotehost.privacy.status", s.remoteHostPrivacyStatus)
 	register("remotehost.privacy.set", s.remoteHostPrivacySet)
+	register("remotehost.privacy.cover_if_unused", s.remoteHostPrivacyCoverIfUnused)
 	register("remotehost.audio.host_mute", s.remoteHostAudioHostMute)
 	register("portfwd.ticket", s.portfwdTicket)
 	register("portfwd.list", s.portfwdList)
@@ -362,79 +363,6 @@ func (s *Server) remoteHostWindowRestore(ctx context.Context, p kongproto.Princi
 	return map[string]any{"ok": true}, nil
 }
 
-// remoteHostFileSaveDesktop moves a previously uploaded attachment from
-// <StateDir>/uploads/ into the host user's ~/Desktop/ folder under an active
-// remote control lease.
-func (s *Server) remoteHostFileSaveDesktop(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	var in struct {
-		SessionID  string `json:"session_id"`
-		LeaseID    string `json:"lease_id"`
-		UploadPath string `json:"upload_path"`
-		Filename   string `json:"filename"`
-	}
-	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-	}
-	if err := s.remoteHost.ValidateControlLease(s.remoteHostSubjectOf(p), in.SessionID, in.LeaseID); err != nil {
-		return nil, asAPIError(err)
-	}
-	uploadsDir := s.uploadsDir()
-	srcPath := filepath.Clean(strings.TrimSpace(in.UploadPath))
-	rel, err := filepath.Rel(uploadsDir, srcPath)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "upload_path must reside inside uploads directory")
-	}
-	info, err := os.Lstat(srcPath)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "uploaded file not found")
-	}
-	name := filepath.Base(strings.TrimSpace(in.Filename))
-	if name == "" || name == "." || name == ".." || name == string(os.PathSeparator) {
-		name = filepath.Base(srcPath)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "home directory unavailable")
-	}
-	desktopDir := filepath.Join(home, "Desktop")
-	if err := os.MkdirAll(desktopDir, 0o755); err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
-	}
-	ext := filepath.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
-	dstPath := filepath.Join(desktopDir, name)
-	for i := 1; i < 1000; i++ {
-		if _, statErr := os.Stat(dstPath); os.IsNotExist(statErr) {
-			break
-		}
-		dstPath = filepath.Join(desktopDir, fmt.Sprintf("%s-%d%s", stem, i, ext))
-	}
-	if err := os.Rename(srcPath, dstPath); err != nil {
-		// Cross-device fallback: stream copy then remove source.
-		inF, openErr := os.Open(srcPath)
-		if openErr != nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, openErr.Error())
-		}
-		outF, createErr := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if createErr != nil {
-			_ = inF.Close()
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, createErr.Error())
-		}
-		_, copyErr := io.Copy(outF, inF)
-		_ = inF.Close()
-		closeErr := outF.Close()
-		if copyErr != nil || closeErr != nil {
-			_ = os.Remove(dstPath)
-			if copyErr != nil {
-				return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, copyErr.Error())
-			}
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, closeErr.Error())
-		}
-		_ = os.Remove(srcPath)
-	}
-	return map[string]any{"path": dstPath, "name": filepath.Base(dstPath)}, nil
-}
-
 func (s *Server) remoteHostWindows(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		DisplayID    uint32 `json:"display_id"`
@@ -630,13 +558,6 @@ func (s *Server) remoteHostPreLoginUninstall(ctx context.Context, p kongproto.Pr
 		return nil, asAPIError(err)
 	}
 	return status, nil
-}
-
-func (s *Server) remoteHostScreenSharingOpen(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-	if err := s.remoteHost.OpenScreenSharingSettings(s.remoteHostSubjectOf(p)); err != nil {
-		return nil, asAPIError(err)
-	}
-	return map[string]bool{"ok": true}, nil
 }
 
 func (s *Server) remoteHostAuditList(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {

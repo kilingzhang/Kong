@@ -163,7 +163,7 @@ func (u *Controller) renderUsageLimitsEmptyState(c *ui.Context, args usageLimits
 	card := ui.Column(c.Key("usage-limits-empty")).FillWidth().Padding(28, 24).Gap(10).Radius(kit.PhoneCardRadius).
 		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).AlignItems(ui.Center)
 	card.Children(func() {
-		kit.UsageIcon.StandardView(c, p.Muted)
+		kit.RenderEmptyMark(c, p)
 		ui.Text(c, tx.UsageLimitsEmptyTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		body := tx.UsageLimitsEmptyBody()
 		if antigravityAuthUnavailable {
@@ -231,7 +231,8 @@ func (u *Controller) renderUsageLimitsSection(
 
 	targetIDs := u.usageSelectedHostIDs()
 	if len(targetIDs) == 0 {
-		ui.Box(c).FillWidth().Padding(48, 24).Center().Children(func() {
+		ui.Column(c).FillWidth().Padding(48, 24).Center().Gap(12).Children(func() {
+			kit.RenderEmptyMark(c, p)
 			ui.Text(c, tx.UsageEmptyHosts()).FontSize(kit.FontBody).TextColor(p.Muted)
 		})
 		return

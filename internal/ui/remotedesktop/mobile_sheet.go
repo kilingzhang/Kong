@@ -8,7 +8,6 @@ import (
 	"kong/locales"
 	"runtime"
 	"strconv"
-	"time"
 )
 
 func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, controlling bool) {
@@ -17,24 +16,6 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 	if st.isAppleShare() {
 		r.renderRDAppleShareInfoControls(c, ch, tx, st)
 	} else {
-		// 0b. View Mode Segmented Control (Desktop | Apps — PC/iPad default Desktop, Phone default Apps).
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteDesktopViewMode()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
-			ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
-				isApp := r.remoteDesktopIsAppMode(st)
-				r.rdMobileSegment(c, "rd-viewmode-desktop", ch, tx.RemoteDesktopViewModeDesktop(), !isApp, func() {
-					r.remoteDesktopSetViewMode(rdViewModeDesktop)
-					st.menusA.mobileSheetOpen = false
-					r.host.InvalidateAllWindows()
-				})
-				r.rdMobileSegment(c, "rd-viewmode-app", ch, tx.RemoteDesktopViewModeApp(), isApp, func() {
-					r.remoteDesktopSetViewMode(rdViewModeApp)
-					st.menusA.mobileSheetOpen = false
-					r.host.InvalidateAllWindows()
-				})
-			})
-		})
-
 		// 0b. Snug Default App Text Size (ZoomBook default steps, clears per-app overrides)
 		// & quick Restore All Windows when in App Mode.
 		if r.remoteDesktopIsAppMode(st) {
@@ -356,6 +337,16 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 							r.remoteDesktopToggleHostSecurity(kongproto.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
 						})
 				})
+				if rdCoverMode(st) != "" {
+					ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
+					autoCover := r.host.AutoCover()
+					label := r.host.Tx(c).RemoteDesktopPhoneAutoCover()
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, label).Grow(1).FontSize(kit.FontBody).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+						kit.SettingsSwitchKeyed(c.Key("rd-m-autocover"), &autoCover).Label(label).
+							OnChange(func() { r.host.SetAutoCover(autoCover) })
+					})
+				}
 				ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 				// Keep Mac awake toggle.
 				keepAwake := st.status.KeepAwake
@@ -377,38 +368,18 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 func (r *Controller) renderRDMobileQuickActionTiles(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, controlling bool) {
 	// 4. 2-Column 44pt Quick Action Tiles.
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		if st.target.Kind == "display" && st.appleShareSupportsAudio() {
-			auIc := kit.RDAudioOffIcon
-			auLbl := tx.RemoteDesktopAudioOff()
-			if st.avDisplay.audioEnabled {
-				auIc = kit.RDAudioOnIcon
-				auLbl = tx.RemoteDesktopAudioOn()
-			}
-			r.rdMobileActionTile(c, "rd-m-audio", ch, auIc, auLbl, false, func() {
-				r.remoteDesktopToggleAudio()
-			})
-		}
 		if st.target.Kind == "display" && !st.isAppleShare() {
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				auIc := kit.RDAudioOffIcon
-				auLbl := tx.RemoteDesktopAudioOff()
-				if st.avDisplay.audioEnabled {
-					auIc = kit.RDAudioOnIcon
-					auLbl = tx.RemoteDesktopAudioOn()
-				}
-				r.rdMobileActionTile(c, "rd-m-audio", ch, auIc, auLbl, false, func() {
-					r.remoteDesktopToggleAudio()
-				})
 				r.rdMobileActionTile(c, "rd-m-hdr", ch, kit.RDHDRIcon, tx.RemoteDesktopHDR(), false, func() {
 					st.menusA.mobileSheetOpen = false
 					r.remoteDesktopToggleHDR()
 				})
-			})
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				r.rdMobileActionTile(c, "rd-m-chroma444", ch, kit.RDChroma444Icon, tx.RemoteDesktopChroma444(), false, func() {
 					st.menusA.mobileSheetOpen = false
 					r.remoteDesktopToggleChroma444()
 				})
+			})
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				if runtime.GOOS == "ios" {
 					pipLbl := tx.RemoteDesktopPiP()
 					if st.appShot.pipActive {
@@ -431,27 +402,14 @@ func (r *Controller) renderRDMobileQuickActionTiles(c *ui.Context, ch rdChromePa
 				r.remoteDesktopPullClipboardFromHost()
 			})
 		})
-		isWindowsHost := r.remoteDesktopHostPlatform(st) == "windows"
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			if !isWindowsHost {
+		if r.remoteDesktopHostPlatform(st) != "windows" {
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				r.rdMobileActionTile(c, "rd-m-spotlight", ch, kit.RDCommandIcon, tx.RemoteDesktopCmdSpotlight(), !controlling, func() {
 					st.menusA.mobileSheetOpen = false
 					r.remoteDesktopSendKeyTap("space", "cmd")
 				})
-			}
-			lockLabel := tx.RemoteDesktopCmdLockScreen()
-			if st.status.ScreenLocked && !isWindowsHost {
-				lockLabel = locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHostUnlockNow", nil)
-			}
-			r.rdMobileActionTile(c, "rd-m-lock", ch, kit.RDLockIcon, lockLabel, !controlling && !(st.status.ScreenLocked && !isWindowsHost), func() {
-				st.menusA.mobileSheetOpen = false
-				if st.status.ScreenLocked && !isWindowsHost {
-					r.remoteDesktopOpenUnlockModal("unlock")
-				} else {
-					r.remoteDesktopLockScreen()
-				}
 			})
-		})
+		}
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			r.rdMobileActionTile(c, "rd-m-zoom-mode", ch, kit.RDZoomInIcon, tx.RemoteDesktopZoomMode(), false, func() {
 				st.viewportHUD.zoomMode = !st.viewportHUD.zoomMode
@@ -468,7 +426,11 @@ func (r *Controller) renderRDMobileQuickActionTiles(c *ui.Context, ch rdChromePa
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			scaleLbl := tx.RemoteDesktopActualSize()
 			scaleIc := kit.RDScaleActualIcon
-			if st.zoom > 1.01 {
+			switch {
+			case st.phone.lookKey != "" && st.viewportHUD.scaleActual:
+				scaleLbl = tx.RemoteDesktopPhoneReadingSize()
+				scaleIc = kit.RDScaleFitIcon
+			case st.phone.lookKey == "" && st.zoom > 1.01:
 				scaleLbl = tx.RemoteDesktopFitWindow()
 				scaleIc = kit.RDScaleFitIcon
 			}
@@ -476,6 +438,13 @@ func (r *Controller) renderRDMobileQuickActionTiles(c *ui.Context, ch rdChromePa
 				st.menusA.mobileSheetOpen = false
 				r.remoteDesktopToggleScale()
 			})
+			if r.remoteDesktopIsAppMode(st) && st.appLib.activeAppWindow != nil && !st.appLib.appModeHome {
+				r.rdMobileActionTile(c, "rd-m-shot", ch, kit.RDTargetIcon, tx.RemoteDesktopAppSnapshot(), st.busy, func() {
+					st.menusA.mobileSheetOpen = false
+					r.remoteDesktopTakeLosslessSnapshot()
+				})
+				return
+			}
 			r.rdMobileActionTile(c, "remote-desktop-snapshot", ch, kit.RDTargetIcon, tx.RemoteDesktopSnapshot(), st.busy, func() {
 				st.menusA.mobileSheetOpen = false
 				r.startRemoteDesktopTarget(st.target, true)
@@ -500,7 +469,7 @@ func (r *Controller) renderMobileControlSheet(c *ui.Context, ch rdChromePalette,
 		st.menusA.mobileSheetOpen = false
 		r.host.InvalidateAllWindows()
 	}
-	ui.DialogBase(c.Key("rd-mobile-control-sheet"), &st.menusA.mobileSheetOpen, func(backdrop, panel ui.Element) {
+	kit.DialogBase(c.Key("rd-mobile-control-sheet"), &st.menusA.mobileSheetOpen, func(backdrop, panel ui.Element) {
 		sheet, bodyMaxH, dismissed := r.host.BindAdaptiveDialog(c, backdrop, panel, AdaptiveDialogConfig{
 			Key:              "rd-mobile-control-sheet",
 			MaxWidth:         520,
@@ -591,249 +560,6 @@ func (r *Controller) rdMobileActionTile(c *ui.Context, key string, ch rdChromePa
 		})
 	})
 	btn.OnClick(onClick)
-}
-
-func (r *Controller) renderRDMobileFnKeyRow(c *ui.Context, ch rdChromePalette, glassBg, glassBorder ui.Color, refocusKB func()) {
-	ui.ScrollHorizontal(c.Key("rd-mobile-fn-bar")).FillWidth().Height(36).Children(func() {
-		ui.Row(c).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Height(34).Padding(2, 5).Gap(2).Radius(17).AlignItems(ui.Center).
-				Background(glassBg).Border(0.5, glassBorder).Children(func() {
-				for i := 1; i <= 12; i++ {
-					fnIdx := i
-					lbl := fmt.Sprintf("F%d", fnIdx)
-					key := fmt.Sprintf("f%d", fnIdx)
-					btn := ui.ButtonBase(c.Key("rd-kb-fn-"+lbl)).MinWidth(34).Height(28).Padding(0, 8).Radius(14).
-						Center().Shrink(0).KeepFocus().Label(lbl)
-					if btn.Pressed() {
-						btn.Background(ch.pillHover)
-					}
-					btn.Children(func() {
-						ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
-					})
-					btn.OnClick(func() {
-						kit.PlayTouchHapticLight(c)
-						r.remoteDesktopSendKeyTap(key)
-						refocusKB()
-					})
-				}
-			})
-		})
-	})
-}
-
-func (r *Controller) renderRDMobileModifierKeys(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, refocusKB func()) {
-	minW := float32(34)
-	if r.remoteDesktopHostPlatform(st) == "windows" {
-		minW = 46
-	}
-	for _, m := range []struct{ id, key, symbol string }{
-		{"ctrl", "control", r.remoteDesktopModifierSymbol(st, tx, "ctrl")},
-		{"alt", "alt", r.remoteDesktopModifierSymbol(st, tx, "alt")},
-		{"shift", "shift", r.remoteDesktopModifierSymbol(st, tx, "shift")},
-		{"cmd", "command", r.remoteDesktopModifierSymbol(st, tx, "cmd")},
-	} {
-		mod := m
-		active := st.softKB.modifiers[mod.id]
-		locked := st.softKB.modLocked[mod.id]
-		btn := ui.ButtonBase(c.Key("remote-desktop-mod-"+mod.id)).MinWidth(minW).Height(34).Padding(0, 9).Radius(17).
-			Center().Shrink(0).KeepFocus().Label(mod.symbol).AccessSelected(active)
-		fg := ch.fgPrimary
-		if active {
-			btn.Background(ch.accent)
-			fg = ui.Hex("#FFFFFF")
-		} else if btn.Pressed() {
-			btn.Background(ch.pillHover)
-		}
-		btn.Children(func() {
-			ui.Column(c).AlignItems(ui.Center).Gap(1.5).Children(func() {
-				ui.Text(c, mod.symbol).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-				if locked {
-					// Crisp white underline indicator bar for double-tap locked modifier!
-					ui.Box(c).Size(12, 2).Radius(1).Background(ui.Hex("#FFFFFF"))
-				}
-			})
-		})
-		btn.HandleInput(func(ev ui.InputEvent) bool {
-			switch ev.Kind {
-			case ui.InputPointerDown:
-				if ev.Canceled {
-					return false
-				}
-				if st.softKB.modPointerHandled == nil {
-					st.softKB.modPointerHandled = map[string]bool{}
-				}
-				st.softKB.modPointerHandled[mod.id] = true
-				kit.PlayTouchHapticSelection(c)
-				r.remoteDesktopModifierPressDown(mod.id, mod.key, ev.Time)
-				refocusKB()
-				r.host.InvalidateAllWindows()
-				return true
-			case ui.InputPointerUp:
-				if ev.Canceled {
-					delete(st.softKB.modPointerHandled, mod.id)
-					r.remoteDesktopModifierPressCancel(mod.id, mod.key)
-				} else {
-					r.remoteDesktopModifierPressUp(mod.id, mod.key, ev.Time)
-				}
-				refocusKB()
-				r.host.InvalidateAllWindows()
-				return true
-			}
-			return false
-		})
-		// Keep OnClick wired for keyboard/accessibility/ui.Tester activation.
-		btn.OnClick(func() {
-			if st.softKB.modPointerHandled[mod.id] {
-				delete(st.softKB.modPointerHandled, mod.id)
-				return
-			}
-			if _, pending := st.softKB.modHoldStart[mod.id]; pending {
-				return
-			}
-			kit.PlayTouchHapticSelection(c)
-			r.remoteDesktopTapModifier(mod.id, mod.key, time.Now())
-			refocusKB()
-			r.host.InvalidateAllWindows()
-		})
-	}
-}
-
-func (r *Controller) remoteDesktopMobileShortcutBar(c *ui.Context, ch rdChromePalette, tx locales.Messages) {
-	st := r.remoteDesktopState()
-	if st.softKB.modifiers == nil {
-		st.softKB.modifiers = map[string]bool{}
-	}
-	refocusKB := func() {
-		if st.softKB.keyboardOpen {
-			st.softKB.kbFocusBind = true
-			st.softKB.kbHandle.Focus(c)
-		}
-	}
-	glassBg := ui.RGBA(26, 29, 41, 0.90)
-	glassBorder := ui.RGBA(255, 255, 255, 0.16)
-
-	ui.Column(c.Key("rd-mobile-kb-wrap")).FillWidth().Shrink(0).
-		Background(ui.RGBA(12, 14, 20, 0.94)).BorderWidth(0.5, 0, 0, 0).BorderColor(ch.pillBorder).
-		Padding(5, 0, 5, 0).Gap(5).Children(func() {
-		// Optional expandable F1–F12 glass capsule row.
-		if st.unlockUI.fnKeysOpen {
-			r.renderRDMobileFnKeyRow(c, ch, glassBg, glassBorder, refocusKB)
-		}
-
-		// Main 4-group frosted glass-capsule Keyboard Accessory Bar (open-screen-sharing style).
-		ui.ScrollHorizontal(c.Key("rd-mobile-kb-bar")).FillWidth().Height(44).Children(func() {
-			ui.Row(c).Padding(0, 10).Gap(9).AlignItems(ui.Center).Children(func() {
-				renderCapBtn := func(key, label string, minW float32, active, locked bool, onClick func()) {
-					btn := ui.ButtonBase(c.Key(key)).MinWidth(minW).Height(34).Padding(0, 9).Radius(17).
-						Center().Shrink(0).KeepFocus().Label(label).AccessSelected(active)
-					fg := ch.fgPrimary
-					if active {
-						btn.Background(ch.accent)
-						fg = ui.Hex("#FFFFFF")
-					} else if btn.Pressed() {
-						btn.Background(ch.pillHover)
-					}
-					btn.Children(func() {
-						ui.Column(c).AlignItems(ui.Center).Gap(1.5).Children(func() {
-							ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
-							if locked {
-								// Crisp white underline indicator bar for double-tap locked modifier!
-								ui.Box(c).Size(12, 2).Radius(1).Background(ui.Hex("#FFFFFF"))
-							}
-						})
-					})
-					btn.OnClick(onClick)
-				}
-
-				// Capsule 1: Esc + Tab + 3-state Modifiers (⌃ ⌥ ⇧ ⌘).
-				ui.Row(c.Key("rd-kb-cap-mods")).Height(40).Padding(3, 5).Gap(2).Radius(20).
-					AlignItems(ui.Center).Background(glassBg).Border(0.5, glassBorder).Children(func() {
-					renderCapBtn("remote-desktop-tap-esc", tx.RemoteDesktopKeyEsc(), 38, false, false, func() {
-						kit.PlayTouchHapticLight(c)
-						r.remoteDesktopSendKeyTap("escape")
-						refocusKB()
-					})
-					renderCapBtn("remote-desktop-tap-tab", tx.RemoteDesktopKeyTab(), 36, false, false, func() {
-						kit.PlayTouchHapticLight(c)
-						r.remoteDesktopSendKeyTap("tab")
-						refocusKB()
-					})
-					r.renderRDMobileModifierKeys(c, ch, tx, st, refocusKB)
-				})
-
-				// Capsule 2: Arrow keys (◀ ▲ ▼ ▶).
-				ui.Row(c.Key("rd-kb-cap-arrows")).Height(40).Padding(3, 5).Gap(2).Radius(20).
-					AlignItems(ui.Center).Background(glassBg).Border(0.5, glassBorder).Children(func() {
-					for _, ar := range []struct{ id, lbl, key string }{
-						{"left", "◀", "arrowleft"},
-						{"up", "▲", "arrowup"},
-						{"down", "▼", "arrowdown"},
-						{"right", "▶", "arrowright"},
-					} {
-						arrow := ar
-						renderCapBtn("rd-kb-"+arrow.id, arrow.lbl, 32, false, false, func() {
-							kit.PlayTouchHapticLight(c)
-							r.remoteDesktopSendKeyTap(arrow.key)
-							refocusKB()
-						})
-					}
-				})
-
-				// Capsule 3: Quick Mac shortcuts + Fn toggle.
-				ui.Row(c.Key("rd-kb-cap-quick")).Height(40).Padding(3, 5).Gap(2).Radius(20).
-					AlignItems(ui.Center).Background(glassBg).Border(0.5, glassBorder).Children(func() {
-					type quickShortcut struct {
-						id, lbl, key string
-						mods         []string
-					}
-					quick := []quickShortcut{
-						{"cmd-space", "⌘Space", "space", []string{"cmd"}},
-						{"cmd-tab", "⌘Tab", "tab", []string{"cmd"}},
-						{"cmd-c", "⌘C", "c", []string{"cmd"}},
-						{"cmd-v", "⌘V", "v", []string{"cmd"}},
-						{"cmd-z", "⌘Z", "z", []string{"cmd"}},
-						{"cmd-w", "⌘W", "w", []string{"cmd"}},
-					}
-					if r.remoteDesktopHostPlatform(st) == "windows" {
-						win := r.remoteDesktopModifierLabel(st, tx, "cmd")
-						ctrl := r.remoteDesktopModifierLabel(st, tx, "ctrl")
-						shift := r.remoteDesktopModifierLabel(st, tx, "shift")
-						quick = []quickShortcut{
-							{"win-l", win + "+L", "l", []string{"cmd"}},
-							{"ctrl-c", ctrl + "+C", "c", []string{"ctrl"}},
-							{"ctrl-v", ctrl + "+V", "v", []string{"ctrl"}},
-							{"ctrl-z", ctrl + "+Z", "z", []string{"ctrl"}},
-							{"ctrl-w", ctrl + "+W", "w", []string{"ctrl"}},
-							{"task-manager", ctrl + "+" + shift + "+Esc", "escape", []string{"ctrl", "shift"}},
-						}
-					}
-					for _, sc := range quick {
-						item := sc
-						renderCapBtn("rd-kb-"+item.id, item.lbl, 40, false, false, func() {
-							kit.PlayTouchHapticLight(c)
-							r.remoteDesktopSendKeyTap(item.key, item.mods...)
-							refocusKB()
-						})
-					}
-					renderCapBtn("rd-kb-fn-toggle", "Fn", 36, st.unlockUI.fnKeysOpen, false, func() {
-						kit.PlayTouchHapticSelection(c)
-						st.unlockUI.fnKeysOpen = !st.unlockUI.fnKeysOpen
-						refocusKB()
-						r.host.InvalidateAllWindows()
-					})
-				})
-
-				// Capsule 4: Dismiss keyboard button.
-				dis := ui.ButtonBase(c.Key("rd-kb-dismiss")).Size(40, 40).Radius(20).Center().Shrink(0).
-					Background(glassBg).Border(0.5, glassBorder).Label(tx.RemoteDesktopHideKeyboard())
-				dis.Children(func() { kit.RDKeyboardHideIcon.StandardView(c, ch.fgPrimary) })
-				dis.OnClick(func() {
-					r.closeMobileSoftKeyboard(c, st)
-					r.host.InvalidateAllWindows()
-				})
-			})
-		})
-	})
 }
 
 // ---------------------------------------------------------------------------

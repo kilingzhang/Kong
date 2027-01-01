@@ -721,7 +721,7 @@ func TestAutomatedTurnsSkipTranslation(t *testing.T) {
 	}, "expected session_send system event to start without translation")
 
 	// 3. WakeSession sets SkipTranslation: true
-	if err := svc.WakeSession(context.Background(), target.ID, "Wake prompt", nil, nil); err != nil {
+	if err := svc.WakeSession(context.Background(), target.ID, "Wake prompt"); err != nil {
 		t.Fatalf("WakeSession: %v", err)
 	}
 

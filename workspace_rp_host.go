@@ -69,11 +69,15 @@ func (h *workspaceHost) RenderSideChatHeader(c *ui.Context, opts workspace.SideC
 		ShowUnzoom:       opts.ShowUnzoom,
 		ShowClose:        opts.ShowClose,
 	}
-	if opts.Sess.IsSubagent() {
-		h.a.companion().RenderSubagentHeader(c, hdrArgs)
+	if opts.Sess.IsSideChat() {
+		h.a.companion().RenderSideChatHeader(c, hdrArgs)
 		return
 	}
-	h.a.companion().RenderSideChatHeader(c, hdrArgs)
+	if ctrl := h.a.chatCtrl(); ctrl.AgentMayShowInList(opts.Sess) {
+		hdrArgs.InList = agentproto.InUserList(&opts.Sess)
+		hdrArgs.OnList = func() { ctrl.AgentSetSessionShowInSessions(opts.Sess.ID, !hdrArgs.InList) }
+	}
+	h.a.companion().RenderHelperHeader(c, hdrArgs)
 }
 func (h *workspaceHost) FormatSubagentSessionTitle(sess agentproto.Session) string {
 	return companionui.FormatSubagentSessionTitle(sess)
@@ -107,6 +111,10 @@ func (h *workspaceHost) GitPanelSoftWrap(blockID string) bool {
 }
 func (h *workspaceHost) GitSummary(sid, root, baseRef string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {
 	return h.a.chatCtrl().AgentGitSummaryForServer(sid, root, baseRef, force)
+}
+
+func (h *workspaceHost) LastGitSummary(sid, root, baseRef string) kongrpc.FSGitSummaryOutput {
+	return h.a.chatCtrl().LastGitSummary(sid, root, baseRef)
 }
 
 func (h *workspaceHost) DestroyPanelSelection(blockID string) {

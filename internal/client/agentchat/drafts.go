@@ -18,6 +18,7 @@ type PersistedDraft struct {
 	EngineOverride           string                    `json:"engineOverride,omitempty"`
 	ModelOverride            string                    `json:"modelOverride,omitempty"`
 	EffortOverride           string                    `json:"effortOverride,omitempty"`
+	ServiceTierOverride      string                    `json:"serviceTierOverride,omitempty"`
 	SandboxOverride          string                    `json:"sandboxOverride,omitempty"`
 	ContextWindowOverride    string                    `json:"contextWindowOverride,omitempty"`
 	AlwaysThinkingOverride   *bool                     `json:"alwaysThinkingOverride,omitempty"`
@@ -45,6 +46,7 @@ type DraftSnapshot struct {
 	EngineOverride           string
 	ModelOverride            string
 	EffortOverride           string
+	ServiceTierOverride      string
 	SandboxOverride          string
 	ContextWindowOverride    string
 	AlwaysThinkingOverride   *bool
@@ -138,6 +140,7 @@ func DraftSnapshotsEqual(a, b DraftSnapshot) bool {
 		a.EngineOverride != b.EngineOverride ||
 		a.ModelOverride != b.ModelOverride ||
 		a.EffortOverride != b.EffortOverride ||
+		a.ServiceTierOverride != b.ServiceTierOverride ||
 		a.SandboxOverride != b.SandboxOverride ||
 		a.ContextWindowOverride != b.ContextWindowOverride ||
 		!boolPtrEqual(a.AlwaysThinkingOverride, b.AlwaysThinkingOverride) ||
@@ -186,6 +189,7 @@ func SnapshotFromDraft(d PersistedDraft) DraftSnapshot {
 		EngineOverride:           d.EngineOverride,
 		ModelOverride:            d.ModelOverride,
 		EffortOverride:           d.EffortOverride,
+		ServiceTierOverride:      d.ServiceTierOverride,
 		SandboxOverride:          d.SandboxOverride,
 		ContextWindowOverride:    d.ContextWindowOverride,
 		AlwaysThinkingOverride:   d.AlwaysThinkingOverride,

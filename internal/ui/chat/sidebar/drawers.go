@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -150,28 +149,28 @@ func (s *Controller) renderDrawerAlertBadges(c *ui.Context, sec sidebarSectionAr
 	attn := alerts.Pending + alerts.Stalled
 	if attn > 0 {
 		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Pending).Shrink(0)
+			kit.RenderStatusDot(c, 6, statusColors.Pending)
 			ui.Text(c, strconv.Itoa(attn)).FontSize(fontSize).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(statusColors.Pending).SingleLine()
 		})
 	}
 	if alerts.Failed > 0 {
 		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Failed).Shrink(0)
+			kit.RenderStatusDot(c, 6, statusColors.Failed)
 			ui.Text(c, strconv.Itoa(alerts.Failed)).FontSize(fontSize).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(statusColors.Failed).SingleLine()
 		})
 	}
 	if showRunning && alerts.Running > 0 {
 		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Running).Shrink(0)
+			kit.RenderStatusDot(c, 6, statusColors.Running)
 			ui.Text(c, strconv.Itoa(alerts.Running)).FontSize(fontSize).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(statusColors.Running).SingleLine()
 		})
 	}
 	if alerts.Unread > 0 && attn == 0 && alerts.Failed == 0 {
 		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Completed).Shrink(0)
+			kit.RenderStatusDot(c, 6, statusColors.Completed)
 			ui.Text(c, strconv.Itoa(alerts.Unread)).FontSize(fontSize).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(statusColors.Completed).SingleLine()
 		})
@@ -278,47 +277,6 @@ func (s *Controller) renderAgentWorkingDrawer(c *ui.Context, sec sidebarSectionA
 		rowsPrefix: "work-sess-", alerts: alerts,
 		onToggle: func() { s.shelves.WorkingExpanded = !s.shelves.WorkingExpanded },
 	})
-}
-
-type sidebarSessionPriority int
-
-const (
-	sidebarNeedsInput sidebarSessionPriority = iota
-	sidebarUnreadFailure
-	sidebarUnreadResult
-	sidebarOrdinarySession
-)
-
-func (s *Controller) SessionPendingCounts(sess agentproto.Session) (total, approvals int) {
-	total = sess.PendingCount
-	approvals = sess.PendingApprovalCount
-	if info := s.h.SessionViewInfo(sess.ID); info.PendingRequests > 0 {
-		if info.PendingRequests >= total {
-			total = info.PendingRequests
-			approvals = info.PendingApprovals
-		} else if info.PendingApprovals > approvals {
-			approvals = info.PendingApprovals
-		}
-	}
-	return total + sess.FlowsWaiting, approvals
-}
-
-func (s *Controller) SessionPendingCount(sess agentproto.Session) int {
-	total, _ := s.SessionPendingCounts(sess)
-	return total
-}
-
-func sidebarPriority(sess agentproto.Session, pending int) sidebarSessionPriority {
-	switch {
-	case pending > 0:
-		return sidebarNeedsInput
-	case !sess.HasActiveWork() && sess.HasUnread && sess.Status == "error":
-		return sidebarUnreadFailure
-	case !sess.HasActiveWork() && sess.HasUnread:
-		return sidebarUnreadResult
-	default:
-		return sidebarOrdinarySession
-	}
 }
 
 func (s *Controller) renderAgentDrawerHeader(
