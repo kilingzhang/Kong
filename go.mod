@@ -10,7 +10,7 @@ require (
 	github.com/MoeForge/moejs v0.2.0-alpha.4
 	github.com/charmbracelet/ultraviolet v0.0.0-20260811164956-006e29f97886
 	github.com/charmbracelet/x/ansi v0.12.0
-	github.com/charmbracelet/x/vt v0.1.0
+	github.com/charmbracelet/x/vt v0.1.2
 	github.com/dominicnunez/codex-sdk-go v0.0.0-20261210154317-7c68a4ced1d5
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.10.0
