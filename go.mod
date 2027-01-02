@@ -7,7 +7,7 @@ tool github.com/egoist/mygo/cmd/mygo
 require (
 	github.com/Broderick-Westrope/pele-go v0.2.0
 	github.com/BurntSushi/toml v1.6.0
-	github.com/MoeForge/moejs v0.2.0-alpha.4
+	github.com/MoeForge/moejs v0.2.0-alpha.6
 	github.com/charmbracelet/ultraviolet v0.0.0-20260811164956-006e29f97886
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/charmbracelet/x/vt v0.1.0
