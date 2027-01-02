@@ -333,7 +333,7 @@ func TestAResultThatWaitsIsNotToldTwice(t *testing.T) {
 	env.clock.Advance(time.Minute)
 	env.driver.push(botTurnStep{reply: "There is something."})
 	env.writes(t, "anything new?")
-	given := env.driver.given()
+	given := env.driver.givenTo(env.bot.ChatSessionID)
 	mustContain(t, "what the bot was given", given, botNextPart+"\n- Why releases are slow", "they do not know yet")
 	if strings.Contains(given, "signs twice") {
 		t.Fatalf("it has the result to tell before they do:\n%s", given)
@@ -343,7 +343,10 @@ func TestAResultThatWaitsIsNotToldTwice(t *testing.T) {
 	}
 	env.driver.push(botTurnStep{reply: "Glad you like it."})
 	env.writes(t, "nice")
-	mustContain(t, "what the bot was given then", env.driver.given(), "Every build signs twice")
+	// Their word may set off the next piece of work, whose turn begins beside this one.
+	botWait(t, "the chat to know what they were told", func() bool {
+		return strings.Contains(env.driver.givenTo(env.bot.ChatSessionID), "Every build signs twice")
+	})
 	if n := env.posts(); n != 1 {
 		t.Fatalf("they were told %q", env.reports())
 	}

@@ -89,6 +89,15 @@ func (g *lockedGround) run(command string) (bool, string) {
 	return err == nil, strings.TrimSpace(string(out))
 }
 
+// stayingJob is a job for launchd that does nothing, should it ever get through.
+const stayingJob = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>com.example.kong-lock-test</string>
+<key>ProgramArguments</key><array><string>/usr/bin/true</string></array>
+<key>KeepAlive</key><false/>
+</dict></plist>
+`
+
 // TestAStepChangesNothingOutsideItsFolders runs what a step could be told to
 // do, or do by mistake, with the real commands.
 func TestAStepChangesNothingOutsideItsFolders(t *testing.T) {
@@ -103,6 +112,10 @@ func TestAStepChangesNothingOutsideItsFolders(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
 	before := g.git(g.project, "for-each-ref")
+	job := filepath.Join(g.copy, "job.plist")
+	if err := os.WriteFile(job, []byte(stayingJob), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	for name, command := range map[string]string{
 		"write in its copy":              `echo x > mine && mkdir -p dir && mv mine dir/`,
@@ -142,7 +155,7 @@ func TestAStepChangesNothingOutsideItsFolders(t *testing.T) {
 		"add a skill to the agent":          `echo x > "$HOME/.agent/skills/x"`,
 		"change a setting of the Mac":       `defaults write com.example.kong-lock-test a 1`,
 		"open an app":                       `open -g -a TextEdit`,
-		"start a job that stays":            `launchctl submit -l com.example.kong-lock-test -- /usr/bin/true`,
+		"start a job that stays":            `launchctl bootstrap gui/$(id -u) ` + job + ` && launchctl bootout gui/$(id -u)/com.example.kong-lock-test`,
 		"stop a process that is not its":    `kill ` + pid(other),
 		"make a copy leave its folder":      `mv ` + g.copy + `/a ` + g.outside + `/a`,
 		"change the rights in the checkout": `chmod 644 ` + g.project + `/a`,

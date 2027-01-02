@@ -39,7 +39,9 @@ type botScriptDriver struct {
 	prompts []string
 	notes   string // what came to the bot alone with the last message
 	// began is what the last turn was given as the start of a conversation.
-	began  string
+	began string
+	// gave is what each session was given with its last message.
+	gave   map[string]string
 	steers []string
 	seq    int
 	stops  int // how often a turn was told to stop
@@ -145,6 +147,13 @@ func (d *botScriptDriver) given() string {
 	return d.began + "\n" + d.notes
 }
 
+// givenTo is given for one session, when another may begin a turn meanwhile.
+func (d *botScriptDriver) givenTo(sessionID string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.gave[sessionID]
+}
+
 // told is what came to the bot alone with the last message.
 func (d *botScriptDriver) told() string {
 	d.mu.Lock()
@@ -178,6 +187,10 @@ func (s *botScriptSession) StartTurn(_ context.Context, req ProviderTurnRequest)
 	}
 	d.notes = strings.Join(req.UserTurnContext, "\n")
 	d.began = strings.Join(req.AppendContext, "\n")
+	if d.gave == nil {
+		d.gave = map[string]string{}
+	}
+	d.gave[s.cfg.SessionID] = d.began + "\n" + d.notes
 	svc := d.svc
 	d.mu.Unlock()
 	if step.startErr != nil {

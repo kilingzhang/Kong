@@ -203,6 +203,7 @@ func TestTheMessageBoxStartsAHive(t *testing.T) {
 	}
 	d.press(ui.RoleRadio, "build-box")
 	d.until("it moved to build-box", func() bool { return d.runs() == "Codex, build-box · Codex" })
+	d.until("build-box says what it runs", func() bool { _, ok := d.tt.AccessByRole(ui.RoleRadio, "Claude"); return ok })
 	d.press(ui.RoleRadio, "Claude")
 	d.until("it runs on Claude there", func() bool { return d.runs() == "Codex, build-box · Claude" })
 	d.snapshot("hive-start-card")
