@@ -148,6 +148,7 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 	var c *ui.Context
 	byTouch := func() (on bool) { c.Do(func() { on = ui.Untrack(kit.UsesTouchControls) }); return on }
 	tt := ui.NewTesterWith(func() { c = ui.Current(); a.view() }, 820, 1180, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
@@ -212,6 +213,7 @@ func TestMobileIMEComposerCitationAndAdaptiveDialog(t *testing.T) {
 	tx := a.tx()
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(47, 0, 34, 0)
 	tt.Frame()
 
@@ -266,6 +268,7 @@ func TestMobileShortLandscapeComposer(t *testing.T) {
 	tx := a.tx()
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.inWindow(), 844, 390, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(0, 47, 21, 47)
 	tt.Frame()
 	tt.Frame()
@@ -296,6 +299,7 @@ func TestMobileTapWrappedChatLinkOpensBrowser(t *testing.T) {
 	sv.ContentSeq++
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -350,6 +354,7 @@ func TestMobileDockedComposerTrackScrollThreeInputs(t *testing.T) {
 				Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: reduceMotion},
 				Dark:        true,
 			})
+			t.Cleanup(tt.Close)
 			tt.SetInsets(47, 0, 34, 0)
 			tt.Frame()
 			tt.Frame()
@@ -456,6 +461,7 @@ func TestMobileStreamingInputUX(t *testing.T) {
 			tx := a.tx()
 			prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: reduceMotion}
 			tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
+			t.Cleanup(tt.Close)
 			tt.SetInsets(59, 0, 34, 0)
 			tt.Frame()
 			tt.Frame()
@@ -625,6 +631,7 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	tx := a.tx()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()

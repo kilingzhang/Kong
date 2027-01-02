@@ -32,6 +32,7 @@ func TestSharedFileAsksWhichComputerItGoesTo(t *testing.T) {
 
 	tt := ui.NewTesterWith(func() { a.renderGlobalRemoteModals(kit.Colors(false), false) }, 402, 700,
 		ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	tx := a.tx()
 	if want := "My notes 50%.txt · 5 B"; !tt.HasText(tx.SendFilesTitle()) || !tt.HasText(want) {

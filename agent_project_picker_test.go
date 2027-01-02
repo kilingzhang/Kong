@@ -530,6 +530,7 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 		Dark:        false,
 	})
+	t.Cleanup(mtt.Close)
 	mtt.SetInsets(59, 0, 34, 0)
 	mtt.Frame()
 

@@ -202,6 +202,7 @@ func TestSendFailureOnAPhone(t *testing.T) {
 	d.a.chatCtrl().AgentSubmitOrSteer(d.blk.ID, "Build the ledger")
 	d.a.win = nil
 	tt := ui.NewTesterWith(d.a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	tt.Frame()
 	saveUITesterRenderSnapshot(t, tt, "send-failure-phone")

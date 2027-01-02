@@ -42,7 +42,7 @@ func newMotionDesk(t *testing.T, mode kit.MotionMode) *motionStage {
 		a.chatCtrl().ApplyAgentIndex(snap)
 		ids = append(ids, sess.ID)
 	}
-	s.tt = newClockTester(a.inWindow(), 1280, 800)
+	s.tt = newClockTester(t, a.inWindow(), 1280, 800)
 	s.tt.SetWindowActive(true)
 	for _, id := range ids {
 		a.chatCtrl().BindActivePaneToSession(id)
@@ -60,6 +60,7 @@ func newMotionPhone(t *testing.T, mode kit.MotionMode) *motionStage {
 	// The helper's own view sets the phone up twice a frame, which hides what
 	// the page behind a sheet does.
 	tt := ui.NewTesterWith(func() { a.view() }, 390, 844, ui.TesterOptions{Now: time.Now()})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
 	s := &motionStage{t: t, a: a, tt: tt, touch: true}

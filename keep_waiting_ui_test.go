@@ -44,6 +44,7 @@ func TestKeepWaitingOffersOtherWaits(t *testing.T) {
 				prefs = ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 			}
 			tt := ui.NewTesterWith(a.inWindow(), c.w, c.h, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: c.dark})
+			t.Cleanup(tt.Close)
 			if dir != "" {
 				tt.SetScale(2)
 			}

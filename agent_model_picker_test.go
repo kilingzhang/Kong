@@ -570,6 +570,7 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	var c *ui.Context
 	focusTakesText := func() bool { return ui.Untrack(c.FocusTakesText) }
 	tt := ui.NewTesterWith(func() { c = ui.Current(); a.view() }, 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetScale(3)
 	tt.SetInsets(59, 0, 336, 0)
 	tt.Frame()
@@ -714,6 +715,7 @@ func TestMobileModelPickerRefreshPinnedLandscape(t *testing.T) {
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.inWindow(), 844, 390, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(0, 47, 21, 47)
 	tt.Frame()
 	tt.Frame()

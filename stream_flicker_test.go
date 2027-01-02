@@ -85,7 +85,7 @@ func TestRepliesComeInWithoutFlickering(t *testing.T) {
 					frames = append(frames, g)
 				}
 			}
-			tt = newClockTester(filmed(a.inWindow(), grab), 1000, 900)
+			tt = newClockTester(t, filmed(a.inWindow(), grab), 1000, 900)
 			a.chatCtrl().BindActivePaneToSession(s.ID)
 			sv := a.chatCtrl().State.EnsureSessionView(s.ID)
 			sv.Hydration.Hydrated = true

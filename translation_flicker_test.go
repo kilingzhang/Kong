@@ -90,7 +90,7 @@ func TestTranslationsComeInWithoutFlickering(t *testing.T) {
 				t.Fatal(err)
 			}
 			a.chatCtrl().ApplyAgentIndex(snap)
-			tt := newClockTester(a.inWindow(), 1000, 900)
+			tt := newClockTester(t, a.inWindow(), 1000, 900)
 			a.chatCtrl().BindActivePaneToSession(s.ID)
 			sv := a.chatCtrl().State.EnsureSessionView(s.ID)
 			sv.Hydration.Hydrated = true
@@ -172,7 +172,7 @@ func TestSentTranslationOpensUnderTheMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
-	tt := newClockTester(a.inWindow(), 1000, 900)
+	tt := newClockTester(t, a.inWindow(), 1000, 900)
 	a.chatCtrl().BindActivePaneToSession(s.ID)
 	sv := a.chatCtrl().State.EnsureSessionView(s.ID)
 	sv.Hydration.Hydrated = true
@@ -246,7 +246,7 @@ func TestTranslationBeginsWithoutTouchingTheReply(t *testing.T) {
 		}
 		frames = append(frames, g)
 	}
-	tt = newClockTester(filmed(a.inWindow(), grab), 1000, 900)
+	tt = newClockTester(t, filmed(a.inWindow(), grab), 1000, 900)
 	a.chatCtrl().BindActivePaneToSession(s.ID)
 	sv := a.chatCtrl().State.EnsureSessionView(s.ID)
 	sv.Hydration.Hydrated = true

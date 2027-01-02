@@ -29,6 +29,7 @@ func TestMobileTraceStepRowsUseDenseTouchHeight(t *testing.T) {
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt := ui.NewTesterWith(a.inWindow(), 402, 874, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	for range 4 {
 		tt.Frame()

@@ -108,6 +108,7 @@ func TestAgentRollbackOffersUndo(t *testing.T) {
 				prefs.Pointer, prefs.NoHover = ui.PointerCoarse, true
 			}
 			tt := ui.NewTesterWith(a.inWindow(), tc.w, tc.h, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: tc.dark})
+			t.Cleanup(tt.Close)
 			if phone {
 				tt.SetInsets(59, 0, 34, 0)
 			}

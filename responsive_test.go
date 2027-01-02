@@ -47,6 +47,7 @@ func TestCompactSidebarOverlay(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	before := workspace()
 	if before.W != kit.PhoneWorkspaceWidth || a.wsCtrl().NavA.CompactSidebarOpen {
@@ -152,6 +153,7 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.SetTitleBar(ui.TitleBar{Left: 74, Height: 36})
 	tt.Frame()
 	listRow := func() ui.Rect {
@@ -273,6 +275,7 @@ func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	if err := tt.Click(tx.AgentComposerPlaceholder()); err != nil {
 		t.Fatal(err)
@@ -332,6 +335,7 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.inWindow(), 820, 1180, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 
@@ -461,6 +465,7 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 		_, p, _ := a.currentTheme()
 		a.settingsCtrl().RenderInWindow(p)
 	}, 820, 900, ui.TesterOptions{Now: time.Now(), Preferences: coarsePrefs, Dark: true})
+	t.Cleanup(ttModal.Close)
 	ttModal.SetInsets(24, 0, 20, 0)
 	ttModal.Frame()
 	if err := ttModal.Click(tx.ThemeEditorCancel()); err != nil {
@@ -563,6 +568,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	}
 	var previewID string
 	tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{Now: time.Now(), Preferences: phonePrefs, Dark: false})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	if !a.wsCtrl().NavA.PhoneWorkspace || !a.wsCtrl().NavA.CompactWorkspace {
@@ -679,6 +685,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		_, p, _ := a.currentTheme()
 		a.settingsCtrl().RenderInWindow(p)
 	}, 390, 1020, ui.TesterOptions{Now: time.Now(), Preferences: phonePrefs, Dark: false})
+	t.Cleanup(ttSettings.Close)
 	ttSettings.SetInsets(59, 0, 34, 0)
 	ttSettings.Frame()
 	savePhoneSnapshotPNG(t, snapDir, "iphone-settings-wrapped-390x844", ttSettings)
@@ -756,6 +763,7 @@ func TestPhoneThreadPageBodyIdentityAcrossTransitions(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false},
 	})
+	t.Cleanup(tt.Close)
 	typing := func() bool {
 		on, _ := tt.TextInputActive()
 		return on

@@ -574,6 +574,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	phonePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	var c *ui.Context
 	tt := ui.NewTesterWith(func() { c = ui.Current(); a.view() }, 390, 844, ui.TesterOptions{Now: time.Now(), Preferences: phonePrefs, Dark: false})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()

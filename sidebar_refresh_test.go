@@ -31,6 +31,7 @@ func newSidebarRefreshTestApp(t *testing.T) (*app, *ui.Tester) {
 			NoHover: true,
 		},
 	})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	return a, tt
 }

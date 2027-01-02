@@ -59,6 +59,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 
 	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: uiPrefs, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	if ticks != 0 {
@@ -149,6 +150,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 
 	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: uiPrefs, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()

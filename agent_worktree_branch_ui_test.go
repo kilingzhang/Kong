@@ -51,7 +51,7 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 
 	sum := kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", DefaultBranch: "main"}
 
-	tt := newClockTester(func() {
+	tt := newClockTester(t, func() {
 		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
@@ -131,7 +131,7 @@ func TestBranchPickerKeepsItsListWhileSwitching(t *testing.T) {
 	}
 	td.wsGitA.Branches = append(td.wsGitA.Branches, kongrpc.FSGitBranchItem{Name: "origin/release", Remote: true})
 
-	tt := newClockTester(func() {
+	tt := newClockTester(t, func() {
 		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
@@ -200,7 +200,7 @@ func TestBranchPickerSaysWhyItHasNoBranches(t *testing.T) {
 	td := a.paneTD(blk.ID, true)
 	td.tdMenusA.BranchMenuOpen = true
 	td.wsGitA.BranchesErr = "not a repository any more"
-	tt := newClockTester(func() {
+	tt := newClockTester(t, func() {
 		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
@@ -270,7 +270,7 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 		t.Fatalf("expected orphan worktree confirmation modal to open")
 	}
 
-	tt := newClockTester(func() {
+	tt := newClockTester(t, func() {
 		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)

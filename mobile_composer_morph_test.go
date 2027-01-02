@@ -30,6 +30,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	dir := os.Getenv("KONG_RENDER_DIR")
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: false})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -169,6 +170,7 @@ func TestMobileComposerSendTouchReliability(t *testing.T) {
 		}
 		prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 		tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: false})
+		t.Cleanup(tt.Close)
 		// Simulate iPhone portrait with software keyboard open (safeBottom >= KeyboardIMEThreshold).
 		tt.SetInsets(59, 0, 336, 0)
 		tt.Frame()

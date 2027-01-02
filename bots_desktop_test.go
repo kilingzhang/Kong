@@ -45,6 +45,7 @@ func newBotsDesktopTestApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locale
 	a.wsCtrl().EnsureLayout()
 	view, atNextFrame := startsLater(a.inWindow())
 	tt := ui.NewTesterWith(view, 1280, 820, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{ReduceMotion: true}})
+	t.Cleanup(tt.Close)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.SetWindowActive(true)
 	atNextFrame()

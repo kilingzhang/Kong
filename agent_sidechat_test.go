@@ -1885,6 +1885,7 @@ func TestPhoneSideChatHeaderKeepsParentContextAndActions(t *testing.T) {
 		t.Fatal("side chat pane was not created")
 	}
 	tt := ui.NewTesterWith(a.inWindow(), 390, 844, ui.TesterOptions{Now: time.Now()})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()

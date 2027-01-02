@@ -31,6 +31,7 @@ func fingerTap(tt *ui.Tester, x, y float32) {
 func TestPhoneMessageActionsTakeAFinger(t *testing.T) {
 	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
 	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()

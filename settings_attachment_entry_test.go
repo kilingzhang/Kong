@@ -36,7 +36,7 @@ func TestPhoneAttachmentEntryUsesAvailableDesktopActions(t *testing.T) {
 			a.prefs.Interface.Language = "en"
 			a.wsCtrl().NavA.PhoneWorkspace = true
 			a.viewport = kit.ViewportProfile{WindowW: 390, WindowH: 844, UsableW: 390, UsableH: 844, SinglePane: true, PhoneLayout: true}
-			tester := newClockTester(func() {
+			tester := newClockTester(t, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					button := ui.Button("Attach")
 					if feedback {

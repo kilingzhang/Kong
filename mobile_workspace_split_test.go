@@ -122,6 +122,7 @@ func TestMobileWorkspaceFullScreenPageAndAllSideSplitSurfaces(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 
 	back, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack())
@@ -455,6 +456,7 @@ func TestMobileWorkspacePageMotionTransitionsAndEdgeSwipeBack(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false},
 	})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 
@@ -549,6 +551,7 @@ func TestMobileNoSplitRailOrOverviewMapWhenDesktopSplitSynced(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 
 	termID := wl.SplitBlockWithPercent(chatBlk.ID, "horizontal", kit.BlockKindTerminal, 60)
 	diffID := wl.SplitBlockWithPercent(termID, "vertical", kit.BlockKindGitChanges, 50)
@@ -601,6 +604,7 @@ func TestMobileOverflowSwitchesAndClosesSyncedSecondaryPanes(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 
 	// Focusing the terminal pane and choosing Close Pane from the thread nav overflow menu
@@ -759,6 +763,7 @@ func TestPhoneTapWindowsRemoteInlineCodeFileOpensPreview(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	var dest string
 	var codeLinkOK bool

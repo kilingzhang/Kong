@@ -36,6 +36,7 @@ func newPhoneFinger(a *app, height float32) phoneFinger {
 	desktop := false
 	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	tt := ui.NewTesterWith(a.inWindow(), 390, height, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	f := phoneFinger{tt}
 	f.frames(4)

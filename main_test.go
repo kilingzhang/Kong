@@ -27,8 +27,10 @@ func newTester(t *testing.T, a *app) *testpreview.Tester {
 
 // newClockTester is a tester of a window whose clock starts now, as chats tell how
 // long ago something was.
-func newClockTester(view func(), w, h float32) *ui.Tester {
-	return ui.NewTesterWith(view, w, h, ui.TesterOptions{Now: time.Now()})
+func newClockTester(t *testing.T, view func(), w, h float32) *ui.Tester {
+	tt := ui.NewTesterWith(view, w, h, ui.TesterOptions{Now: time.Now()})
+	t.Cleanup(tt.Close)
+	return tt
 }
 
 // startsLater is a view for a tester that is empty until start is called and

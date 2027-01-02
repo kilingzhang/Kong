@@ -38,12 +38,13 @@ func TestNewChatPageComesToRest(t *testing.T) {
 				a.wsCtrl().ReturnToPhoneSessionList()
 				a.chatCtrl().ApplyAgentIndex(scaleBenchIndex(5))
 				tt = ui.NewTesterWith(view, 390, 844, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
+				t.Cleanup(tt.Close)
 				tt.SetInsets(59, 0, 34, 0)
 				tt.Frame()
 				a.chatCtrl().TriggerShortcutNewSession()
 			} else {
 				a.chatCtrl().ApplyAgentIndex(scaleBenchIndex(5))
-				tt = newClockTester(view, 1360, 840)
+				tt = newClockTester(t, view, 1360, 840)
 			}
 			tt.Frame()
 			sky := func() (elapsed float64) {

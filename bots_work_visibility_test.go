@@ -361,6 +361,7 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	phone := false
 	a.wsCtrl().NavB.PlatformDesktopOverride = &phone
 	ttPhone := ui.NewTesterWith(a.inWindow(), 393, 844, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{ReduceMotion: true}})
+	t.Cleanup(ttPhone.Close)
 	ttPhone.SetWindowActive(true)
 	a.wsCtrl().NavA.PhoneOnSessionList = false
 	a.chatCtrl().BindActivePaneToSession(kit.QualifyServerEntityID(localServerID, "work-health"))

@@ -177,6 +177,7 @@ func TestAgentBackgroundBannerJumpRevealsStalledTask(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}, Dark: false,
 	})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	tt.Frame()
 
@@ -282,6 +283,7 @@ func TestAgentBackgroundBannerJumpOnPhoneAnimatesToStep(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}, Dark: false,
 	})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -363,6 +365,7 @@ func TestAgentBackgroundBannerWithoutKnownStepStaysPlain(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}, Dark: false,
 	})
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	tt.Frame()
 

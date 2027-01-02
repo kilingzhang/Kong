@@ -28,6 +28,7 @@ func newSettingsFinger(t *testing.T, height float32) *settingsFinger {
 	a.motion = 0
 	a.prefs.Interface.Motion = 0
 	tt := ui.NewTesterWith(a.inWindow(), 390, height, ui.TesterOptions{Now: time.Now(), Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	f := &settingsFinger{phoneFinger: phoneFinger{tt}, t: t, a: a, tx: tx}
 	f.frames(2)

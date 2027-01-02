@@ -24,7 +24,9 @@ type Tester struct {
 }
 
 // NewTester displays the initial frame by default on macOS desktop runs. CI and
-// other platforms keep the ordinary in-memory test path.
+// other platforms keep the ordinary in-memory test path. The window closes as the
+// test ends: one left open goes on following every change, so each test would be
+// slower than the one before.
 func NewTester(t testing.TB, view func(), width, height float32) *Tester {
 	t.Helper()
 	ci := strings.ToLower(os.Getenv("CI"))
@@ -37,6 +39,7 @@ func NewTester(t testing.TB, view func(), width, height float32) *Tester {
 		} else {
 			tt.Show("Test passed")
 		}
+		tt.Close()
 	})
 	return tt
 }

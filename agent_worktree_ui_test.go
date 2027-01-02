@@ -52,7 +52,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		td.wsGitA.Branches = append(td.wsGitA.Branches, kongrpc.FSGitBranchItem{Name: name})
 	}
 
-	tt := newClockTester(func() {
+	tt := newClockTester(t, func() {
 		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
@@ -139,7 +139,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	}
 
 	// 5. A narrow pane drops the label for the base, and the picker still opens.
-	ttNarrow := newClockTester(func() {
+	ttNarrow := newClockTester(t, func() {
 		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
@@ -219,7 +219,7 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 	}
 
 	activeSnap := runningSnap
-	tt := newClockTester(func() {
+	tt := newClockTester(t, func() {
 		c := ui.Current()
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)

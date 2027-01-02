@@ -63,6 +63,7 @@ func newMobileHomeTestApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locales
 			ReduceMotion: true,
 		},
 	})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	atNextFrame()
 	return a, gw, tt, a.tx()

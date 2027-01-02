@@ -161,6 +161,7 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 
 	mobilePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: mobilePrefs, Dark: false})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -284,6 +285,7 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 	pvD := ad.chatCtrl().State.EnsurePaneView(blkD.ID)
 	pvD.OpenAtNewest()
 	ttD := ui.NewTesterWith(ad.view, 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: mobilePrefs, Dark: true})
+	t.Cleanup(ttD.Close)
 	ttD.SetInsets(59, 0, 34, 0)
 	setSess(ad, sessD.ID, func(s *agentproto.Session) {
 		s.Status = "running"
@@ -313,6 +315,7 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 		Now:         time.Now(),
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}, Dark: false,
 	})
+	t.Cleanup(ttW.Close)
 	ttW.Frame()
 	ttW.Frame()
 	restingDesktopH := pvW.ComposerH
@@ -379,6 +382,7 @@ func TestAgentGlobalBannersMobileHarmony(t *testing.T) {
 
 	mobilePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.inWindow(), 393, 852, ui.TesterOptions{Now: time.Now(), Preferences: mobilePrefs, Dark: false})
+	t.Cleanup(tt.Close)
 	tt.SetInsets(59, 0, 34, 0)
 
 	// 1. Timeline session notices (ModelReroute + Warning) + TurnError with Verify & Retry on mobile.
@@ -721,6 +725,7 @@ func TestAgentSessionWarningReadsAsCard(t *testing.T) {
 			prefs.Pointer, prefs.NoHover = ui.PointerCoarse, true
 		}
 		tt := ui.NewTesterWith(a.inWindow(), tc.width, 800, ui.TesterOptions{Now: time.Now(), Preferences: prefs, Dark: tc.dark})
+		t.Cleanup(tt.Close)
 		tt.Frame()
 		tt.Frame()
 		if !tt.HasText(tx.AgentMcpNotStartedFmt("codingspace-prod")) || !tt.HasText(tx.AgentMcpTimedOutFmt("30")) || tt.HasText(raw) {

@@ -1146,7 +1146,7 @@ func TestDesktopTranscriptEndsAboveComposer(t *testing.T) {
 	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
-	tt := newClockTester(a.inWindow(), 900, 640)
+	tt := newClockTester(t, a.inWindow(), 900, 640)
 	for range 3 {
 		tt.Frame()
 	}
