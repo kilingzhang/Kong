@@ -144,14 +144,19 @@ func TestWSFSWatchesABoundedNumberOfSingleFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	store, lease, auth, ch := newWatchedLease(t, root)
+	// The files are older than the watch. A report that one was just made would
+	// count as a use of it, and the oldest would not be the oldest any more.
 	const extra = 10
-	for i := range maxWatchedFiles + extra {
-		name := fmt.Sprintf("f%04d.js", i)
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o644); err != nil {
+	names := make([]string, maxWatchedFiles+extra)
+	for i := range names {
+		names[i] = fmt.Sprintf("node_modules/f%04d.js", i)
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(names[i])), []byte("x\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.Stat(kongproto.WSFSStatInput{WSFSAuth: auth, Path: "node_modules/" + name}); err != nil {
+	}
+	store, lease, auth, ch := newWatchedLease(t, root)
+	for _, name := range names {
+		if _, err := store.Stat(kongproto.WSFSStatInput{WSFSAuth: auth, Path: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -169,7 +174,7 @@ func TestWSFSWatchesABoundedNumberOfSingleFiles(t *testing.T) {
 	if count != maxWatchedFiles || oldest || whole {
 		t.Fatalf("%d files watched, the oldest still among them %v, one of a watched folder among them %v", count, oldest, whole)
 	}
-	last := fmt.Sprintf("node_modules/f%04d.js", maxWatchedFiles+extra-1)
+	last := names[len(names)-1]
 	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(last)), []byte("changed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
